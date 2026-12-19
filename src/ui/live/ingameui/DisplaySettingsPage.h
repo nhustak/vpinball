@@ -2,12 +2,33 @@
 
 #pragma once
 
+#include <array>
+
 #include "InGameUIPage.h"
 
 #include "plugins/VPXPlugin.h"
 
 namespace VPX::InGameUI
 {
+
+struct ResolutionPreset
+{
+   int width;
+   int height;
+   const char* label;
+};
+
+inline constexpr std::array<ResolutionPreset, 9> kResolutionPresets {
+   ResolutionPreset { 1280, 720, "1280 x 720 (720p)" },
+   ResolutionPreset { 1600, 900, "1600 x 900 (900p)" },
+   ResolutionPreset { 1920, 1080, "1920 x 1080 (1080p)" },
+   ResolutionPreset { 2560, 1440, "2560 x 1440 (1440p)" },
+   ResolutionPreset { 3840, 2160, "3840 x 2160 (4K UHD)" },
+   ResolutionPreset { 720, 1280, "720 x 1280 (720p Portrait)" },
+   ResolutionPreset { 1080, 1920, "1080 x 1920 (1080p Portrait)" },
+   ResolutionPreset { 1440, 2560, "1440 x 2560 (1440p Portrait)" },
+   ResolutionPreset { 2160, 3840, "2160 x 3840 (4K Portrait)" },
+};
 
 class DisplayHomePage final : public InGameUIPage
 {

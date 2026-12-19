@@ -2,6 +2,7 @@
 
 #include "core/stdafx.h"
 #include "StartupWizardPage.h"
+#include "DisplaySettingsPage.h"
 
 #include "core/player.h"
 #include "parts/pintable.h"
@@ -468,6 +469,53 @@ void StartupWizardPage::AddOutputSettingsStep(VPXWindowId output)
             }));
       if (embedded || m_model->GetDraft().GetWindow_FullScreen(output) == VPX::Window::Windowed)
       {
+         if (!embedded)
+         {
+            const auto& allDisplays = m_model->GetDisplays();
+            const int displayIdx = m_model->GetOutputDisplayIndex(output);
+            const int containerWidth = (displayIdx >= 0 && displayIdx < (int)allDisplays.size()) ? allDisplays[displayIdx].videomode.GetPixelWidth() : 0;
+            const int containerHeight = (displayIdx >= 0 && displayIdx < (int)allDisplays.size()) ? allDisplays[displayIdx].videomode.GetPixelHeight() : 0;
+            vector<ResolutionPreset> availablePresets;
+            vector<string> presetNames { "Custom"s };
+            for (const ResolutionPreset& preset : kResolutionPresets)
+            {
+               if (containerWidth > 0 && containerHeight > 0 && preset.width <= containerWidth && preset.height <= containerHeight)
+               {
+                  availablePresets.push_back(preset);
+                  presetNames.emplace_back(preset.label);
+               }
+            }
+            if (!availablePresets.empty())
+            {
+               const auto getCurrentPresetIndex = [this, output, availablePresets]()
+               {
+                  const int curW = m_model->GetDraft().GetWindow_Width(output);
+                  const int curH = m_model->GetDraft().GetWindow_Height(output);
+                  for (size_t i = 0; i < availablePresets.size(); ++i)
+                     if (availablePresets[i].width == curW && availablePresets[i].height == curH)
+                        return static_cast<int>(i + 1);
+                  return 0;
+               };
+               AddItem(std::make_unique<InGameUIItem>(
+                  EnumPropertyDef(""s, ""s, "Resolution preset"s, "Quick-select a standard windowed resolution"s, false, 0, 0, presetNames), //
+                  getCurrentPresetIndex, // Live
+                  [getCurrentPresetIndex](const Settings&) { return getCurrentPresetIndex(); }, // Stored
+                  [this, output, availablePresets, containerWidth, containerHeight](int, int v)
+                  {
+                     if (v <= 0 || v > static_cast<int>(availablePresets.size()))
+                        return;
+                     const ResolutionPreset& preset = availablePresets[v - 1];
+                     m_model->GetDraft().SetWindow_Width(output, preset.width, false);
+                     m_model->GetDraft().SetWindow_Height(output, preset.height, false);
+                     m_model->GetDraft().SetWindow_WndX(output, std::max(0, (containerWidth - preset.width) / 2), false);
+                     m_model->GetDraft().SetWindow_WndY(output, std::max(0, (containerHeight - preset.height) / 2), false);
+                     m_model->SetLayoutCustomized(true);
+                     RequestRebuild();
+                  }, //
+                  [](Settings&) { /* UI state, not persisted */ }, //
+                  [](int, Settings&, bool) { /* UI state, not persisted */ }));
+            }
+         }
          addInt(output, 0, embedded ? "%d" : "%d px");
          addInt(output, 1, embedded ? "%d" : "%d px");
          addInt(output, 2, embedded ? "%d" : "%d px");

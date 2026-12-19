@@ -487,6 +487,92 @@ void DisplaySettingsPage::BuildWindowPage()
    {
       const int containerWidth = m_displays[wndDisplay].videomode.GetPixelWidth();
       const int containerHeight = m_displays[wndDisplay].videomode.GetPixelHeight();
+
+      vector<ResolutionPreset> availablePresets;
+      vector<string> presetNames { "Custom"s };
+      for (const ResolutionPreset& preset : kResolutionPresets)
+      {
+         if (preset.width <= containerWidth && preset.height <= containerHeight)
+         {
+            availablePresets.push_back(preset);
+            presetNames.emplace_back(preset.label);
+         }
+      }
+      if (!availablePresets.empty())
+      {
+         const auto getCurrentPresetIndex = [this, availablePresets]()
+         {
+#if !defined(ENABLE_BGFX)
+            const int curW = m_isMainWindow ? g_settingsService.GetActiveSettings().GetWindow_Width(m_wndId) : GetWindow()->GetPixelWidth();
+            const int curH = m_isMainWindow ? g_settingsService.GetActiveSettings().GetWindow_Height(m_wndId) : GetWindow()->GetPixelHeight();
+#else
+            const int curW = GetWindow()->GetPixelWidth();
+            const int curH = GetWindow()->GetPixelHeight();
+#endif
+            for (size_t i = 0; i < availablePresets.size(); ++i)
+               if (availablePresets[i].width == curW && availablePresets[i].height == curH)
+                  return static_cast<int>(i + 1);
+            return 0;
+         };
+         AddItem(std::make_unique<InGameUIItem>(
+            VPX::Properties::EnumPropertyDef(""s, ""s, "Resolution preset"s, "Quick-select a standard windowed resolution"s, false, 0, 0, presetNames), //
+            getCurrentPresetIndex, // Live
+            [getCurrentPresetIndex](const Settings&) { return getCurrentPresetIndex(); }, // Stored
+            [this, availablePresets, containerWidth, containerHeight, wndDisplay](int, int v)
+            {
+               if (v <= 0 || v > static_cast<int>(availablePresets.size()))
+                  return;
+               const ResolutionPreset& preset = availablePresets[v - 1];
+
+               // Sync aspect ratio lock to the selected preset
+               m_arLock = 0;
+               const double ar = static_cast<double>(preset.width) / static_cast<double>(preset.height);
+               double best = 0.1;
+               for (size_t j = 1; j < std::size(aspectRatios); ++j)
+               {
+                  const double fit = abs(1. - (static_cast<double>(aspectRatios[j].x) / static_cast<double>(aspectRatios[j].y)) / ar);
+                  if (fit < best)
+                  {
+                     best = fit;
+                     m_arLock = static_cast<int>(j);
+                  }
+               }
+
+#if !defined(ENABLE_BGFX)
+               if (m_isMainWindow)
+               {
+                  NotifySavedForNextStart();
+                  auto& settings = g_settingsService.GetActiveSettings();
+                  settings.SetWindow_Width(m_wndId, preset.width, false);
+                  settings.SetWindow_Height(m_wndId, preset.height, false);
+                  settings.SetWindow_WndX(m_wndId, max(0, (containerWidth - preset.width) / 2), false);
+                  settings.SetWindow_WndY(m_wndId, max(0, (containerHeight - preset.height) / 2), false);
+                  RequestRebuild();
+                  return;
+               }
+#endif
+               Window* const wnd = GetWindow();
+               const SDL_Point prevSize { wnd->GetPixelWidth(), wnd->GetPixelHeight() };
+               if (m_isMainWindow)
+                  m_delayApplyNotifId
+                     = m_player->m_liveUI->PushNotification("You have changed main window size\nRendering will be stretched until you restart the game"s, 5000, m_delayApplyNotifId);
+
+               SDL_Point pos;
+               wnd->GetPixelPos(pos.x, pos.y);
+               const int displayLeft = wnd->LogicalToPixel(m_displays[wndDisplay].left);
+               const int displayTop = wnd->LogicalToPixel(m_displays[wndDisplay].top);
+               pos.x = clamp(pos.x - (preset.width - prevSize.x) / 2, displayLeft, max(displayLeft, displayLeft + containerWidth - preset.width));
+               pos.y = clamp(pos.y - (preset.height - prevSize.y) / 2, displayTop, max(displayTop, displayTop + containerHeight - preset.height));
+               wnd->SetPixelPos(pos.x, pos.y);
+               wnd->SetPixelSize(preset.width, preset.height);
+
+               OnStaticRenderDirty();
+               RequestRebuild();
+            }, //
+            [](Settings&) { /* UI state, not persisted */ }, //
+            [](int, Settings&, bool) { /* UI state, not persisted */ }));
+      }
+
       const int maxWidth = m_arLock == 0 ? m_displays[wndDisplay].videomode.GetPixelWidth()
                                          : min(containerWidth, (m_displays[wndDisplay].videomode.GetPixelHeight() * aspectRatios[m_arLock].x) / aspectRatios[m_arLock].y);
       const int maxHeight = m_arLock == 0 ? m_displays[wndDisplay].videomode.GetPixelHeight()
