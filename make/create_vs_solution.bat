@@ -4,22 +4,27 @@ goto :end_header
 * This little batch script will create a Visual Studio solution & project
 * for your favorite flavor of the environment between 2019, 2022 and 2026.
 *
-* Use: just run the script and enter the wanted environment. the solution
-* will be generated at the root of the project.
+* Use: run the script interactively or pass the version on the command line
+* (e.g. create_vs_solution.bat 2026). The solution will be generated in
+* .build/vsproject at the root of the project.
 **************************************************************************
 :end_header
 setlocal enabledelayedexpansion
-set /p vsv=Which version would you like [2019/2022/2026]?
+pushd "%~dp0"
+
+set "vsv=%~1"
+if "%vsv%" == "" set /p vsv=Which version would you like [2019/2022/2026]?
 
 if "%vsv%" == "2019" goto version_ok
 if "%vsv%" == "2022" goto version_ok
 if "%vsv%" == "2026" goto version_ok
 echo Invalid version requested: %vsv%
+popd
 endlocal
-exit 1
+exit /b 1
 :version_ok
 
-md "../.build/vsproject"
+if not exist "../.build/vsproject" md "../.build/vsproject"
 if "%vsv%" == "2019" copy /V /Y "VisualPinball.sln" "../.build/vsproject/VisualPinball.sln"
 if "%vsv%" == "2022" copy /V /Y "VisualPinball.sln" "../.build/vsproject/VisualPinball.sln"
 if "%vsv%" == "2026" copy /V /Y "VisualPinball.slnx" "../.build/vsproject/VisualPinball.slnx"
@@ -192,19 +197,6 @@ if "%vsv%" == "2026" (
 
 
 REM ***************************************************************************************************
-copy /V /Y "plugin-pinup-events.vcxproj" "../.build/vsproject/plugin-pinup-events.vcxproj"
-copy /V /Y "plugin-pinup-events.vcxproj.filters" "../.build/vsproject/plugin-pinup-events.vcxproj.filters"
-
-if "%vsv%" == "2019" (
-	cscript "simplereplace.wsf" //nologo /search:"v143" /replace:"v142" /in:"../.build/vsproject/plugin-pinup-events.vcxproj" /out:"../.build/vsproject/plugin-pinup-events.vcxproj"
-)
-
-if "%vsv%" == "2026" (
-	cscript "simplereplace.wsf" //nologo /search:"v143" /replace:"v145" /in:"../.build/vsproject/plugin-pinup-events.vcxproj" /out:"../.build/vsproject/plugin-pinup-events.vcxproj"
-)
-
-
-REM ***************************************************************************************************
 copy /V /Y "plugin-pup.vcxproj" "../.build/vsproject/plugin-pup.vcxproj"
 copy /V /Y "plugin-pup.vcxproj.filters" "../.build/vsproject/plugin-pup.vcxproj.filters"
 
@@ -293,4 +285,6 @@ if "%vsv%" == "2026" (
 	cscript "simplereplace.wsf" //nologo /search:"v143" /replace:"v145" /in:"../.build/vsproject/plugin-wmp.vcxproj" /out:"../.build/vsproject/plugin-wmp.vcxproj"
 )
 
+popd
 endlocal
+exit /b 0
