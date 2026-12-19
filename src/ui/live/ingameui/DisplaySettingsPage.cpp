@@ -201,6 +201,9 @@ void DisplaySettingsPage::Close(bool isBackwardAnimation)
 {
    InGameUIPage::Close(isBackwardAnimation);
    m_fitToContent = false;
+   m_layoutPreviewState.Reset();
+   m_mainWindowDragPreview = false;
+   m_pendingNavigateWindow.reset();
 
    if (m_staticPrepassDisabled)
       m_player->m_renderer->DisableStaticPrePass(false);
@@ -231,14 +234,284 @@ VPX::RenderOutput& DisplaySettingsPage::GetOutput(VPXWindowId wndId)
    }
 }
 
-VPX::Window* DisplaySettingsPage::GetWindow()
+VPX::Window* DisplaySettingsPage::GetMainWindow()
 {
-   if (!m_isMainWindow)
-      return GetOutput(m_wndId).GetWindow();
    // In VR, the first output window is the headset and the second one is the desktop display OS window
    if (m_player->IsVR() && m_player->m_renderer->m_renderDevice->m_outputWnd.size() >= 2)
       return m_player->m_renderer->m_renderDevice->m_outputWnd[1];
    return m_player->m_playfieldWnd;
+}
+
+VPX::Window* DisplaySettingsPage::GetWindow()
+{
+   if (!m_isMainWindow)
+      return GetOutput(m_wndId).GetWindow();
+   return GetMainWindow();
+}
+
+int DisplaySettingsPage::FindDisplayIndexForWindow(const VPX::Window* wnd) const
+{
+   if (wnd == nullptr || m_displays.empty())
+      return 0;
+   SDL_Point center;
+   wnd->GetPos(center.x, center.y);
+   center.x += wnd->GetWidth() / 2;
+   center.y += wnd->GetHeight() / 2;
+   const SDL_DisplayID displayId = SDL_GetDisplayForPoint(&center);
+   auto it = std::ranges::find_if(m_displays, [displayId](const Window::DisplayConfig& display) { return display.display == displayId; });
+   return it == m_displays.end() ? 0 : static_cast<int>(std::distance(m_displays.begin(), it));
+}
+
+void DisplaySettingsPage::ApplyWindowGeometry(int displayIndex, int relX, int relY, int width, int height)
+{
+   if (displayIndex < 0 || displayIndex >= static_cast<int>(m_displays.size()))
+      return;
+   Window* const wnd = GetWindow();
+   if (wnd == nullptr)
+      return;
+
+   const bool resized = width != wnd->GetPixelWidth() || height != wnd->GetPixelHeight();
+   if (m_isMainWindow && resized)
+      m_delayApplyNotifId = m_player->m_liveUI->PushNotification("You have changed main window size\nRendering will be stretched until you restart the game"s, 5000, m_delayApplyNotifId);
+
+   const float targetDensity = std::max(0.01f, m_displays[displayIndex].videomode.pixelDensity);
+   const int logicalX = m_displays[displayIndex].left + static_cast<int>(std::round(static_cast<float>(relX) / targetDensity));
+   const int logicalY = m_displays[displayIndex].top + static_cast<int>(std::round(static_cast<float>(relY) / targetDensity));
+   wnd->SetPos(logicalX, logicalY);
+   if (resized)
+   {
+      const int logicalW = std::max(1, static_cast<int>(std::round(static_cast<float>(width) / targetDensity)));
+      const int logicalH = std::max(1, static_cast<int>(std::round(static_cast<float>(height) / targetDensity)));
+      wnd->SetSize(logicalW, logicalH);
+      OnStaticRenderDirty();
+   }
+}
+
+void DisplaySettingsPage::CollectPanes(vector<InGameUIPane>& panes)
+{
+   InGameUIPage::CollectPanes(panes);
+   if (m_isMainWindow)
+   {
+      if (m_displays.empty() || GetWindow() == nullptr)
+         return;
+   }
+   else
+   {
+      if (m_player->m_ancillaryWndRenderers[m_wndId].empty() || GetOutput(m_wndId).GetMode() == VPX::RenderOutput::OM_DISABLED)
+         return;
+   }
+
+   InGameUIPane pane;
+   pane.placement = InGameUIPane::Placement::Header;
+   pane.id = "displayLayoutPreview"s;
+   pane.measure = [](float availW, float availH) { return ImVec2(availW, std::min(availH, std::max(180.f, availW * 0.36f))); };
+   pane.render = [this](const ImVec4& rect) { RenderLayoutPreview(rect); };
+   panes.push_back(std::move(pane));
+}
+
+void DisplaySettingsPage::RenderLayoutPreview(const ImVec4& rect)
+{
+   const auto outputLabel = [this](VPXWindowId id) -> string
+   {
+      switch (id)
+      {
+      case VPXWINDOW_Playfield: return m_player->IsVR() ? "Desktop"s : "Playfield"s;
+      case VPXWINDOW_Backglass: return "Backglass"s;
+      case VPXWINDOW_ScoreView: return "Score View"s;
+      default: return "Topper"s;
+      }
+   };
+
+   const float dpi = m_player->m_liveUI->GetDPI();
+
+   if (!m_isMainWindow && GetOutput(m_wndId).GetMode() == VPX::RenderOutput::OM_EMBEDDED)
+   {
+      const int containerW = std::max(1, m_player->m_playfieldWnd->GetWidth());
+      const int containerH = std::max(1, m_player->m_playfieldWnd->GetHeight());
+
+      vector<LayoutDisplayRect> displays;
+      displays.push_back(LayoutDisplayRect {
+         .id = 0,
+         .layoutX = 0.f,
+         .layoutY = 0.f,
+         .layoutW = static_cast<float>(containerW),
+         .layoutH = static_cast<float>(containerH),
+         .pixelW = containerW,
+         .pixelH = containerH,
+         .label = std::format("Playfield ({}x{})", containerW, containerH),
+         .active = true,
+         .isPrimary = true,
+         .allowDrop = true,
+      });
+
+      vector<LayoutWindowItem> windows;
+      for (int id = VPXWINDOW_Backglass; id <= VPXWINDOW_Topper; ++id)
+      {
+         const auto wndId = static_cast<VPXWindowId>(id);
+         const VPX::RenderOutput& out = GetOutput(wndId);
+         if (out.GetMode() != VPX::RenderOutput::OM_EMBEDDED)
+            continue;
+         int x = 0, y = 0;
+         out.GetPos(x, y);
+         const bool selected = (wndId == m_wndId);
+         windows.push_back(LayoutWindowItem {
+            .id = wndId,
+            .label = outputLabel(wndId),
+            .containerId = 0,
+            .x = x,
+            .y = y,
+            .width = std::max(1, out.GetWidth()),
+            .height = std::max(1, out.GetHeight()),
+            .minWidth = 32,
+            .minHeight = 32,
+            .selected = selected,
+            .draggable = selected,
+            .resizable = selected,
+            .canReassignDisplay = false,
+            .selectable = !selected && !m_player->m_ancillaryWndRenderers[wndId].empty(),
+            .drawTestCard = selected,
+            .lockedAspect = (selected && m_arLock != 0) ? GetLockedAspect() : int2 { 0, 0 },
+         });
+      }
+
+      const LayoutPreviewResult result = RenderDisplayLayoutPreview("##DisplayEmbeddedLayout", rect, displays, windows, m_layoutPreviewState, dpi);
+      if (result.changed)
+      {
+         VPX::RenderOutput& out = GetOutput(m_wndId);
+         out.SetPos(result.newX, result.newY);
+         out.SetWidth(result.newWidth);
+         out.SetHeight(result.newHeight);
+      }
+      if (result.dragFinished)
+         RequestRebuild();
+      if (result.clickedWindowId.has_value())
+         m_pendingNavigateWindow = result.clickedWindowId;
+      return;
+   }
+
+   if (m_displays.empty())
+      return;
+
+   vector<LayoutDisplayRect> displays;
+   displays.reserve(m_displays.size());
+   for (int i = 0; i < static_cast<int>(m_displays.size()); ++i)
+   {
+      const auto& d = m_displays[i];
+      const int pixW = std::max(1, d.videomode.GetPixelWidth());
+      const int pixH = std::max(1, d.videomode.GetPixelHeight());
+      displays.push_back(LayoutDisplayRect {
+         .id = i,
+         .layoutX = static_cast<float>(d.left),
+         .layoutY = static_cast<float>(d.top),
+         .layoutW = static_cast<float>(std::max(1, d.videomode.width)),
+         .layoutH = static_cast<float>(std::max(1, d.videomode.height)),
+         .pixelW = pixW,
+         .pixelH = pixH,
+         .label = std::format("{}{}x{} {}", d.isPrimary ? "* " : "", pixW, pixH, d.displayName),
+         .active = true,
+         .isPrimary = d.isPrimary,
+         .allowDrop = true,
+      });
+   }
+
+   vector<LayoutWindowItem> windows;
+   const auto addFloatingWindow = [&](VPXWindowId id, const VPX::Window* wnd)
+   {
+      if (wnd == nullptr)
+         return;
+      int dispIdx = FindDisplayIndexForWindow(wnd);
+      SDL_Point pxPos;
+      wnd->GetPixelPos(pxPos.x, pxPos.y);
+      int relX = pxPos.x - wnd->LogicalToPixel(m_displays[dispIdx].left);
+      int relY = pxPos.y - wnd->LogicalToPixel(m_displays[dispIdx].top);
+      int w = std::max(1, wnd->GetPixelWidth());
+      int h = std::max(1, wnd->GetPixelHeight());
+
+      const bool isMain = (id == VPXWINDOW_Playfield);
+      const bool selected = (id == m_wndId);
+      const bool isFullScreen = g_settingsService.GetActiveSettings().GetWindow_FullScreen(id) != VPX::Window::Windowed;
+
+      if (selected && isMain && m_mainWindowDragPreview)
+      {
+         dispIdx = std::clamp(m_mainDragDisplay, 0, static_cast<int>(m_displays.size()) - 1);
+         relX = m_mainDragX;
+         relY = m_mainDragY;
+         w = m_mainDragW;
+         h = m_mainDragH;
+      }
+      else if (isFullScreen)
+      {
+         relX = 0;
+         relY = 0;
+         w = displays[dispIdx].pixelW;
+         h = displays[dispIdx].pixelH;
+      }
+
+      const bool posSupported = wnd->IsPositioningSupported();
+#if defined(ENABLE_BGFX)
+      const bool canResize = selected && !isFullScreen;
+#else
+      const bool canResize = selected && !isFullScreen && !isMain;
+#endif
+      windows.push_back(LayoutWindowItem {
+         .id = id,
+         .label = outputLabel(id),
+         .containerId = dispIdx,
+         .x = relX,
+         .y = relY,
+         .width = w,
+         .height = h,
+         .minWidth = isMain ? 320 : 64,
+         .minHeight = isMain ? 320 : 64,
+         .selected = selected,
+         .draggable = selected && !isFullScreen && posSupported,
+         .resizable = canResize,
+         .canReassignDisplay = selected && m_displays.size() > 1 && posSupported,
+         .selectable = !selected && (isMain ? !g_isMobile : !m_player->m_ancillaryWndRenderers[id].empty()),
+         .drawTestCard = selected && !isMain,
+         .lockedAspect = (selected && m_arLock != 0) ? aspectRatios[m_arLock] : int2 { 0, 0 },
+      });
+   };
+
+   if (!g_isMobile)
+      addFloatingWindow(VPXWINDOW_Playfield, GetMainWindow());
+   for (int id = VPXWINDOW_Backglass; id <= VPXWINDOW_Topper; ++id)
+   {
+      const auto wndId = static_cast<VPXWindowId>(id);
+      if (GetOutput(wndId).GetMode() == VPX::RenderOutput::OM_WINDOW)
+         addFloatingWindow(wndId, GetOutput(wndId).GetWindow());
+   }
+
+   const LayoutPreviewResult result = RenderDisplayLayoutPreview("##DisplayWindowLayout", rect, displays, windows, m_layoutPreviewState, dpi);
+   if (m_isMainWindow)
+   {
+      // Defer OS move/resize of the main window until mouse release so the ImGui window does not move under the cursor mid-drag
+      if (result.isDragging && result.changed)
+      {
+         m_mainWindowDragPreview = true;
+         m_mainDragDisplay = result.newContainerId;
+         m_mainDragX = result.newX;
+         m_mainDragY = result.newY;
+         m_mainDragW = result.newWidth;
+         m_mainDragH = result.newHeight;
+      }
+      if (result.dragFinished)
+      {
+         m_mainWindowDragPreview = false;
+         ApplyWindowGeometry(result.newContainerId, result.newX, result.newY, result.newWidth, result.newHeight);
+         RequestRebuild();
+      }
+   }
+   else
+   {
+      if (result.changed)
+         ApplyWindowGeometry(result.newContainerId, result.newX, result.newY, result.newWidth, result.newHeight);
+      if (result.dragFinished)
+         RequestRebuild();
+   }
+
+   if (result.clickedWindowId.has_value())
+      m_pendingNavigateWindow = result.clickedWindowId;
 }
 
 void DisplaySettingsPage::BuildPage()
@@ -907,10 +1180,29 @@ void DisplaySettingsPage::BuildEmbeddedPage()
 
 void DisplaySettingsPage::Update(float elapsedS)
 {
+   if (m_pendingNavigateWindow.has_value())
+   {
+      const VPXWindowId target = *m_pendingNavigateWindow;
+      m_pendingNavigateWindow.reset();
+      const string path = target == VPXWINDOW_Playfield ? "settings/display_playfield"s
+         : target == VPXWINDOW_Backglass                ? "settings/display_backglass"s
+         : target == VPXWINDOW_ScoreView                ? "settings/display_scoreview"s
+                                                        : "settings/display_topper"s;
+      if (m_player->m_liveUI->m_inGameUI.UsesDesktopRenderer())
+         m_player->m_liveUI->m_inGameUI.NavigateTo(path);
+      else
+      {
+         m_player->m_liveUI->m_inGameUI.NavigateBack();
+         m_player->m_liveUI->m_inGameUI.Navigate(path);
+      }
+      return;
+   }
+
    InGameUIPage::Update(elapsedS);
    if (m_fitToContent)
       FitToContent();
-   if (!IsWindowHovered() // Don't drag when mouse is hovering the InGameUI (previous frame's window state)
+   if (m_layoutPreviewState.dragMode == LayoutPreviewState::DragMode::None
+      && !IsWindowHovered() // Don't drag when mouse is hovering the InGameUI (previous frame's window state)
       && (SDL_GetMouseFocus() == (m_isMainWindow ? GetWindow() : m_player->m_playfieldWnd)->GetCore()) // Only apply for main window (and its embedded windows)
       && ImGui::IsMouseDragging(ImGuiMouseButton_Left)) // Only drag with left mouse button
    {
