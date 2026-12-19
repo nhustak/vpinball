@@ -3,6 +3,7 @@
 #pragma once
 
 #include "CabinetRender.h"
+#include "DisplayLayoutPreview.h"
 #include "InGameUIPage.h"
 #include "StartupWizardModel.h"
 #include "renderer/XRHMDMonitor.h"
@@ -49,6 +50,7 @@ private:
    vector<StepKind> GetSteps() const;
    StepKind GetStepKind(int step) const;
    VPXWindowId GetOutputStepOutput(int step) const;
+   int GetOutputStepIndex(VPXWindowId output) const;
    int CabinetStepIndex() const;
    int TableFolderStepIndex() const { return GetStepCount() - 1; }
    void AddFooterItems();
@@ -60,11 +62,12 @@ private:
    void AddFloatSetting(const VPX::Properties::PropertyRegistry::PropId propId, const char* format);
    void ApplyLiveAncillaryChanges();
    void CloseOrBack();
-   void RenderDisplayPreview(const ImVec4& rect) const;
-   void RenderOutputPreview(VPXWindowId output, const ImVec4& rect) const;
+   void RenderDisplayPreview(const ImVec4& rect);
+   void RenderOutputPreview(VPXWindowId output, const ImVec4& rect);
 
    std::unique_ptr<StartupWizardModel> m_model;
    CabinetRender m_cabinetRender;
+   LayoutPreviewState m_layoutPreviewState;
    int m_step = 0;
    vector<int> m_footerItems;
    bool m_cancelPrompt = false; // Cancelling an auto opened wizard asks whether to open it again on the next launch

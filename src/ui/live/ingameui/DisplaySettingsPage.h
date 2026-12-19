@@ -3,7 +3,9 @@
 #pragma once
 
 #include <array>
+#include <optional>
 
+#include "DisplayLayoutPreview.h"
 #include "InGameUIPage.h"
 
 #include "plugins/VPXPlugin.h"
@@ -46,6 +48,7 @@ public:
    explicit DisplaySettingsPage(VPXWindowId wndId);
    void Close(bool isBackwardAnimation) override;
    void Update(float elapsedS) override;
+   void CollectPanes(vector<InGameUIPane>& panes) override;
 
    void ResetToStoredValues() override;
    void ResetToDefaults() override;
@@ -59,8 +62,12 @@ private:
    void BuildPage() override;
    void BuildWindowPage();
    void BuildEmbeddedPage();
+   void RenderLayoutPreview(const ImVec4& rect);
+   int FindDisplayIndexForWindow(const VPX::Window* wnd) const;
+   void ApplyWindowGeometry(int displayIndex, int relX, int relY, int width, int height);
    VPX::RenderOutput& GetOutput(VPXWindowId wndId);
    VPX::Window* GetWindow();
+   VPX::Window* GetMainWindow();
 
    void OnStaticRenderDirty();
    bool m_staticPrepassDisabled = false;
@@ -72,6 +79,14 @@ private:
    int m_arLock = 0;
    bool m_fitToContent = false; // Output just enabled: fit it to the content once its renderer has drawn
    unsigned int m_delayApplyNotifId = 0;
+   LayoutPreviewState m_layoutPreviewState;
+   bool m_mainWindowDragPreview = false;
+   int m_mainDragDisplay = 0;
+   int m_mainDragX = 0;
+   int m_mainDragY = 0;
+   int m_mainDragW = 0;
+   int m_mainDragH = 0;
+   std::optional<VPXWindowId> m_pendingNavigateWindow;
 };
 
 }

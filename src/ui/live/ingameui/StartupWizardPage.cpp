@@ -141,6 +141,16 @@ VPXWindowId StartupWizardPage::GetOutputStepOutput(int step) const
    return (VPXWindowId)clamp(outputStep, 0, (int)VPXWindowId::VPXWINDOW_Topper);
 }
 
+int StartupWizardPage::GetOutputStepIndex(VPXWindowId output) const
+{
+   int outputStep = -1;
+   const auto steps = GetSteps();
+   for (int i = 0; i < (int)steps.size(); ++i)
+      if (steps[i] == StepKind::Output && ++outputStep == static_cast<int>(output))
+         return i;
+   return m_step;
+}
+
 int StartupWizardPage::CabinetStepIndex() const
 {
    const auto steps = GetSteps();
@@ -174,6 +184,7 @@ void StartupWizardPage::GoToStep(int step)
    if (m_step == step)
       return;
    m_step = step;
+   m_layoutPreviewState.Reset();
    RequestRebuild();
 }
 
@@ -675,96 +686,295 @@ void StartupWizardPage::BuildPage()
    AddFooterItems();
 }
 
-void StartupWizardPage::RenderDisplayPreview(const ImVec4& rect) const
+void StartupWizardPage::RenderDisplayPreview(const ImVec4& rect)
 {
-   const auto& displays = m_model->GetDisplays();
-   if (displays.empty())
+   const auto& allDisplays = m_model->GetDisplays();
+   if (allDisplays.empty())
       return;
-   int minX = displays[0].left, minY = displays[0].top, maxX = displays[0].left + displays[0].videomode.width, maxY = displays[0].top + displays[0].videomode.height;
-   for (const auto& display : displays)
+
+   vector<LayoutDisplayRect> displays;
+   displays.reserve(allDisplays.size());
+   for (int i = 0; i < static_cast<int>(allDisplays.size()); ++i)
    {
-      minX = std::min(minX, display.left);
-      minY = std::min(minY, display.top);
-      maxX = std::max(maxX, display.left + display.videomode.width);
-      maxY = std::max(maxY, display.top + display.videomode.height);
-   }
-   const float scale = std::min((rect.z - 20.f) / std::max(1, maxX - minX), (rect.w - 20.f) / std::max(1, maxY - minY));
-   ImDrawList* const dl = ImGui::GetWindowDrawList();
-   for (int i = 0; i < (int)displays.size(); ++i)
-   {
-      const auto& display = displays[i];
-      const ImVec2 pos(rect.x + 10.f + (display.left - minX) * scale, rect.y + 10.f + (display.top - minY) * scale);
-      const ImVec2 size(display.videomode.width * scale, display.videomode.height * scale);
+      const auto& d = allDisplays[i];
       const bool active = m_model->IsDisplayActive(i);
-      const ImU32 fill = active ? IM_COL32(45, 80, 125, 210) : IM_COL32(45, 45, 55, 130);
-      const ImU32 edge = active ? IM_COL32(120, 180, 255, 255) : IM_COL32(100, 100, 110, 180);
-      dl->AddRectFilled(pos, pos + size, fill, 4.f);
-      dl->AddRect(pos, pos + size, edge, 4.f, 0, 1.5f);
-      string label = display.displayName;
-      if (const VPXWindowId output = m_model->GetDisplayMainOutput(i); output <= VPXWindowId::VPXWINDOW_Topper)
-      {
-         label += '\n';
-         label += OutputName(output);
-      }
-      else if (!active)
+      const int pixW = std::max(1, d.videomode.GetPixelWidth());
+      const int pixH = std::max(1, d.videomode.GetPixelHeight());
+      string label = std::format("{}{}x{} {}", d.isPrimary ? "* " : "", pixW, pixH, d.displayName);
+      if (!active)
          label += "\nInactive";
-      dl->AddText(ImGui::GetFont(), std::max(12.f, ImGui::GetFontSize() * 0.8f), pos + ImVec2(6.f, 6.f), IM_COL32(255, 255, 255, active ? 255 : 130), label.c_str());
+      displays.push_back(LayoutDisplayRect {
+         .id = i,
+         .layoutX = static_cast<float>(d.left),
+         .layoutY = static_cast<float>(d.top),
+         .layoutW = static_cast<float>(std::max(1, d.videomode.width)),
+         .layoutH = static_cast<float>(std::max(1, d.videomode.height)),
+         .pixelW = pixW,
+         .pixelH = pixH,
+         .label = std::move(label),
+         .active = active,
+         .isPrimary = d.isPrimary,
+         .allowDrop = active,
+      });
    }
+
+   vector<LayoutWindowItem> windows;
+   for (int i = 0; i < static_cast<int>(allDisplays.size()); ++i)
+   {
+      const VPXWindowId output = m_model->GetDisplayMainOutput(i);
+      if (output > VPXWindowId::VPXWINDOW_Topper)
+         continue;
+      const bool isWindowed = m_model->GetDraft().GetWindow_FullScreen(output) == VPX::Window::Windowed;
+      const int pixW = displays[i].pixelW;
+      const int pixH = displays[i].pixelH;
+      const int w = isWindowed ? std::clamp(m_model->GetDraft().GetWindow_Width(output), 1, pixW) : pixW;
+      const int h = isWindowed ? std::clamp(m_model->GetDraft().GetWindow_Height(output), 1, pixH) : pixH;
+      const int x = isWindowed ? std::clamp(m_model->GetDraft().GetWindow_WndX(output), 0, std::max(0, pixW - w)) : 0;
+      const int y = isWindowed ? std::clamp(m_model->GetDraft().GetWindow_WndY(output), 0, std::max(0, pixH - h)) : 0;
+      windows.push_back(LayoutWindowItem {
+         .id = output,
+         .label = OutputName(output),
+         .containerId = i,
+         .x = x,
+         .y = y,
+         .width = w,
+         .height = h,
+         .minWidth = output == VPXWindowId::VPXWINDOW_Playfield ? 320 : 64,
+         .minHeight = output == VPXWindowId::VPXWINDOW_Playfield ? 320 : 64,
+         .selected = false,
+         .draggable = isWindowed,
+         .resizable = false,
+         .canReassignDisplay = m_model->GetActiveDisplayCount() > 1,
+         .selectable = true,
+         .drawTestCard = false,
+         .lockedAspect = { 0, 0 },
+      });
+   }
+
+   const LayoutPreviewResult result = RenderDisplayLayoutPreview("##WizardDisplayLayout", rect, displays, windows, m_layoutPreviewState, m_player->m_liveUI->GetDPI());
+   if (result.changed)
+   {
+      const VPXWindowId output = result.changedWindowId;
+      const int prevDisplay = m_model->GetOutputDisplayIndex(output);
+      const int prevFullscreen = m_model->GetDraft().GetWindow_FullScreen(output);
+      bool assigned = (result.newContainerId == prevDisplay);
+      if (!assigned && m_model->AssignOutputToDisplay(output, result.newContainerId))
+      {
+         m_model->GetDraft().SetWindow_FullScreen(output, prevFullscreen, false);
+         assigned = true;
+      }
+      if (assigned && m_model->GetDraft().GetWindow_FullScreen(output) == VPX::Window::Windowed)
+      {
+         m_model->GetDraft().SetWindow_WndX(output, result.newX, false);
+         m_model->GetDraft().SetWindow_WndY(output, result.newY, false);
+         m_model->GetDraft().SetWindow_Width(output, result.newWidth, false);
+         m_model->GetDraft().SetWindow_Height(output, result.newHeight, false);
+      }
+      if (assigned)
+         m_model->SetLayoutCustomized(true);
+   }
+   if (result.dragFinished)
+      RequestRebuild();
+   if (result.clickedWindowId.has_value())
+      GoToStep(GetOutputStepIndex(*result.clickedWindowId));
 }
 
-void StartupWizardPage::RenderOutputPreview(VPXWindowId output, const ImVec4& rect) const
+void StartupWizardPage::RenderOutputPreview(VPXWindowId output, const ImVec4& rect)
 {
-   ImDrawList* const dl = ImGui::GetWindowDrawList();
-   const ImVec2 panePos(rect.x + 8.f, rect.y + 8.f);
-   const ImVec2 paneSize(std::max(1.f, rect.z - 16.f), std::max(1.f, rect.w - 16.f));
-   const auto outputDisplaySize = [this](VPXWindowId output)
+   const auto outputDisplaySize = [this](VPXWindowId wnd)
    {
-      int width = std::max(1, m_model->GetDraft().GetWindow_Width(output));
-      int height = std::max(1, m_model->GetDraft().GetWindow_Height(output));
-      if (m_model->GetDraft().GetWindow_FullScreen(output) != VPX::Window::Windowed)
+      int width = std::max(1, m_model->GetDraft().GetWindow_Width(wnd));
+      int height = std::max(1, m_model->GetDraft().GetWindow_Height(wnd));
+      if (m_model->GetDraft().GetWindow_FullScreen(wnd) != VPX::Window::Windowed)
       {
-         const int displayIndex = m_model->GetOutputDisplayIndex(output);
-         if (displayIndex >= 0 && displayIndex < (int)m_model->GetDisplays().size())
+         const int displayIndex = m_model->GetOutputDisplayIndex(wnd);
+         if (displayIndex >= 0 && displayIndex < static_cast<int>(m_model->GetDisplays().size()))
          {
             width = std::max(1, m_model->GetDisplays()[displayIndex].videomode.GetPixelWidth());
             height = std::max(1, m_model->GetDisplays()[displayIndex].videomode.GetPixelHeight());
          }
       }
-      return ImVec2((float)width, (float)height);
+      return ImVec2(static_cast<float>(width), static_cast<float>(height));
    };
 
-   const int mode = m_model->GetDraft().GetWindow_Mode(output);
-   if (mode == VPX::RenderOutput::OM_EMBEDDED)
+   const int mode = (output == VPXWindowId::VPXWINDOW_Playfield) ? VPX::RenderOutput::OM_WINDOW : m_model->GetDraft().GetWindow_Mode(output);
+   const float dpi = m_player->m_liveUI->GetDPI();
+
+   if (mode == VPX::RenderOutput::OM_DISABLED)
    {
-      const ImVec2 playfieldSize = outputDisplaySize(VPXWindowId::VPXWINDOW_Playfield);
-      const float playfieldAspect = playfieldSize.x / playfieldSize.y;
-      const ImVec2 containerPos = FitRectInside(panePos, paneSize, playfieldAspect);
-      const float scale = std::min(paneSize.x / playfieldAspect, paneSize.y);
-      const ImVec2 containerSize(playfieldAspect * scale, scale);
-      dl->AddRectFilled(containerPos, containerPos + containerSize, IM_COL32(24, 24, 30, 255));
-      dl->AddRect(containerPos, containerPos + containerSize, IM_COL32(130, 130, 145, 255), 0.f, 0, 1.f);
-      const ImVec2 outputPos(containerPos.x + (float)m_model->GetDraft().GetWindow_WndX(output) / playfieldSize.x * containerSize.x,
-         containerPos.y + (float)m_model->GetDraft().GetWindow_WndY(output) / playfieldSize.y * containerSize.y);
-      const ImVec2 outputSize(std::max(2.f, (float)m_model->GetDraft().GetWindow_Width(output) / playfieldSize.x * containerSize.x),
-         std::max(2.f, (float)m_model->GetDraft().GetWindow_Height(output) / playfieldSize.y * containerSize.y));
-      dl->PushClipRect(containerPos, containerPos + containerSize, true);
-      DrawOutputTestCard(dl, outputPos, outputSize, true);
-      dl->PopClipRect();
-      dl->AddText(containerPos + ImVec2(5.f, 4.f), IM_COL32(255, 255, 255, 140), "Playfield window");
+      ImDrawList* const dl = ImGui::GetWindowDrawList();
+      const ImVec2 panePos(rect.x + 8.f, rect.y + 8.f);
+      const ImVec2 paneSize(std::max(1.f, rect.z - 16.f), std::max(1.f, rect.w - 16.f));
+      const ImVec2 outputSizePixels = outputDisplaySize(output);
+      const float outputAspect = outputSizePixels.x / outputSizePixels.y;
+      const ImVec2 outputPos = FitRectInside(panePos, paneSize, outputAspect);
+      const float scale = std::min(paneSize.x / outputAspect, paneSize.y);
+      const ImVec2 outputSize(outputAspect * scale, scale);
+      DrawOutputTestCard(dl, outputPos, outputSize, false);
       return;
    }
 
-   const ImVec2 outputSizePixels = outputDisplaySize(output);
-   const float outputAspect = outputSizePixels.x / outputSizePixels.y;
-   const ImVec2 outputPos = FitRectInside(panePos, paneSize, outputAspect);
-   const float scale = std::min(paneSize.x / outputAspect, paneSize.y);
-   const ImVec2 outputSize(outputAspect * scale, scale);
-   DrawOutputTestCard(dl, outputPos, outputSize, mode != VPX::RenderOutput::OM_DISABLED);
-   if (mode == VPX::RenderOutput::OM_WINDOW)
+   if (mode == VPX::RenderOutput::OM_EMBEDDED)
    {
-      string label = std::format("{} x {}", (int)outputSizePixels.x, (int)outputSizePixels.y);
-      dl->AddText(outputPos + ImVec2(5.f, 4.f), IM_COL32(255, 255, 255, 180), label.c_str());
+      const ImVec2 playfieldSize = outputDisplaySize(VPXWindowId::VPXWINDOW_Playfield);
+      const int containerW = std::max(1, static_cast<int>(playfieldSize.x));
+      const int containerH = std::max(1, static_cast<int>(playfieldSize.y));
+
+      vector<LayoutDisplayRect> displays;
+      displays.push_back(LayoutDisplayRect {
+         .id = 0,
+         .layoutX = 0.f,
+         .layoutY = 0.f,
+         .layoutW = static_cast<float>(containerW),
+         .layoutH = static_cast<float>(containerH),
+         .pixelW = containerW,
+         .pixelH = containerH,
+         .label = std::format("Playfield ({}x{})", containerW, containerH),
+         .active = true,
+         .isPrimary = true,
+         .allowDrop = true,
+      });
+
+      vector<LayoutWindowItem> windows;
+      for (int id = VPXWindowId::VPXWINDOW_Backglass; id <= VPXWindowId::VPXWINDOW_Topper; ++id)
+      {
+         const auto wndId = static_cast<VPXWindowId>(id);
+         if (m_model->GetDraft().GetWindow_Mode(wndId) != VPX::RenderOutput::OM_EMBEDDED)
+            continue;
+         const bool selected = (wndId == output);
+         windows.push_back(LayoutWindowItem {
+            .id = wndId,
+            .label = OutputName(wndId),
+            .containerId = 0,
+            .x = m_model->GetDraft().GetWindow_WndX(wndId),
+            .y = m_model->GetDraft().GetWindow_WndY(wndId),
+            .width = std::max(1, m_model->GetDraft().GetWindow_Width(wndId)),
+            .height = std::max(1, m_model->GetDraft().GetWindow_Height(wndId)),
+            .minWidth = 32,
+            .minHeight = 32,
+            .selected = selected,
+            .draggable = selected,
+            .resizable = selected,
+            .canReassignDisplay = false,
+            .selectable = !selected,
+            .drawTestCard = selected,
+            .lockedAspect = { 0, 0 },
+         });
+      }
+
+      const LayoutPreviewResult result = RenderDisplayLayoutPreview("##WizardEmbeddedLayout", rect, displays, windows, m_layoutPreviewState, dpi);
+      if (result.changed)
+      {
+         m_model->GetDraft().SetWindow_WndX(output, result.newX, false);
+         m_model->GetDraft().SetWindow_WndY(output, result.newY, false);
+         m_model->GetDraft().SetWindow_Width(output, result.newWidth, false);
+         m_model->GetDraft().SetWindow_Height(output, result.newHeight, false);
+         m_model->SetLayoutCustomized(true);
+      }
+      if (result.dragFinished)
+         RequestRebuild();
+      if (result.clickedWindowId.has_value())
+         GoToStep(GetOutputStepIndex(*result.clickedWindowId));
+      return;
    }
+
+   // Floating window (Playfield or ancillary OM_WINDOW): show active displays with live drag-and-drop & resize
+   const auto& allDisplays = m_model->GetDisplays();
+   if (allDisplays.empty())
+      return;
+
+   const int playfieldDisplay = m_model->GetOutputDisplayIndex(VPXWindowId::VPXWINDOW_Playfield);
+   vector<int> shownDisplayIndices = m_model->GetOrderedActiveDisplays();
+   const int currentOutputDisplay = m_model->GetOutputDisplayIndex(output);
+   if (currentOutputDisplay >= 0 && currentOutputDisplay < static_cast<int>(allDisplays.size())
+      && std::ranges::find(shownDisplayIndices, currentOutputDisplay) == shownDisplayIndices.end())
+      shownDisplayIndices.push_back(currentOutputDisplay);
+
+   vector<LayoutDisplayRect> displays;
+   displays.reserve(shownDisplayIndices.size());
+   for (const int idx : shownDisplayIndices)
+   {
+      const auto& d = allDisplays[idx];
+      const int pixW = std::max(1, d.videomode.GetPixelWidth());
+      const int pixH = std::max(1, d.videomode.GetPixelHeight());
+      const bool active = m_model->IsDisplayActive(idx);
+      const bool allowDrop = active && (output == VPXWindowId::VPXWINDOW_Playfield || idx != playfieldDisplay);
+      displays.push_back(LayoutDisplayRect {
+         .id = idx,
+         .layoutX = static_cast<float>(d.left),
+         .layoutY = static_cast<float>(d.top),
+         .layoutW = static_cast<float>(std::max(1, d.videomode.width)),
+         .layoutH = static_cast<float>(std::max(1, d.videomode.height)),
+         .pixelW = pixW,
+         .pixelH = pixH,
+         .label = std::format("{}{}x{} {}", d.isPrimary ? "* " : "", pixW, pixH, d.displayName),
+         .active = active,
+         .isPrimary = d.isPrimary,
+         .allowDrop = allowDrop,
+      });
+   }
+
+   vector<LayoutWindowItem> windows;
+   for (int id = VPXWindowId::VPXWINDOW_Playfield; id <= VPXWindowId::VPXWINDOW_Topper; ++id)
+   {
+      const auto wndId = static_cast<VPXWindowId>(id);
+      if (wndId != VPXWindowId::VPXWINDOW_Playfield && m_model->GetDraft().GetWindow_Mode(wndId) != VPX::RenderOutput::OM_WINDOW)
+         continue;
+      const int dispIdx = m_model->GetOutputDisplayIndex(wndId);
+      if (dispIdx < 0 || dispIdx >= static_cast<int>(allDisplays.size()))
+         continue;
+      if (std::ranges::find(shownDisplayIndices, dispIdx) == shownDisplayIndices.end())
+         continue;
+
+      const int pixW = std::max(1, allDisplays[dispIdx].videomode.GetPixelWidth());
+      const int pixH = std::max(1, allDisplays[dispIdx].videomode.GetPixelHeight());
+      const bool isWindowed = m_model->GetDraft().GetWindow_FullScreen(wndId) == VPX::Window::Windowed;
+      const int w = isWindowed ? std::clamp(m_model->GetDraft().GetWindow_Width(wndId), 1, pixW) : pixW;
+      const int h = isWindowed ? std::clamp(m_model->GetDraft().GetWindow_Height(wndId), 1, pixH) : pixH;
+      const int x = isWindowed ? std::clamp(m_model->GetDraft().GetWindow_WndX(wndId), 0, std::max(0, pixW - w)) : 0;
+      const int y = isWindowed ? std::clamp(m_model->GetDraft().GetWindow_WndY(wndId), 0, std::max(0, pixH - h)) : 0;
+      const bool selected = (wndId == output);
+
+      windows.push_back(LayoutWindowItem {
+         .id = wndId,
+         .label = OutputName(wndId),
+         .containerId = dispIdx,
+         .x = x,
+         .y = y,
+         .width = w,
+         .height = h,
+         .minWidth = wndId == VPXWindowId::VPXWINDOW_Playfield ? 320 : 64,
+         .minHeight = wndId == VPXWindowId::VPXWINDOW_Playfield ? 320 : 64,
+         .selected = selected,
+         .draggable = selected && isWindowed,
+         .resizable = selected && isWindowed,
+         .canReassignDisplay = selected && displays.size() > 1,
+         .selectable = !selected,
+         .drawTestCard = selected && wndId != VPXWindowId::VPXWINDOW_Playfield,
+         .lockedAspect = { 0, 0 },
+      });
+   }
+
+   const LayoutPreviewResult result = RenderDisplayLayoutPreview("##WizardWindowLayout", rect, displays, windows, m_layoutPreviewState, dpi);
+   if (result.changed)
+   {
+      const int prevDisplay = m_model->GetOutputDisplayIndex(output);
+      const int prevFullscreen = m_model->GetDraft().GetWindow_FullScreen(output);
+      if (result.newContainerId != prevDisplay && m_model->AssignOutputToDisplay(output, result.newContainerId))
+         m_model->GetDraft().SetWindow_FullScreen(output, prevFullscreen, false);
+      if (m_model->GetDraft().GetWindow_FullScreen(output) == VPX::Window::Windowed)
+      {
+         m_model->GetDraft().SetWindow_WndX(output, result.newX, false);
+         m_model->GetDraft().SetWindow_WndY(output, result.newY, false);
+         m_model->GetDraft().SetWindow_Width(output, result.newWidth, false);
+         m_model->GetDraft().SetWindow_Height(output, result.newHeight, false);
+      }
+      m_model->SetLayoutCustomized(true);
+   }
+   if (result.dragFinished)
+      RequestRebuild();
+   if (result.clickedWindowId.has_value())
+      GoToStep(GetOutputStepIndex(*result.clickedWindowId));
 }
 
 void StartupWizardPage::CollectPanes(vector<InGameUIPane>& panes)
@@ -781,7 +991,7 @@ void StartupWizardPage::CollectPanes(vector<InGameUIPane>& panes)
       pane.render = [this](const ImVec4& rect) { RenderDisplayPreview(rect); };
       panes.push_back(std::move(pane));
    }
-   else if (GetStepKind(m_step) == StepKind::Output && GetOutputStepOutput(m_step) != VPXWindowId::VPXWINDOW_Playfield)
+   else if (GetStepKind(m_step) == StepKind::Output)
    {
       InGameUIPane pane;
       pane.placement = InGameUIPane::Placement::Header;
