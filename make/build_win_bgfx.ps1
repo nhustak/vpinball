@@ -98,7 +98,7 @@ function Find-MSBuild {
 
     $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
     if (Test-Path -LiteralPath $vswhere) {
-        $found = & $vswhere -latest -prerelease -products * `
+        $found = & $vswhere -all -prerelease -products * `
             -requires Microsoft.Component.MSBuild `
             -find 'MSBuild\**\Bin\MSBuild.exe' | Select-Object -First 1
         if ($found -and (Test-Path -LiteralPath $found)) {
@@ -115,11 +115,21 @@ Write-Host "Using MSBuild: $MsBuildPath" -ForegroundColor DarkGray
 if ($IsBgfx -and -not (Get-Command cmake.exe -ErrorAction SilentlyContinue)) {
     $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
     if (Test-Path -LiteralPath $vswhere) {
-        $vsInstall = & $vswhere -latest -prerelease -products * -property installationPath | Select-Object -First 1
-        if ($vsInstall) {
-            $vsCmakeDir = Join-Path $vsInstall 'Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin'
+        # -latest -products * can return another VS-based product (e.g. SQL Server
+        # Management Studio 22) instead of Visual Studio, so search all installs and
+        # prefer ones that ship the CMake component, falling back to any install that
+        # actually contains the bundled cmake.exe.
+        $vsInstalls = @(& $vswhere -all -prerelease -products * `
+            -requires Microsoft.VisualStudio.Component.VC.CMake.Project `
+            -sort -property installationPath | Where-Object { $_ })
+        if ($vsInstalls.Count -eq 0) {
+            $vsInstalls = @(& $vswhere -all -prerelease -products * -sort -property installationPath | Where-Object { $_ })
+        }
+        foreach ($vsInstall in $vsInstalls) {
+            $vsCmakeDir = Join-Path $vsInstall.Trim() 'Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin'
             if (Test-Path -LiteralPath (Join-Path $vsCmakeDir 'cmake.exe')) {
                 $env:PATH = "$vsCmakeDir;$env:PATH"
+                break
             }
         }
     }

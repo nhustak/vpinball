@@ -4,6 +4,39 @@
 
 This project was started by Randy Davis, open sourced in 2010 and continued by the Visual Pinball development team. This is the official repository.
 
+## Fork Changes (nhustak/vpinball)
+
+This is Nick Hustak's fork of Visual Pinball. The changes below were made on top of upstream to get reliable local Windows BGFX builds.
+
+### Parallel BGFX shader build race fix (`src/shaders/bgfx/shaders.cmake`)
+
+**What:** BGFX shader generation now takes a per-group `file(LOCK ...)` guard, writes to unique per-process temporary output files, and renames them into place atomically.
+
+**Why:** With parallel MSBuild builds (`/m`), several projects (vpx, vpx-standalone, vpx-test) generate the same shaders at the same time. They could collide on shader file renames or clobber generated headers such as `bgfx_basic.h`, which caused intermittent build failures.
+
+### Visual Studio solution generator cleanup (`make/create_vs_solution.bat`)
+
+**What:** Removed the stale `plugin-pinup-events.vcxproj` copy/patch entries, and added an optional Visual Studio version argument (`2019`, `2022` or `2026`), e.g. `make\create_vs_solution.bat 2026`. The interactive prompt is kept when no argument is given.
+
+**Why:** `plugin-pinup-events.vcxproj` no longer exists in the tree, so the old entries were dead code. The version argument lets scripts regenerate the solution without waiting for keyboard input.
+
+### Repeatable Windows BGFX build script (`make/build_win_bgfx.ps1`)
+
+**What:** A PowerShell helper that checks for the prebuilt third-party libraries and `shaderc.exe`, generates the Visual Studio solution when needed, and builds `vpx.vcxproj` (`Release_BGFX|x64` by default) with `/m /nr:false`. `-RegenerateSolution` regenerates the solution before building.
+
+**Why:**
+- Building `vpx.vcxproj` directly with `/nr:false` keeps MSBuild worker nodes from lingering after the build and avoids building or launching the test projects (`vpx-test`) during a build.
+- `vswhere` discovery of MSBuild and CMake now searches all installs (`-all`) and looks for the MSBuild/CMake components, instead of taking `-latest`. With `-latest -products *`, `vswhere` could return another VS-based product such as SQL Server Management Studio 22 instead of Visual Studio, so the bundled CMake was not found and the shader build failed.
+
+Usage (from the repository root):
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File make\build_win_bgfx.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File make\build_win_bgfx.ps1 -RegenerateSolution
+```
+
+The Release BGFX x64 binary is written to `.build\bin\vpx\Release_BGFX-x64\VPinballX_BGFX64.exe`.
+
 ## Features
 
 - Simulates pinball table physics and renders the table via [bgfx](https://bkaradzic.github.io/bgfx/overview.html) (Vulkan, Metal, DirectX 11/12, OpenGL/ES, WebGPU) (legacy DirectX 9 and OpenGL builds are working, but deprecated)
