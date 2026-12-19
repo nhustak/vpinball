@@ -1,12 +1,42 @@
 # Visual Pinball
 
+[![latest release](https://img.shields.io/github/v/release/nhustak/vpinball)](https://github.com/nhustak/vpinball/releases/latest)
+[![Fork Release](https://github.com/nhustak/vpinball/actions/workflows/fork-release.yml/badge.svg)](https://github.com/nhustak/vpinball/actions/workflows/fork-release.yml)
+
 *An open source pinball table editor and simulator.*
 
 This project was started by Randy Davis, open sourced in 2010 and continued by the Visual Pinball development team. This is the official repository.
 
 ## Fork Changes (nhustak/vpinball)
 
-This is Nick Hustak's fork of Visual Pinball. The changes below were made on top of upstream to get reliable local Windows BGFX builds.
+This is Nick Hustak's fork of Visual Pinball. The changes below were made on top of upstream to get reliable local Windows BGFX builds and clean GitHub Releases.
+
+### Download & Install (Windows x64 BGFX)
+
+Download the latest release from [GitHub Releases](https://github.com/nhustak/vpinball/releases/latest):
+
+- **Windows Installer (`VPinballX-BGFX-<version>-win-x64-Setup.exe`)** — recommended for most users. Installs `VPinballX_BGFX64.exe` along with its runtime DLLs, `plugins/`, `assets/`, `scripts/`, and `docs/`. Defaults to a per-user install (no admin/UAC required) with an option to install for all users, creates Start Menu and optional Desktop shortcuts, preserves existing user configs (`VPinballX.ini`) and tables on upgrade, and registers a standard Windows Add/Remove Programs uninstaller.
+- **Portable ZIP (`VPinballX-BGFX-<version>-win-x64-portable.zip`)** — self-contained archive. Extract anywhere and run `VPinballX_BGFX64.exe` directly.
+- **`SHA256SUMS.txt`** — SHA-256 checksums for verifying the downloads.
+
+#### Cutting a new release
+
+Releases are built and published by the **Fork Release** workflow (`.github/workflows/fork-release.yml`) on Windows x64 (`Release_BGFX`):
+
+1. **Tag push:** create and push a `v*` tag:
+
+   ```bash
+   git tag v10.9.0-nh.1
+   git push origin v10.9.0-nh.1
+   ```
+
+2. **Manual UI trigger:** open **Actions → Fork Release → Run workflow**, enter a version/tag (e.g. `v10.9.0-nh.1`), optionally check **prerelease**, or uncheck **create_release** for a dry-run artifact build without publishing a GitHub Release.
+
+To package a local Windows build into the same portable `.zip`, Inno Setup installer `.exe`, and `SHA256SUMS.txt`:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File make\package_win_bgfx.ps1 -Version 10.9.0-nh.1
+```
 
 ### Parallel BGFX shader build race fix (`src/shaders/bgfx/shaders.cmake`)
 
