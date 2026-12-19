@@ -34,6 +34,11 @@ set(FRAG_DIR "${WORK_DIR}/frag")
 file(MAKE_DIRECTORY "${OUT_DIR}")
 file(MAKE_DIRECTORY "${FRAG_DIR}")
 
+# Unique per-process token so concurrent invocations (e.g. MSBuild /m building
+# vpx, vpx-standalone, and vpx-test against the same OUT_DIR/WORK_DIR) never
+# collide on temporary files.
+string(RANDOM LENGTH 12 _run_id)
+
 string(REPLACE "," ";" BACKENDS "${BACKENDS}")
 
 set(ALL_BACKENDS mtl essl glsl dxbc dxil spv wgsl)
@@ -102,19 +107,23 @@ function(process_shader group source name type)
             endif()
          endif()
          if(rebuild)
+            set(frag_tmp "${frag}.${_run_id}.tmp")
+            set(cmd_tmp "${frag}.${_run_id}.cmd.tmp")
             # --define takes a ';'-separated list: it must stay a single argument,
             # so it is passed quoted and kept out of the cmdline list.
             execute_process(
-               COMMAND "${SHADERC}" ${cmdline} "--define" "${define_str}" -o "${frag}.tmp"
+               COMMAND "${SHADERC}" ${cmdline} "--define" "${define_str}" -o "${frag_tmp}"
                WORKING_DIRECTORY "${SRC_DIR}"
                RESULT_VARIABLE rc
                OUTPUT_VARIABLE cout
                ERROR_VARIABLE cerr)
             if(NOT rc EQUAL 0)
+               file(REMOVE "${frag_tmp}")
                message(FATAL_ERROR "shaderc failed (${rc}) on ${source} -> ${name}${backend}\n${cout}\n${cerr}")
             endif()
-            file(RENAME "${frag}.tmp" "${frag}")
-            file(WRITE "${frag}.cmd" "${cmdline}|${define_str}")
+            file(RENAME "${frag_tmp}" "${frag}")
+            file(WRITE "${cmd_tmp}" "${cmdline}|${define_str}")
+            file(RENAME "${cmd_tmp}" "${frag}.cmd")
          endif()
          file(READ "${frag}" blob)
          file(APPEND "${_tmp}" "${blob}")
@@ -128,13 +137,22 @@ function(process_shader group source name type)
 endfunction()
 
 macro(begin_group group title)
-   set(_tmp "${WORK_DIR}/bgfx_${group}.h.tmp")
+   set(_lock "${WORK_DIR}/bgfx_${group}.lock")
+   file(LOCK "${_lock}" GUARD PROCESS)
+   set(_tmp "${WORK_DIR}/bgfx_${group}.${_run_id}.h.tmp")
    file(WRITE "${_tmp}" "// ${title}\n")
 endmacro()
 
 macro(end_group group)
-   execute_process(COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-      "${WORK_DIR}/bgfx_${group}.h.tmp" "${OUT_DIR}/bgfx_${group}.h")
+   execute_process(
+      COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+         "${_tmp}" "${OUT_DIR}/bgfx_${group}.h"
+      RESULT_VARIABLE _copy_rc)
+   file(REMOVE "${_tmp}")
+   file(LOCK "${_lock}" RELEASE)
+   if(NOT _copy_rc EQUAL 0)
+      message(FATAL_ERROR "shaders.cmake: failed to update ${OUT_DIR}/bgfx_${group}.h (${_copy_rc})")
+   endif()
 endmacro()
 
 set(stereo NOSTEREO STEREO)
