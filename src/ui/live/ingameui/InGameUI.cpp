@@ -352,7 +352,11 @@ void InGameUI::HandlePageInput()
 {
    // Disable command input while a control or the input-mapping capture owns input
    if (ImGui::IsAnyItemActive() || m_player->m_pininput.IsButtonCaptureActive())
+   {
+      m_upArrowWasPressed = m_downArrowWasPressed = m_leftArrowWasPressed = m_rightArrowWasPressed = false;
+      m_enterWasPressed = true;
       return;
+   }
 
    // If user has moved the mouse, disable command/focus navigation
    if (m_useFlipperNav && !m_player->m_vrDevice)
@@ -363,6 +367,36 @@ void InGameUI::HandlePageInput()
    m_prevMousePos = ImGui::GetMousePos();
 
    InputManager &input = m_player->m_pininput;
+
+   // Keyboard arrow keys and Enter work alongside flipper/cabinet controls whenever not explicitly mapped to another action
+   const auto unmappedKeyDown = [&input](const ImGuiKey key, const SDL_Scancode scancode)
+   {
+      if (!ImGui::IsKeyDown(key))
+         return false;
+      const uint16_t keyboardDevice = input.GetKeyboardDeviceId();
+      const uint16_t buttonId = static_cast<uint16_t>(scancode);
+      return !std::ranges::any_of(input.GetInputActions(), [keyboardDevice, buttonId](const auto &action) { return action->IsMappedToElement(keyboardDevice, buttonId); });
+   };
+   const bool upArrowDown = unmappedKeyDown(ImGuiKey_UpArrow, SDL_SCANCODE_UP);
+   const bool downArrowDown = unmappedKeyDown(ImGuiKey_DownArrow, SDL_SCANCODE_DOWN);
+   const bool leftArrowDown = unmappedKeyDown(ImGuiKey_LeftArrow, SDL_SCANCODE_LEFT);
+   const bool rightArrowDown = unmappedKeyDown(ImGuiKey_RightArrow, SDL_SCANCODE_RIGHT);
+   const bool enterDown = ImGui::IsKeyDown(ImGuiKey_Enter) || ImGui::IsKeyDown(ImGuiKey_KeypadEnter);
+   if (upArrowDown && !m_upArrowWasPressed)
+      OnUIUpAction();
+   if (downArrowDown && !m_downArrowWasPressed)
+      OnUIDownAction();
+   if (leftArrowDown && !m_leftArrowWasPressed)
+      OnUILeftAction();
+   if (rightArrowDown && !m_rightArrowWasPressed)
+      OnUIRightAction();
+   if (enterDown && !m_enterWasPressed)
+      OnUIRightAction();
+   m_upArrowWasPressed = upArrowDown;
+   m_downArrowWasPressed = downArrowDown;
+   m_leftArrowWasPressed = leftArrowDown;
+   m_rightArrowWasPressed = rightArrowDown;
+   m_enterWasPressed = enterDown;
 
    // While a VR controller points at a scrollable pane, pointer gestures
    // (wheel/drag) own its scroll position: drop focus navigation so the
@@ -377,8 +411,8 @@ void InGameUI::HandlePageInput()
    // Handle continuous press navigation
    const uint64_t now = SDL_GetTicks();
    const uint32_t flipperNavRepeat = m_flipperNavRepeatCount == 0 ? 500 : m_flipperNavRepeatCount == 1 ? 250 : 125;
-   const bool prevPressed = input.IsPressed(input.GetUIUpActionId()) || input.IsPressed(input.GetLeftMagnaActionId());
-   const bool nextPressed = input.IsPressed(input.GetUIDownActionId()) || input.IsPressed(input.GetRightMagnaActionId());
+   const bool prevPressed = input.IsPressed(input.GetUIUpActionId()) || input.IsPressed(input.GetLeftMagnaActionId()) || upArrowDown;
+   const bool nextPressed = input.IsPressed(input.GetUIDownActionId()) || input.IsPressed(input.GetRightMagnaActionId()) || downArrowDown;
    if (m_useFlipperNav && prevPressed && (now - m_flipperNavStart) > flipperNavRepeat)
    {
       m_flipperNavStart = now;
@@ -395,8 +429,8 @@ void InGameUI::HandlePageInput()
    }
 
    // Handle continuous press item adjustment, applying remaining adjustment on release
-   const bool leftPressed = m_useFlipperNav && (input.IsPressed(input.GetUILeftActionId()) || input.IsPressed(input.GetLeftFlipperActionId()));
-   const bool rightPressed = m_useFlipperNav && (input.IsPressed(input.GetUIRightActionId()) || input.IsPressed(input.GetRightFlipperActionId()));
+   const bool leftPressed = m_useFlipperNav && (input.IsPressed(input.GetUILeftActionId()) || input.IsPressed(input.GetLeftFlipperActionId()) || leftArrowDown);
+   const bool rightPressed = m_useFlipperNav && (input.IsPressed(input.GetUIRightActionId()) || input.IsPressed(input.GetRightFlipperActionId()) || rightArrowDown);
    if (leftPressed)
    {
       if (!m_renderer->OnUIAdjust(GetActivePage(), -1.f, false))

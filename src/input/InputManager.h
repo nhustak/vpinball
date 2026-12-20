@@ -161,11 +161,13 @@ public:
    bool IsTouchRegionPressed(const TouchRegionDef& region) const { return m_inputActions[region.actionId]->GetDirectState(region.directStateSlot); }
 
    void StartButtonCapture();
+   void RestartButtonCapture();
    void EndButtonCapture();
    const vector<ButtonMapping>& GetButtonCapture() const { return m_buttonCapture; }
    string GetMappingLabel(const vector<ButtonMapping>& mappings) const override;
    bool IsButtonCaptureActive() const { return m_buttonCaptureState != 0; }
    bool IsButtonCaptureDone() const { return m_buttonCaptureState == 2; }
+   bool IsButtonCaptureCancelled() const { return m_buttonCaptureState == 3; }
 
    // ButtonInputEventManager
    void Register(ButtonMapping* mapping) override;

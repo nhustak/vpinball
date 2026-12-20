@@ -87,6 +87,6 @@ InputMappingsPage::InputMappingsPage()
 void InputMappingsPage::BuildPage()
 {
    for (auto& action : m_player->m_pininput.GetInputActions())
-      AddItem(std::make_unique<InGameUIItem>(action->GetLabel(), "Select to add a new input binding which can be composed of multiple pressed button."s, action.get()));
+      AddItem(std::make_unique<InGameUIItem>(action->GetLabel(), "Select to add a new input binding (single button or chord). Press Left to remove the last binding."s, action.get()));
 }
 }

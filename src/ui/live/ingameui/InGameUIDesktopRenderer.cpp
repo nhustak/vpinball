@@ -399,7 +399,7 @@ void InGameUIDesktopRenderer::RenderPages(const vector<InGameUIPage*>& pages, fl
    ImGui::SetNextWindowBgAlpha(0.f);
    // Solid in VR, for readability and as translucent backgrounds would blend with the mixed reality key color
    const bool opaqueBg = m_player->IsVR();
-   const ImU32 panelBg = opaqueBg ? IM_COL32(18, 18, 26, 255) : IM_COL32(18, 18, 26, 90);
+   const ImU32 panelBg = opaqueBg ? IM_COL32(18, 18, 26, 255) : IM_COL32(18, 18, 26, 215);
    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.f, 0.f));
    ImGui::Begin("##InGameUIDesktop", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove);
    ImGui::PopStyleVar(); // The window captured a zero padding at Begin; columns keep the standard padding
@@ -408,7 +408,7 @@ void InGameUIDesktopRenderer::RenderPages(const vector<InGameUIPage*>& pages, fl
    if (cabinetInset)
       mainDrawList->AddRect(winPos, winPos + uiSize, ImGui::GetColorU32(IM_COL32(255, 255, 255, 50)), 0.f, 0, 1.f * dpi);
    {
-      const ImU32 dimCol = ImGui::GetColorU32(ImGuiCol_WindowBg, opaqueBg ? 1.f : 0.55f);
+      const ImU32 dimCol = ImGui::GetColorU32(ImGuiCol_WindowBg, opaqueBg ? 1.f : 0.85f);
       // Width-capped wide frame: dim the frame outside the centered chrome
       // column (drawn on the background list, the window only spans the column)
       if (uiPos.x > 0.f)
@@ -423,6 +423,8 @@ void InGameUIDesktopRenderer::RenderPages(const vector<InGameUIPage*>& pages, fl
       const float bandTop = topBarH + columnH - contentPanesH;
       mainDrawList->AddRectFilled(winPos, winPos + ImVec2(uiSize.x, bandTop), dimCol);
       mainDrawList->AddRectFilled(winPos + ImVec2(0.f, bandTop), winPos + ImVec2(railW, topBarH + columnH), dimCol);
+      if (hintH > 0.f)
+         mainDrawList->AddRectFilled(winPos + ImVec2(0.f, topBarH + columnH), winPos + uiSize, dimCol);
    }
 
    if (showNav)
@@ -698,7 +700,7 @@ void InGameUIDesktopRenderer::RenderPages(const vector<InGameUIPage*>& pages, fl
    if (showNav && foldRail)
    {
       const float railAnimW = railW + (subW - railW) * m_railDeployAnim;
-      ImGui::PushStyleColor(ImGuiCol_ChildBg, IM_COL32(18, 18, 26, opaqueBg ? 255 : 90 + (int)(150.f * m_railDeployAnim)));
+      ImGui::PushStyleColor(ImGuiCol_ChildBg, IM_COL32(18, 18, 26, opaqueBg ? 255 : 215 + (int)(30.f * m_railDeployAnim)));
       ImGui::SetCursorScreenPos(ImVec2(uiPos.x, uiPos.y + topBarH));
       ImGui::BeginChild("##SubPages", ImVec2(railAnimW, columnH), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar);
       ImGui::PopStyleColor();
@@ -1460,7 +1462,9 @@ void InGameUIDesktopRenderer::RenderItems(InGameUIPage& page, const vector<InGam
       float subH = 0.f;
       if (!item->m_tooltip.empty())
          subH = style.ItemSpacing.y * 0.5f + ImGui::CalcTextSize(item->m_tooltip.c_str(), nullptr, false, rowLabelW).y;
-      const float rowH = std::max(textH + subH, frameH) + itemPadding * 2.f + (stacked ? frameH + style.ItemSpacing.y : 0.f);
+      const size_t bindingCount = item->m_type == ActionInputMapping ? item->m_inputAction->GetBindings().size() : 0;
+      const float ctlH = bindingCount > 1 ? static_cast<float>(bindingCount + 1) * frameH + static_cast<float>(bindingCount) * style.ItemSpacing.y : frameH;
+      const float rowH = std::max(textH + subH, ctlH) + itemPadding * 2.f + (stacked ? ctlH + style.ItemSpacing.y : 0.f);
       const ImVec2 rowMax = rowPos + ImVec2(itemAreaW, rowH);
       const bool isMouseOver
          = ImGui::IsWindowHovered() && ImGui::GetMousePos().x >= rowPos.x && ImGui::GetMousePos().x <= rowMax.x && ImGui::GetMousePos().y >= rowPos.y && ImGui::GetMousePos().y <= rowMax.y;
@@ -1512,7 +1516,7 @@ void InGameUIDesktopRenderer::RenderItems(InGameUIPage& page, const vector<InGam
       // whole row with a small inset for readability and the marker column
       const float ctlPadX = stacked ? 12.f * dpi : 0.f;
       const float rowCtlW = stacked ? itemAreaW - markerW - style.ItemSpacing.x - 2.f * ctlPadX : ctlW;
-      const ImVec2 ctlPos(stacked ? rowPos.x + ctlPadX : rowMax.x - markerW - ctlW, stacked ? rowMax.y - itemPadding - frameH : rowPos.y + (rowH - frameH) * 0.5f);
+      const ImVec2 ctlPos(stacked ? rowPos.x + ctlPadX : rowMax.x - markerW - ctlW, stacked ? rowMax.y - itemPadding - ctlH : rowPos.y + (rowH - ctlH) * 0.5f);
       switch (item->m_type)
       {
       case Navigation:
@@ -1527,25 +1531,63 @@ void InGameUIDesktopRenderer::RenderItems(InGameUIPage& page, const vector<InGam
 
       case ActionInputMapping:
       {
-         ImGui::SetCursorScreenPos(ctlPos);
          const float stateW = ImGui::CalcTextSize(ICON_LC_DISC).x + style.ItemSpacing.x;
-         if (item->m_inputAction->IsMapped())
-         {
-            if (IconButtonInk(ICON_LC_X, std::format("##Item{:d}", i).c_str()))
-            {
-               item->m_inputAction->ClearMapping();
-            }
-            ImGui::SameLine();
-         }
-         const string mappingLabel = item->m_inputAction->GetMappingLabel();
-         const float mapButtonWidth = rowCtlW - (ImGui::GetCursorScreenPos().x - ctlPos.x) - stateW - style.ItemSpacing.x;
-         if (ImGui::Button(std::format("{}##Item{}", mappingLabel, i).c_str(), ImVec2(mapButtonWidth, 0.f)))
-            page.RequestInputActionPopup(*item);
-         if (ImGui::CalcTextSize(mappingLabel.c_str()).x >= mapButtonWidth - style.ItemSpacing.x * 2.f)
-            ImGui::SetItemTooltip("%s", mappingLabel.c_str());
-         ImGui::SameLine(0.f, style.ItemSpacing.x);
          const string state = item->m_inputAction->IsPressed() ? ICON_LC_DISC : ICON_LC_CIRCLE;
-         ImGui::Text("%s", state.c_str());
+         if (bindingCount > 1)
+         {
+            size_t removeIndex = bindingCount;
+            const float stepY = frameH + style.ItemSpacing.y;
+            for (size_t b = 0; b < bindingCount; ++b)
+            {
+               const float lineY = ctlPos.y + static_cast<float>(b) * stepY;
+               ImGui::SetCursorScreenPos(ImVec2(ctlPos.x, lineY));
+               if (IconButtonInk(ICON_LC_X, std::format("##Item{}_Del{}", i, b).c_str()))
+                  removeIndex = b;
+               if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
+                  ImGui::SetTooltip("Remove this binding");
+               ImGui::SameLine();
+               const string bindingLabel = item->m_inputAction->GetBindingLabel(b);
+               const float labelAvailW = std::max(0.f, rowCtlW - (ImGui::GetCursorScreenPos().x - ctlPos.x) - stateW - style.ItemSpacing.x);
+               ImGui::AlignTextToFramePadding();
+               TextWithEllipsis(bindingLabel, labelAvailW);
+               if (ImGui::CalcTextSize(bindingLabel.c_str()).x >= labelAvailW)
+                  ImGui::SetItemTooltip("%s", bindingLabel.c_str());
+               if (b == 0)
+               {
+                  ImGui::SetCursorScreenPos(ImVec2(ctlPos.x + rowCtlW - stateW + style.ItemSpacing.x, lineY));
+                  ImGui::AlignTextToFramePadding();
+                  ImGui::Text("%s", state.c_str());
+               }
+            }
+            if (removeIndex < bindingCount)
+               item->m_inputAction->RemoveMapping(removeIndex);
+            ImGui::SetCursorScreenPos(ImVec2(ctlPos.x, ctlPos.y + static_cast<float>(bindingCount) * stepY));
+            const float addButtonW = std::max(0.f, rowCtlW - stateW - style.ItemSpacing.x);
+            if (ImGui::Button(std::format("{} Add binding##Item{}", ICON_LC_PLUS, i).c_str(), ImVec2(addButtonW, 0.f)))
+               page.RequestInputActionPopup(*item);
+         }
+         else
+         {
+            ImGui::SetCursorScreenPos(ctlPos);
+            if (item->m_inputAction->IsMapped())
+            {
+               if (IconButtonInk(ICON_LC_X, std::format("##Item{:d}", i).c_str()))
+               {
+                  item->m_inputAction->RemoveMapping(0);
+               }
+               if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
+                  ImGui::SetTooltip("Remove this binding");
+               ImGui::SameLine();
+            }
+            const string mappingLabel = item->m_inputAction->GetMappingLabel();
+            const float mapButtonWidth = rowCtlW - (ImGui::GetCursorScreenPos().x - ctlPos.x) - stateW - style.ItemSpacing.x;
+            if (ImGui::Button(std::format("{}##Item{}", mappingLabel, i).c_str(), ImVec2(mapButtonWidth, 0.f)))
+               page.RequestInputActionPopup(*item);
+            if (ImGui::CalcTextSize(mappingLabel.c_str()).x >= mapButtonWidth - style.ItemSpacing.x * 2.f)
+               ImGui::SetItemTooltip("%s", mappingLabel.c_str());
+            ImGui::SameLine(0.f, style.ItemSpacing.x);
+            ImGui::Text("%s", state.c_str());
+         }
          if (item->IsModified())
          {
             const ImVec4 ink = TextInkBounds(ICON_LC_PENCIL);

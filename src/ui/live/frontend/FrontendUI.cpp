@@ -1074,7 +1074,8 @@ void FrontendUI::HandleInput()
    if (m_liveUI.IsInGameUIOpened() || m_tableLoad || IsJukeboxInputSuppressed())
    {
       m_wheelNavDir = m_wheelNavSince = 0;
-      m_confirmWasPressed = m_launchWasPressed = false;
+      m_confirmWasPressed = m_launchWasPressed = m_stagedLaunchWasPressed = false;
+      m_bothFlippersWasPressed = true; // Require releasing the chord after closing the menu/modal
       m_leftMagnaWasPressed = m_rightMagnaWasPressed = false;
       return;
    }
@@ -1089,12 +1090,28 @@ void FrontendUI::HandleInput()
       return !std::ranges::any_of(input.GetInputActions(), [keyboardDevice, buttonId](const auto &action) { return action->IsMappedToElement(keyboardDevice, buttonId); });
    };
 
+   // Holding both main flippers together on the frontend table select screen opens Settings / Frontend Home
+   // directly (never runs during active gameplay since FrontendUI only updates in Frontend play mode)
+   const bool leftFlipperHeld = input.IsPressed(input.GetLeftFlipperActionId());
+   const bool rightFlipperHeld = input.IsPressed(input.GetRightFlipperActionId());
+   const bool bothFlippersPressed = leftFlipperHeld && rightFlipperHeld;
+   if (bothFlippersPressed && !m_bothFlippersWasPressed)
+   {
+      m_bothFlippersWasPressed = true;
+      m_wheelNavDir = m_wheelNavSince = 0;
+      m_wheelNavResync = true;
+      EnsureSelectedDetails();
+      m_liveUI.OpenInGameUI();
+      return;
+   }
+   m_bothFlippersWasPressed = bothFlippersPressed;
+
    // Navigation: keyboard arrows, cabinet flippers and UI nav actions. A press steps the
    // selection one entry; held past a short delay the wheel scrolls continuously, its speed
    // ramping up with the hold duration (integrated by AdvanceWheel)
-   const bool prevHeld = input.IsPressed(input.GetUILeftActionId()) || input.IsPressed(input.GetUIUpActionId()) || input.IsPressed(input.GetLeftFlipperActionId())
+   const bool prevHeld = input.IsPressed(input.GetUILeftActionId()) || input.IsPressed(input.GetUIUpActionId()) || leftFlipperHeld
       || unmappedKeyDown(ImGuiKey_LeftArrow, SDL_SCANCODE_LEFT) || unmappedKeyDown(ImGuiKey_UpArrow, SDL_SCANCODE_UP);
-   const bool nextHeld = input.IsPressed(input.GetUIRightActionId()) || input.IsPressed(input.GetUIDownActionId()) || input.IsPressed(input.GetRightFlipperActionId())
+   const bool nextHeld = input.IsPressed(input.GetUIRightActionId()) || input.IsPressed(input.GetUIDownActionId()) || rightFlipperHeld
       || unmappedKeyDown(ImGuiKey_RightArrow, SDL_SCANCODE_RIGHT) || unmappedKeyDown(ImGuiKey_DownArrow, SDL_SCANCODE_DOWN);
    const int navDir = (nextHeld ? 1 : 0) - (prevHeld ? 1 : 0);
    if (m_wheelNavResync)
@@ -1111,25 +1128,69 @@ void FrontendUI::HandleInput()
          SetSelectedIndex(((m_selected + navDir) % count + count) % count, true);
    }
 
-   // Start (or Enter/Space) opens the table actions view, the launch ball button
-   // starts the game directly on the selected table
-   const bool tablePressed = input.IsPressed(input.GetStartActionId()) || unmappedKeyDown(ImGuiKey_Enter, SDL_SCANCODE_RETURN) || unmappedKeyDown(ImGuiKey_KeypadEnter, SDL_SCANCODE_KP_ENTER)
-      || unmappedKeyDown(ImGuiKey_Space, SDL_SCANCODE_SPACE);
-   const bool launchPressed = input.IsPressed(input.GetLaunchBallActionId());
-   if (tablePressed && !m_confirmWasPressed)
-      OpenActionsView();
-   if (launchPressed && !m_launchWasPressed)
-      LaunchSession(Player::PlayMode::Play);
-   m_confirmWasPressed = tablePressed;
-   m_launchWasPressed = launchPressed;
+   // Only treat a staged flipper press as a launch trigger when it comes from a binding
+   // distinct from the main flipper (so default LShift/RShift shared bindings still navigate)
+   const auto hasIndependentStagedPress = [&input](const unsigned int stagedId, const unsigned int mainId) -> bool
+   {
+      const auto &actions = input.GetInputActions();
+      if (stagedId >= actions.size() || mainId >= actions.size())
+         return false;
+      const InputAction &staged = *actions[stagedId];
+      const InputAction &main = *actions[mainId];
+      if (!staged.IsPressed())
+         return false;
+      if (!main.IsPressed())
+         return true;
+      const auto isBindingActive = [](const InputAction::Binding &b)
+      {
+         return !b.suppressed && !b.buttons.empty()
+            && std::ranges::all_of(b.buttons, [](const ButtonMapping &m) { return m.IsPressed(); });
+      };
+      for (const InputAction::Binding &sb : staged.GetBindings())
+      {
+         if (!isBindingActive(sb))
+            continue;
+         const bool sharedWithMain = std::ranges::any_of(main.GetBindings(),
+            [&sb, &isBindingActive](const InputAction::Binding &mb) { return isBindingActive(mb) && InputAction::IsSameMapping(sb.buttons, mb.buttons); });
+         if (!sharedWithMain)
+            return true;
+      }
+      return false;
+   };
 
-   // Magna buttons jump by one letter group in the catalog
+   // Start (or Space) opens the table actions view; Launch Ball (Enter), dedicated Staged Flippers
+   // (Flippers 3 & 4), and optionally MagnaSave start the selected table directly
+   const bool tablePressed = input.IsPressed(input.GetStartActionId()) || unmappedKeyDown(ImGuiKey_Space, SDL_SCANCODE_SPACE);
+   const bool launchPressed = input.IsPressed(input.GetLaunchBallActionId()) || unmappedKeyDown(ImGuiKey_Enter, SDL_SCANCODE_RETURN)
+      || unmappedKeyDown(ImGuiKey_KeypadEnter, SDL_SCANCODE_KP_ENTER);
+   const bool stagedLaunchPressed = hasIndependentStagedPress(input.GetStagedLeftFlipperActionId(), input.GetLeftFlipperActionId())
+      || hasIndependentStagedPress(input.GetStagedRightFlipperActionId(), input.GetRightFlipperActionId());
    const bool magnaPrevPressed = input.IsPressed(input.GetLeftMagnaActionId());
    const bool magnaNextPressed = input.IsPressed(input.GetRightMagnaActionId());
-   if (magnaPrevPressed && !m_leftMagnaWasPressed)
-      JumpLetter(-1);
-   if (magnaNextPressed && !m_rightMagnaWasPressed)
-      JumpLetter(1);
+   const bool magnaLaunches = g_settingsService.GetActiveSettings().GetFrontend_MagnaSaveAction() == 0;
+
+   if (tablePressed && !m_confirmWasPressed)
+      OpenActionsView();
+
+   bool launchTriggered = (launchPressed && !m_launchWasPressed) || (stagedLaunchPressed && !m_stagedLaunchWasPressed);
+   if (magnaLaunches)
+   {
+      if ((magnaPrevPressed && !m_leftMagnaWasPressed) || (magnaNextPressed && !m_rightMagnaWasPressed))
+         launchTriggered = true;
+   }
+   else
+   {
+      if (magnaPrevPressed && !m_leftMagnaWasPressed)
+         JumpLetter(-1);
+      if (magnaNextPressed && !m_rightMagnaWasPressed)
+         JumpLetter(1);
+   }
+   if (launchTriggered)
+      LaunchSession(Player::PlayMode::Play);
+
+   m_confirmWasPressed = tablePressed;
+   m_launchWasPressed = launchPressed;
+   m_stagedLaunchWasPressed = stagedLaunchPressed;
    m_leftMagnaWasPressed = magnaPrevPressed;
    m_rightMagnaWasPressed = magnaNextPressed;
 }
@@ -2935,7 +2996,8 @@ void FrontendUI::DrawInfoBand()
    }
    else
    {
-      hints.insert(hints.end(), { { "Flippers", "navigate" }, { "Magna", "letter" } });
+      const bool magnaLaunches = g_settingsService.GetActiveSettings().GetFrontend_MagnaSaveAction() == 0;
+      hints.insert(hints.end(), { { "Flippers", "navigate" }, { "Both Flippers", "settings" }, { "Magna", magnaLaunches ? "play" : "letter" } });
       hints.insert(hints.end(), { { "Start", "table actions" }, { "Launch", "play" }, { "Esc", "quit" } });
       if (IsVRAvailable())
          hints.insert(hints.end() - 1, { "Stereo", m_player->IsVR() ? "desktop" : "VR" });

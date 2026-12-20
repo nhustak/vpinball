@@ -365,7 +365,8 @@ void InGameUIPage::AdjustItem(float direction, bool isInitialPress)
       {
          if (direction < 0.f)
          {
-            item->m_inputAction->ClearMapping();
+            if (const size_t n = item->m_inputAction->GetBindings().size(); n > 0)
+               item->m_inputAction->RemoveMapping(n - 1);
          }
          else
          {

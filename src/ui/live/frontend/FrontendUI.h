@@ -361,6 +361,8 @@ private:
    uint32_t m_nextHeldSince = 0, m_nextLastTrigger = 0;
    bool m_confirmWasPressed = false;
    bool m_launchWasPressed = false;
+   bool m_stagedLaunchWasPressed = false;
+   bool m_bothFlippersWasPressed = false;
    bool m_leftMagnaWasPressed = false;
    bool m_rightMagnaWasPressed = false;
    int m_wheelNavDir = 0; // Held wheel navigation direction, 0 when none
