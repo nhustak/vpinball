@@ -30,6 +30,7 @@ set(VPX_TEST_SOURCES
    tests/core/test-startupwizard.cpp
    tests/core/test-tablecatalog.cpp
    tests/core/test-tabledb.cpp
+   tests/core/test-tabletelemetry.cpp
    tests/input/test-buttonmapping.cpp
    tests/input/test-inputaction.cpp
    tests/input/test-plunger-kalman.cpp

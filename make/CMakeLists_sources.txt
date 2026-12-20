@@ -596,6 +596,8 @@ set(VPX_SOURCES
    src/utils/GitHubUpdater.h
    src/utils/Logger.cpp
    src/utils/Logger.h
+   src/utils/TableTelemetry.cpp
+   src/utils/TableTelemetry.h
 
    third-party/include/forsyth.h
    third-party/include/gpuprofiler.cpp
