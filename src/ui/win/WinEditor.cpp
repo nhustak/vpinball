@@ -10,6 +10,7 @@
 #include "core/editablereg.h"
 #include "core/VPApp.h"
 #include "core/vpversion.h"
+#include "utils/ForkVersionDisplay.h"
 #include "parts/bumper.h"
 #include "parts/decal.h"
 #include "parts/dispreel.h"
@@ -1439,7 +1440,7 @@ int WinEditor::OnCreate(CREATESTRUCT& cs)
 
    const int result = CMDIDockFrame::OnCreate(cs);
 
-   SetWindowText(LocalString(IDS_PROJNAME).m_szbuffer);
+   SetWindowText(VPX::GetWindowTitle(LocalString(IDS_PROJNAME).m_szbuffer).c_str());
 
    CreateDocker();
 

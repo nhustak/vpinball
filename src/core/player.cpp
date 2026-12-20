@@ -20,6 +20,7 @@
 #include "core/editablereg.h"
 #include "core/VPApp.h"
 #include "core/VPXPluginAPIImpl.h"
+#include "utils/ForkVersionDisplay.h"
 #include "media/H264F4VEncoder.h"
 #include "parts/ball.h"
 #include "parts/flasher.h"
@@ -332,11 +333,34 @@ Player::Player(PinTable *const table, const PlayMode playMode, LoadProgress &loa
       {
          const string frontendDisplayOverride = (m_playMode == PlayMode::Frontend) ? ResolveFrontendDisplayId(settings) : string();
          m_usingSeparateFrontendDisplay = !frontendDisplayOverride.empty();
-         m_playfieldWnd = new VPX::Window("Visual Pinball Player"s, settings, VPXWindowId::VPXWINDOW_Playfield, false, 0, 0, false, frontendDisplayOverride);
+         m_playfieldWnd = new VPX::Window(VPX::GetWindowTitle("Visual Pinball X"), settings, VPXWindowId::VPXWINDOW_Playfield, false, 0, 0, false, frontendDisplayOverride);
          if (m_playfieldWnd->GetCore() != nullptr)
          {
             const string effectiveDisplay = m_usingSeparateFrontendDisplay ? frontendDisplayOverride : settings.GetWindow_Display(VPXWindowId::VPXWINDOW_Playfield);
             m_createdMainDisplayId = VPX::Window::GetDisplayConfig(effectiveDisplay).displayId;
+         }
+
+         if (!IsUnattendedMode())
+         {
+            VPX::TrayIcon::Callbacks trayCallbacks;
+            trayCallbacks.onBringToFront = [this]()
+            {
+               if (m_playfieldWnd != nullptr)
+               {
+                  if (m_playfieldWnd->GetCore() != nullptr && m_playfieldWnd->IsMinimized())
+                     SDL_RestoreWindow(m_playfieldWnd->GetCore());
+                  m_playfieldWnd->Show(true);
+                  m_playfieldWnd->RaiseAndFocus();
+               }
+            };
+            trayCallbacks.onExit = [this]()
+            {
+               if (m_liveUI && m_liveUI->IsEditorUIOpened())
+                  m_liveUI->m_editorUI.RequestClose(CS_CLOSE_APP);
+               else
+                  SetCloseState(CS_CLOSE_APP);
+            };
+            m_trayIcon.Create(std::move(trayCallbacks), IsUnattendedMode());
          }
 
          const float pfRefreshRate = m_playfieldWnd->GetRefreshRate();
@@ -1321,6 +1345,9 @@ void Player::ApplyTableTransition(PinTable *const newTable, const bool stackTabl
 Player::~Player()
 {
    assert(g_pplayer == this && g_pplayer->m_closing != CS_CLOSED);
+
+   // Remove system tray icon immediately on teardown so no ghost icon lingers
+   m_trayIcon.Destroy();
 
    // Persist current monitor, position, and size of live OS windows before teardown
    RememberWindowPlacements();

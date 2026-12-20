@@ -6,6 +6,7 @@
 #include "core/VPApp.h"
 #include "parts/Collection.h"
 #include "renderer/Renderer.h"
+#include "utils/ForkVersionDisplay.h"
 
 #include <SDL3/SDL_video.h>
 #ifdef __EMSCRIPTEN__
@@ -765,11 +766,12 @@ void RenderOutput::SetMode(const Settings& settings, OutputMode mode, bool allow
       m_embeddedWindow = nullptr;
       if (m_mode == OM_WINDOW && m_window == nullptr)
       {
-         m_window = std::make_unique<Window>(m_windowId == VPXWindowId::VPXWINDOW_Playfield ? "Visual Pinball Player"s
-               : m_windowId == VPXWindowId::VPXWINDOW_Backglass                             ? "Visual Pinball Backglass"s
-               : m_windowId == VPXWindowId::VPXWINDOW_ScoreView                             ? "Visual Pinball Score View"s
-               : m_windowId == VPXWindowId::VPXWINDOW_Topper                                ? "Visual Pinball Topper"s
-                                                                                            : "Visual Pinball"s,
+         m_window = std::make_unique<Window>(VPX::GetWindowTitle(
+               m_windowId == VPXWindowId::VPXWINDOW_Playfield ? "Visual Pinball X"sv
+               : m_windowId == VPXWindowId::VPXWINDOW_Backglass ? "Visual Pinball Backglass"sv
+               : m_windowId == VPXWindowId::VPXWINDOW_ScoreView ? "Visual Pinball Score View"sv
+               : m_windowId == VPXWindowId::VPXWINDOW_Topper    ? "Visual Pinball Topper"sv
+                                                                : "Visual Pinball X"sv),
             settings, m_windowId, allowOversizedWindow, 0, 0, forceWindowed);
       }
       break;

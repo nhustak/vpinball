@@ -29,6 +29,7 @@
 #include "plugins/VPXPlugin.h"
 #include "renderer/typedefs3D.h"
 #include "renderer/Window.h"
+#include "utils/TrayIcon.h"
 #include "ui/LoadProgress.h"
 #include "utils/wintimer.h"
 #include "VPXPluginAPIImpl.h"
@@ -368,6 +369,7 @@ public:
 public:
    //VPX::RenderOutput& GetOutput(VPXWindowId window);
    VPX::Window* m_playfieldWnd = nullptr;
+   VPX::TrayIcon m_trayIcon;
    VPX::RenderOutput m_backglassOutput;
    VPX::RenderOutput m_scoreViewOutput;
    VPX::RenderOutput m_topperOutput;

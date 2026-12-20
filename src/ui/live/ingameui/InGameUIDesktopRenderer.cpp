@@ -19,6 +19,7 @@
 #include "ui/live/IconsLucide.h"
 #include "ui/live/ImGuiHelpers.h"
 #include "ui/live/LiveUI.h"
+#include "utils/ForkVersionDisplay.h"
 
 #include "imgui/imgui_internal.h"
 #include "imgui/imgui_stdlib.h"
@@ -1572,13 +1573,27 @@ void InGameUIDesktopRenderer::RenderContentPage(InGameUIPage& page, const vector
    dl->AddText(font, titleSize, titlePos, ImGui::GetColorU32(ImGuiCol_Text), title);
    const float titleW = font->CalcTextSizeA(titleSize, FLT_MAX, 0.f, title).x;
    ImGui::SetCursorScreenPos(titlePos + ImVec2(0.f, (titleSize - ImGui::GetFrameHeight()) * 0.5f));
-   if (dynamic_cast<StartupWizardPage*>(&page) == nullptr && m_navEntries.empty() && !m_inGameUI.GetNavigationHistory().empty()) // History is empty while the UI animates out
+   const bool showHeaderBack = dynamic_cast<StartupWizardPage*>(&page) == nullptr && m_navEntries.empty() && !m_inGameUI.GetNavigationHistory().empty(); // History is empty while the UI animates out
+   float headerRightEdge = titlePos.x + ImGui::GetContentRegionAvail().x;
+   if (showHeaderBack)
    {
       // Without navigation chrome there is no rail back row: offer one at the end of the title line
       const float backW = IconButtonInkSize(ICON_LC_CIRCLE_ARROW_LEFT).x;
+      headerRightEdge -= backW + 12.f * dpi;
       ImGui::SetCursorScreenPos(ImVec2(titlePos.x + ImGui::GetContentRegionAvail().x - backW, titlePos.y + (titleSize - ImGui::GetFrameHeight()) * 0.5f));
       if (IconButtonInk(ICON_LC_CIRCLE_ARROW_LEFT, "##PageBack"))
          m_inGameUI.NavigateBack();
+   }
+   {
+      static const string versionBadge = VPX::GetForkVersionShort();
+      const float badgeSize = ImGui::GetFontSize();
+      const float badgeW = font->CalcTextSizeA(badgeSize, FLT_MAX, 0.f, versionBadge.c_str()).x;
+      const float badgeX = headerRightEdge - badgeW;
+      if (badgeX > titlePos.x + titleW + 16.f * dpi)
+      {
+         const float badgeY = titlePos.y + (titleSize - badgeSize) * 0.5f;
+         dl->AddText(font, badgeSize, ImVec2(badgeX, badgeY), ImGui::GetColorU32(ImGuiCol_TextDisabled), versionBadge.c_str());
+      }
    }
    dl->AddLine(titlePos + ImVec2(0.f, titleLineH), titlePos + ImVec2(titleW, titleLineH), ImGui::GetColorU32(IM_COL32(255, 255, 255, 60)));
    ImGui::SetCursorScreenPos(titlePos + ImVec2(0.f, titleLineH + 4.f * dpi));

@@ -1193,6 +1193,9 @@
     <ClCompile Include="$(SolutionDir)/../../src/core/CaptureSpec.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/core/def.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/utils/fileio.cpp" />
+    <ClCompile Include="$(SolutionDir)/../../src/utils/ForkVersionDisplay.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="$(SolutionDir)/../../src/utils/GitHubUpdater.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/utils/JSONSerializer.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/utils/Logger.cpp" />
@@ -1209,6 +1212,9 @@
     </ClCompile>
     <ClCompile Include="$(SolutionDir)/../../src/utils/TableHash.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/utils/TableTelemetry.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../src/utils/TrayIcon.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="$(SolutionDir)/../../src/utils/ushock_output.cpp" />
@@ -2256,6 +2262,7 @@
     <ClInclude Include="$(SolutionDir)/../../src/utils/denormals.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/eventproxy.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/fileio.h" />
+    <ClInclude Include="$(SolutionDir)/../../src/utils/ForkVersionDisplay.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/GitHubUpdater.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/hash.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/JSONSerializer.h" />
@@ -2269,6 +2276,7 @@
     <ClInclude Include="$(SolutionDir)/../../src/utils/TableFoldersList.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/TableHash.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/TableTelemetry.h" />
+    <ClInclude Include="$(SolutionDir)/../../src/utils/TrayIcon.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/ushock_output.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/vector.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/vectorsort.h" />

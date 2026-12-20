@@ -14,6 +14,7 @@
 #include "ui/live/IconsLucide.h"
 #include "ui/live/ImGuiHelpers.h"
 #include "ui/live/LiveUI.h"
+#include "utils/ForkVersionDisplay.h"
 
 #include "imgui/imgui_internal.h"
 #include "imgui/imgui_stdlib.h"
@@ -144,7 +145,15 @@ void InGameUIDefaultRenderer::RenderPage(InGameUIPage& page, float elapsedS)
    }
 
    // Header
-   ImGui::SeparatorText(page.GetTitle().c_str());
+   if (&page == m_inGameUI.GetRootPage())
+   {
+      static const string versionBadge = VPX::GetForkVersionShort();
+      ImGui::SeparatorText(std::format("{}  ({})", page.GetTitle(), versionBadge).c_str());
+   }
+   else
+   {
+      ImGui::SeparatorText(page.GetTitle().c_str());
+   }
    bool undoHovered = false;
    bool defaultHovered = false;
    bool saveHovered = false;
