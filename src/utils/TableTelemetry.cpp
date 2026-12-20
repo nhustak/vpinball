@@ -1,9 +1,5 @@
 // license:GPLv3+
 
-#ifndef VPX_TELEMETRY_STANDALONE_TEST
-#include "core/stdafx.h"
-#endif
-
 #include "utils/TableTelemetry.h"
 
 #include <algorithm>

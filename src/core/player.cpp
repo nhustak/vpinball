@@ -2357,10 +2357,10 @@ void Player::UpdateTelemetryAndTestScript()
             const auto* const flipper = static_cast<const Flipper*>(part);
             VPX::Telemetry::FlipperState fs;
             fs.name = flipper->GetName();
-            if (flipper->m_phitflipper != nullptr)
+            if (const HitFlipper* const hitFlipper = flipper->GetHitFlipper(); hitFlipper != nullptr)
             {
-               fs.angle = RADTOANG(flipper->m_phitflipper->m_flipperMover.m_angleCur);
-               fs.active = flipper->m_phitflipper->m_flipperMover.m_solState;
+               fs.angle = RADTOANG(hitFlipper->m_flipperMover.m_angleCur);
+               fs.active = hitFlipper->m_flipperMover.m_solState;
             }
             else
             {

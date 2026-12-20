@@ -1196,7 +1196,9 @@
     <ClCompile Include="$(SolutionDir)/../../src/utils/objloader.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/utils/StackTrace.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/utils/TableHash.cpp" />
-    <ClCompile Include="$(SolutionDir)/../../src/utils/TableTelemetry.cpp" />
+    <ClCompile Include="$(SolutionDir)/../../src/utils/TableTelemetry.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="$(SolutionDir)/../../src/utils/ushock_output.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/utils/wintimer.cpp" />
     <ClCompile Include="$(SolutionDir)/../../third-party/include/pole/pole.cpp">
