@@ -54,6 +54,8 @@ void FrontendHomePage::BuildPage()
 
    AddItem(std::make_unique<InGameUIItem>("Updates"s, "Check for and install nhustak/vpinball releases from GitHub"s, "settings/updates"s));
 
+   AddItem(std::make_unique<InGameUIItem>("Table Folders"s, "Manage local and network (UNC) directories scanned for tables"s, "settings/table_folders"s));
+
    AddItem(std::make_unique<InGameUIItem>("Frontend Settings"s, ""s, "settings/frontend"s));
 
    if (m_player->m_liveUI->m_inGameUI.UsesDesktopRenderer() && !m_player->IsVR())

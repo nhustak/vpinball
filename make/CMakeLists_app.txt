@@ -26,6 +26,7 @@ if(PLATFORM STREQUAL "windows")
       third-party/include/bc7f/basisu_bc7f.cpp
       third-party/include/textedit/TextEditor.cpp
       src/core/generated/vpinball_standalone_i.c
+      src/utils/TableFoldersList.cpp
       PROPERTIES SKIP_PRECOMPILE_HEADERS ON
    )
 

@@ -547,6 +547,8 @@ set(VPX_SOURCES
    src/ui/live/ingameui/StartupWizardPage.cpp
    src/ui/live/ingameui/StereoSettingsPage.h
    src/ui/live/ingameui/StereoSettingsPage.cpp
+   src/ui/live/ingameui/TableFoldersPage.h
+   src/ui/live/ingameui/TableFoldersPage.cpp
    src/ui/live/ingameui/TableMiscPage.h
    src/ui/live/ingameui/TableMiscPage.cpp
    src/ui/live/ingameui/TableOptionsPage.h
@@ -571,6 +573,8 @@ set(VPX_SOURCES
    src/utils/BiffWriter.h
    src/utils/md2.cpp
    src/utils/md2.h
+   src/utils/TableFoldersList.cpp
+   src/utils/TableFoldersList.h
    src/utils/TableHash.cpp
    src/utils/TableHash.h
    src/utils/bulb.cpp
@@ -1026,4 +1030,9 @@ set(VPX_GL_SHADERS
    Stereo.fxh
    StereoShader.glfx
    UIShader.glfx
+)
+
+set_source_files_properties(
+   src/utils/TableFoldersList.cpp
+   PROPERTIES SKIP_PRECOMPILE_HEADERS ON
 )

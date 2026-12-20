@@ -14,6 +14,7 @@
 ## Fork Features & Improvements
 
 - **Drag-and-Drop Multi-Monitor Window Positioning & Persistence:** Drag playfield, backglass, and DMD windows freely across monitors and automatically remember each window's monitor, position, and size across launches, plus an interactive drag-and-drop display layout preview and configurable **Frontend Display** setting under **Settings → Frontend Settings**.
+- **Multi-Folder Table Library Manager:** Dedicated **Table Folders** manager under **Settings → Table Folders** (also linked from **Settings → Frontend Settings** and embedded in the **Startup Wizard**) for managing multiple local and network (UNC) table directories (`\\server\share\...`) with asynchronous accessible/offline status checks, OS folder browsing, manual path entry, reordering, removal, full keyboard navigation, and automatic library rescans.
 - **Streamlined Input Settings:** Cleaner mapping rows without repetitive filler subtitles, tighter horizontal spacing with alternating row striping on wide/ultrawide/8K displays, and a **Quick Filter** search bar for actions and inputs.
 - **Dedicated Error Log & Recent Failures Viewer:** Rolling `errors.log` with `[Table: <name>]` context, mirrored notification errors, and an in-app **Recent Failures** viewer under **Settings → Logging Settings**.
 - **Unattended CLI Smoke Testing & Screenshots:** `-Unattended` (`-NoDialogs`), `-SmokeTest <seconds>`, and `-Screenshot "<out.png>"` flags for automated table testing without blocking modal dialogs or first-run overlays.
