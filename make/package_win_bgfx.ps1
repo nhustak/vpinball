@@ -37,6 +37,8 @@ $ErrorActionPreference = 'Stop'
 
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 
+. (Join-Path $PSScriptRoot 'package_win_bgfx.common.ps1')
+
 if ([string]::IsNullOrWhiteSpace($BuildDir)) {
     $BuildDir = Join-Path $RepoRoot '.build\bin\vpx\Release_BGFX-x64'
 }
@@ -49,70 +51,6 @@ if ([string]::IsNullOrWhiteSpace($OutputDir)) {
 }
 elseif (-not [System.IO.Path]::IsPathRooted($OutputDir)) {
     $OutputDir = Join-Path $RepoRoot $OutputDir
-}
-
-function Get-DefaultVersion {
-    $vpVersionHeader = Join-Path $RepoRoot 'src\core\vpversion.h'
-    $major = '10'
-    $minor = '9'
-    $rev = '0'
-    if (Test-Path -LiteralPath $vpVersionHeader) {
-        $content = Get-Content -LiteralPath $vpVersionHeader -Raw
-        if ($content -match 'VP_VERSION_MAJOR\s+(\d+)') { $major = $Matches[1] }
-        if ($content -match 'VP_VERSION_MINOR\s+(\d+)') { $minor = $Matches[1] }
-        if ($content -match 'VP_VERSION_REV\s+(\d+)')   { $rev = $Matches[1] }
-    }
-    $sha = 'local'
-    if (Get-Command git -ErrorAction SilentlyContinue) {
-        $gitSha = (& git -C $RepoRoot rev-parse --short HEAD 2>$null)
-        if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($gitSha)) {
-            $sha = $gitSha.Trim()
-        }
-    }
-    return "$major.$minor.$rev-$sha"
-}
-
-function ConvertTo-NumericVersion {
-    param([Parameter(Mandatory)][string]$DisplayVersion)
-
-    $parts = @(0, 0, 0, 0)
-    $numberMatches = [regex]::Matches($DisplayVersion, '\d+')
-    for ($i = 0; $i -lt [Math]::Min(4, $numberMatches.Count); $i++) {
-        $val = [int]$numberMatches[$i].Value
-        if ($val -lt 0) { $val = 0 }
-        if ($val -gt 65535) { $val = 65535 }
-        $parts[$i] = $val
-    }
-    return ($parts -join '.')
-}
-
-function Find-Iscc {
-    param([string]$ExplicitPath)
-
-    if (-not [string]::IsNullOrWhiteSpace($ExplicitPath)) {
-        if (Test-Path -LiteralPath $ExplicitPath) {
-            return (Resolve-Path -LiteralPath $ExplicitPath).Path
-        }
-        throw "Specified ISCC.exe was not found: $ExplicitPath"
-    }
-
-    $cmd = Get-Command ISCC.exe -ErrorAction SilentlyContinue
-    if ($cmd) {
-        return $cmd.Source
-    }
-
-    $candidates = @(
-        (Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'),
-        (Join-Path $env:ProgramFiles 'Inno Setup 6\ISCC.exe'),
-        (Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe')
-    )
-    foreach ($candidate in $candidates) {
-        if (-not [string]::IsNullOrWhiteSpace($candidate) -and (Test-Path -LiteralPath $candidate)) {
-            return $candidate
-        }
-    }
-
-    throw 'Inno Setup compiler (ISCC.exe) was not found on PATH or in standard install locations. Install Inno Setup 6 or pass -IsccPath / -SkipInstaller.'
 }
 
 function Find-MsvcCrtRedistDir {
@@ -391,37 +329,8 @@ function Test-StagedRuntimeDependencies {
     Write-Host ("  Verified {0} PE binaries with no missing runtime DLL dependencies." -f $targets.Count) -ForegroundColor Green
 }
 
-function Copy-DirectoryFiltered {
-    param(
-        [Parameter(Mandatory)][string]$Source,
-        [Parameter(Mandatory)][string]$Destination
-    )
-
-    $excludedExtensions = @('.pdb', '.exp', '.lib', '.ilk', '.iobj', '.ipdb', '.log')
-    $excludedNames = @('VPinballX.ini')
-
-    New-Item -ItemType Directory -Path $Destination -Force | Out-Null
-    $sourceFull = (Resolve-Path -LiteralPath $Source).Path.TrimEnd('\', '/')
-
-    Get-ChildItem -LiteralPath $sourceFull -Recurse -File | ForEach-Object {
-        if ($excludedExtensions -contains $_.Extension.ToLowerInvariant()) {
-            return
-        }
-        if ($excludedNames -contains $_.Name) {
-            return
-        }
-        $rel = $_.FullName.Substring($sourceFull.Length).TrimStart('\', '/')
-        $destFile = Join-Path $Destination $rel
-        $destParent = Split-Path -Path $destFile -Parent
-        if (-not (Test-Path -LiteralPath $destParent)) {
-            New-Item -ItemType Directory -Path $destParent -Force | Out-Null
-        }
-        Copy-Item -LiteralPath $_.FullName -Destination $destFile -Force
-    }
-}
-
 if ([string]::IsNullOrWhiteSpace($Version)) {
-    $Version = Get-DefaultVersion
+    $Version = Get-DefaultVersion -RepoRoot $RepoRoot
 }
 $Version = $Version.Trim()
 if ($Version.StartsWith('v') -or $Version.StartsWith('V')) {
