@@ -140,6 +140,7 @@ private:
    // Frame content builders, to be called inside their context's frame, with the context current
    void BuildMainUI(const int width, const int height);
    void BuildOverlayUI();
+   void UpdateAutoUpdaterUI();
    // Per command list CPU snapshots of a layer's UI geometry. Each layer owns its pool: the two
    // layers are recorded into the same pass and must not overwrite each other's in-flight snapshots
    struct UIGeometryPool
@@ -202,6 +203,7 @@ private:
 
    // Notifications
    NotificationOverlay m_notificationOverlay;
+   bool m_updateToastShown = false;
 
    // MarkDown support
    ImGuiID markdown_start_id;

@@ -62,6 +62,9 @@
     <ClCompile Include="../../tests/core/test-filelocator.cpp">
       <Filter>core</Filter>
     </ClCompile>
+    <ClCompile Include="../../tests/core/test-githubupdater.cpp">
+      <Filter>core</Filter>
+    </ClCompile>
     <ClCompile Include="../../tests/core/test-layeredinipropertystore.cpp">
       <Filter>core</Filter>
     </ClCompile>

@@ -523,6 +523,8 @@ set(VPX_SOURCES
    src/ui/live/ingameui/LoadingPage.cpp
    src/ui/live/ingameui/LoggingSettingsPage.h
    src/ui/live/ingameui/LoggingSettingsPage.cpp
+   src/ui/live/ingameui/UpdateSettingsPage.h
+   src/ui/live/ingameui/UpdateSettingsPage.cpp
    src/ui/live/ingameui/MiscSettingsPage.h
    src/ui/live/ingameui/MiscSettingsPage.cpp
    src/ui/live/ingameui/NudgeSensorSettingsPage.h
@@ -590,6 +592,8 @@ set(VPX_SOURCES
    src/utils/JSONSerializer.h
    src/utils/objloader.cpp
    src/utils/objloader.h
+   src/utils/GitHubUpdater.cpp
+   src/utils/GitHubUpdater.h
    src/utils/Logger.cpp
    src/utils/Logger.h
    src/utils/TableTelemetry.cpp

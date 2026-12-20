@@ -20,6 +20,7 @@ set(VPX_TEST_SOURCES
    tests/core/test-def.cpp
    tests/core/test-editablereg.cpp
    tests/core/test-filelocator.cpp
+   tests/core/test-githubupdater.cpp
    tests/core/test-layeredinipropertystore.cpp
    tests/core/test-pinundo.cpp
    tests/core/test-player.cpp
@@ -224,6 +225,8 @@ if(PLATFORM STREQUAL "windows")
       dxguid.lib
       nvapi.lib
       winmm.lib
+      winhttp.lib
+      bcrypt.lib
       dinput8.lib
       opusfile.lib
       opus.lib
@@ -431,6 +434,8 @@ elseif(PLATFORM STREQUAL "windows-mingw")
       z
       backtrace
       dbghelp
+      winhttp
+      bcrypt
    )
 
    target_link_options(vpx-test PUBLIC

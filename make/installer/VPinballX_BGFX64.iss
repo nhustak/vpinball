@@ -47,6 +47,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 CloseApplications=yes
 CloseApplicationsFilter=VPinballX_BGFX64.exe
+RestartApplications=yes
 LicenseFile={#RepoRoot}\LICENSE
 SetupIconFile={#RepoRoot}\src\ui\win\res\vpinball.ico
 UninstallDisplayIcon={app}\VPinballX_BGFX64.exe
@@ -75,3 +76,10 @@ Name: "{autodesktop}\Visual Pinball X (BGFX)"; Filename: "{app}\VPinballX_BGFX64
 
 [Run]
 Filename: "{app}\VPinballX_BGFX64.exe"; Description: "{cm:LaunchProgram,Visual Pinball X (BGFX)}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\VPinballX_BGFX64.exe"; Flags: nowait skipifnotsilent; Check: ShouldRelaunchAfterSilentInstall
+
+[Code]
+function ShouldRelaunchAfterSilentInstall: Boolean;
+begin
+  Result := ExpandConstant('{param:RELAUNCH|0}') = '1';
+end;

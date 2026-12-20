@@ -27,6 +27,7 @@ public:
    void Close();
 
    bool ProposeInputLayout(const string& deviceName, const std::function<void(bool, bool)>& handler);
+   void OpenUpdateInstallModePrompt(const string& releaseTag);
 
    void AddPage(const string &path, const std::function<std::unique_ptr<InGameUIPage>()>& pageFactory);
    void Navigate(const string &path, bool isBack = false);
