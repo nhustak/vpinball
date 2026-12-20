@@ -160,7 +160,10 @@ void StartupWizardModel::UseDetectedOutput(const VPXWindowId output)
    m_layoutCustomized = true;
 }
 
-bool StartupWizardModel::ShouldAutoOpen(const Settings& appSettings) { return appSettings.GetPlayer_StartupWizardVersion() != kStartupWizardVersion && !appSettings.GetFrontend_SetupDone(); }
+bool StartupWizardModel::ShouldAutoOpen(const Settings& appSettings)
+{
+   return !IsUnattendedMode() && appSettings.GetPlayer_StartupWizardVersion() != kStartupWizardVersion && !appSettings.GetFrontend_SetupDone();
+}
 
 StartupWizardModel::MainMode StartupWizardModel::GetConfiguredMainMode(const Settings& settings, MainMode fallback)
 {

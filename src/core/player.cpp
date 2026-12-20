@@ -500,6 +500,8 @@ Player::Player(PinTable *const table, const PlayMode playMode, LoadProgress &loa
 // First launches: present the touch controls by briefly showing their overlay (unless always shown)
 void Player::ShowTouchControlsHint()
 {
+   if (IsUnattendedMode())
+      return;
    const int numberOfTimesToShowTouchMessage = g_settingsService.GetAppSettings().GetPlayer_NumberOfTimesToShowTouchMessage();
    if (m_liveUI == nullptr || m_vrDevice || numberOfTimesToShowTouchMessage == 0 || g_settingsService.GetAppSettings().GetPlayer_TouchOverlay())
       return;
