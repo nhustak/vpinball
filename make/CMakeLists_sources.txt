@@ -111,6 +111,7 @@ set(VPX_SOURCES
    src/input/SensorMapping.h
    src/input/SensorMapping.cpp
    src/input/SDLInputHandler.h
+   src/input/WindowsKeyHookPolicy.h
    src/input/XRInputHandler.h
 
    src/math/bbox.h

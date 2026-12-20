@@ -8,6 +8,7 @@
 #include "core/VPApp.h"
 #include "core/VPXPluginAPIImpl.h"
 #include "input/PlungerHandler.h"
+#include "input/WindowsKeyHookPolicy.h"
 #include "math/bbox.h"
 #include "physics/PhysicsEngine.h"
 #include "physics/cabinet/NudgeHandler.h"
@@ -1956,13 +1957,31 @@ void InputManager::Autostart(const uint32_t initialDelayMs, const uint32_t retry
 
 LRESULT CALLBACK InputManager::LowLevelKeyboardProc(int nCode, WPARAM wParam, LPARAM lParam)
 {
-   if (auto p = reinterpret_cast<KBDLLHOOKSTRUCT*>(lParam); //
-      nCode == HC_ACTION //
-      && (wParam == WM_KEYDOWN || wParam == WM_KEYUP) //
-      && (p->vkCode == VK_LWIN || p->vkCode == VK_RWIN) //
-      && g_pplayer //
-      && !g_pplayer->IsVR() // Not yet implemented in VR
-      && g_pplayer->m_playfieldWnd->IsFocused())
+   const auto* p = reinterpret_cast<const KBDLLHOOKSTRUCT*>(lParam);
+   const bool nCodeIsAction = (nCode == HC_ACTION);
+   const bool isKeyDownOrUp = (wParam == WM_KEYDOWN || wParam == WM_KEYUP);
+   const bool isWindowsKey = nCodeIsAction && p != nullptr && (p->vkCode == VK_LWIN || p->vkCode == VK_RWIN);
+
+   VPX::WindowsKeyHookState hookState {
+      .nCodeIsAction = nCodeIsAction,
+      .isKeyDownOrUp = isKeyDownOrUp,
+      .isWindowsKey = isWindowsKey,
+      .hasPlayer = (g_pplayer != nullptr),
+   };
+
+   if (nCodeIsAction && isKeyDownOrUp && isWindowsKey && g_pplayer != nullptr)
+   {
+      const HWND playfieldHwnd = g_pplayer->m_playfieldWnd ? g_pplayer->m_playfieldWnd->GetNativeHWND() : nullptr;
+      const bool isForeground = (playfieldHwnd != nullptr) && (GetForegroundWindow() == playfieldHwnd);
+
+      hookState.isVR = g_pplayer->IsVR();
+      hookState.isFrontendMode = (g_pplayer->m_playMode == Player::PlayMode::Frontend);
+      hookState.isInGameUIOpen = (g_pplayer->m_liveUI != nullptr) && g_pplayer->m_liveUI->IsInGameUIOpened();
+      hookState.isPlayfieldFocused = (g_pplayer->m_playfieldWnd != nullptr) && g_pplayer->m_playfieldWnd->IsFocused();
+      hookState.isPlayfieldForeground = isForeground;
+   }
+
+   if (VPX::ShouldSuppressWindowsKey(hookState))
    {
       // Block further processing and directly send event to SDL for internal processing
       // Note that this will not block hotkeys (for example Xbox Game Bar: Win+G, Win+Alt+R, etc.)
@@ -1986,7 +2005,7 @@ LRESULT CALLBACK InputManager::LowLevelKeyboardProc(int nCode, WPARAM wParam, LP
       }
       return 1;
    }
-   return CallNextHookEx(g_pplayer->m_pininput.m_hKeyboardHook, nCode, wParam, lParam);
+   return CallNextHookEx(g_pplayer ? g_pplayer->m_pininput.m_hKeyboardHook : nullptr, nCode, wParam, lParam);
 }
 
 void InputManager::AllowAccessibilityShortcutKeys(bool bAllowKeys)
