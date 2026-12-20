@@ -3,6 +3,9 @@
 #include "core/stdafx.h"
 #include "InGameUIWidgets.h"
 
+#include <algorithm>
+#include <cctype>
+
 #include "InGameUIPage.h"
 
 #include "core/VPApp.h"
@@ -11,6 +14,7 @@
 #include "ui/live/ImGuiHelpers.h"
 
 #include "imgui/imgui_internal.h"
+#include "imgui/imgui_stdlib.h"
 
 namespace VPX::InGameUI
 {
@@ -337,5 +341,50 @@ void RenderDesktopHintBar(Player* player, ImDrawList* const drawList, const ImVe
       drawList->AddText(ImVec2(chipMax.x + gap, textY), ImGui::GetColorU32(ImGuiCol_TextDisabled), hint.label.c_str());
       x = chipMax.x + gap + ImGui::CalcTextSize(hint.label.c_str()).x + hintGap;
    }
+}
+
+bool ContainsCaseInsensitive(const string& haystack, const string& needle)
+{
+   if (needle.empty())
+      return true;
+   return std::ranges::search(haystack, needle, [](char a, char b) {
+      return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b));
+   }).begin() != haystack.end();
+}
+
+bool RenderQuickFilterBar(Player* player, const ImVec4& rect, const char* id, const char* hint, string& filter)
+{
+   const ImGuiStyle& style = ImGui::GetStyle();
+   const float dpi = player->m_liveUI->GetDPI();
+   const float barW = std::min(rect.z, 760.f * dpi);
+   const ImVec2 savedCursor = ImGui::GetCursorPos();
+
+   ImGui::SetCursorScreenPos(ImVec2(rect.x, rect.y));
+   const float clearW = !filter.empty() ? IconButtonInkSize(ICON_LC_X).x + style.ItemSpacing.x : 0.f;
+   ImGui::SetNextItemWidth(std::max(0.f, barW - clearW));
+   bool changed = ImGui::InputTextWithHint(id, hint, &filter);
+   if (ImGui::IsItemDeactivated() && ImGui::IsKeyPressed(ImGuiKey_Escape))
+   {
+      if (!filter.empty())
+      {
+         filter.clear();
+         changed = true;
+      }
+   }
+   if (!filter.empty())
+   {
+      ImGui::SameLine(0.f, style.ItemSpacing.x);
+      if (IconButtonInk(ICON_LC_X, std::format("{}_Clear", id).c_str()))
+      {
+         ImGui::ClearActiveID();
+         filter.clear();
+         changed = true;
+      }
+      if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
+         ImGui::SetTooltip("Clear filter");
+   }
+
+   ImGui::SetCursorPos(savedCursor);
+   return changed;
 }
 }

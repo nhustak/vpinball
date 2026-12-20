@@ -19,6 +19,7 @@ class InputDevicePage final : public InGameUIPage
 public:
    InputDevicePage(uint16_t deviceId);
 
+   void Update(float elapsedS) override;
    void CollectPanes(vector<InGameUIPane>& panes) override;
 
 private:
@@ -46,7 +47,7 @@ private:
    void BuildPage() override;
 
    bool BuildActionMappingItems(bool& hasMapping, const vector<InputAction*>& actions, const StoredMappingSnapshot& storedMappings);
-   void BuildSensorMappingItems(bool& hasMapping);
+   bool BuildSensorMappingItems(bool& hasMapping);
    vector<ElementMapping> CollectElementMappings();
    vector<ElementMapping> ResolveElementVariants(uint16_t elementId, bool isAxis, const vector<ElementMapping>& bound);
    vector<ElementMapping> ResolveAnchorVariants(const DeviceLayoutAnchor& anchor);
@@ -55,7 +56,7 @@ private:
    vector<ElementMapping> CollectUnmappedStoredElementMappings(const vector<ElementMapping>& rows, const StoredMappingSnapshot& storedMappings);
    void SelectAnchorElement(int anchorIndex);
    void EnsureSelectedElement();
-   void AddElementComboItem(const ElementMapping& element, const vector<InputAction*>& actions, const StoredMappingSnapshot& storedMappings);
+   bool AddElementComboItem(const ElementMapping& element, const vector<InputAction*>& actions, const StoredMappingSnapshot& storedMappings, bool applyFilter = false);
    void RenderDeviceLayout(const ImVec4& rect);
 
    const uint16_t m_deviceId;
@@ -68,6 +69,8 @@ private:
    int m_clickAnchor = -1; // last clicked anchor; repeated clicks cycle its element variants
    int m_hoveredAnchorIndex = -1; // anchor hovered last frame; links caption/callout highlight
    size_t m_clickVariant = 0;
+   string m_filter;
+   string m_appliedFilter;
 };
 
 }

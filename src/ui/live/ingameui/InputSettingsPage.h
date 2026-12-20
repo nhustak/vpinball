@@ -22,7 +22,13 @@ class InputMappingsPage final : public InGameUIPage
 public:
    InputMappingsPage();
 
+   void Update(float elapsedS) override;
+   void CollectPanes(vector<InGameUIPane>& panes) override;
+
 private:
    void BuildPage() override;
+
+   string m_filter;
+   string m_appliedFilter;
 };
 }
