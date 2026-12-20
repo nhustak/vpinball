@@ -75,36 +75,58 @@ jobs:
         working-directory: build/Release
         shell: pwsh
         run: |
-          & .\VPXTest_BGFX64.exe --test-case-exclude="*[render]*"
-          $status = $LASTEXITCODE
-          if (Test-Path -LiteralPath 'test-assets/test_results.txt') {
-            Get-Content -LiteralPath 'test-assets/test_results.txt'
+          $resultsPath = 'test-assets/test_results.txt'
+          if (Test-Path -LiteralPath $resultsPath) {
+            Remove-Item -LiteralPath $resultsPath -Force
           }
-          elseif ($status -ne 0) {
+
+          $proc = Start-Process -FilePath '.\VPXTest_BGFX64.exe' -ArgumentList '--test-case-exclude="*[render]*"' -Wait -PassThru
+          $status = $proc.ExitCode
+
+          $results = ''
+          if (Test-Path -LiteralPath $resultsPath) {
+            $results = Get-Content -LiteralPath $resultsPath -Raw
+            if (-not [string]::IsNullOrWhiteSpace($results)) {
+              Write-Output $results
+            }
+          }
+
+          $hasDoctestSummary = (-not [string]::IsNullOrWhiteSpace($results)) -and ($results -match '\[doctest\]')
+          if ($status -ne 0 -or -not $hasDoctestSummary) {
             $hex = [BitConverter]::ToUInt32([BitConverter]::GetBytes([int]$status), 0)
-            Write-Host ("VPXTest_BGFX64.exe exited with {0} (0x{1:X8}) without producing test-assets/test_results.txt" -f $status, $hex)
-            Write-Host "DLLs in ${PWD}:"
-            Get-ChildItem -Filter '*.dll' | Sort-Object Name | ForEach-Object { Write-Host "  $($_.Name)" }
-            $dumpbinPath = $null
-            $dumpbinCmd = Get-Command dumpbin.exe -ErrorAction SilentlyContinue
-            if ($dumpbinCmd) {
-              $dumpbinPath = $dumpbinCmd.Source
+            if (-not $hasDoctestSummary) {
+              Write-Host ("VPXTest_BGFX64.exe exited with {0} (0x{1:X8}) without producing [doctest] summary output in {2}" -f $status, $hex, $resultsPath)
             }
             else {
-              $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
-              if (Test-Path -LiteralPath $vswhere) {
-                $vsPath = & $vswhere -latest -prerelease -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-                if ($vsPath) {
-                  $found = Get-ChildItem -Path (Join-Path $vsPath 'VC\Tools\MSVC') -Filter 'dumpbin.exe' -Recurse -ErrorAction SilentlyContinue |
-                    Where-Object { $_.FullName -match 'Hostx64\\x64\\dumpbin\.exe$' } |
-                    Select-Object -First 1
-                  if ($found) { $dumpbinPath = $found.FullName }
+              Write-Host ("VPXTest_BGFX64.exe failed with exit code {0} (0x{1:X8})" -f $status, $hex)
+            }
+            if ([string]::IsNullOrWhiteSpace($results)) {
+              Write-Host "DLLs in ${PWD}:"
+              Get-ChildItem -Filter '*.dll' | Sort-Object Name | ForEach-Object { Write-Host "  $($_.Name)" }
+              $dumpbinPath = $null
+              $dumpbinCmd = Get-Command dumpbin.exe -ErrorAction SilentlyContinue
+              if ($dumpbinCmd) {
+                $dumpbinPath = $dumpbinCmd.Source
+              }
+              else {
+                $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+                if (Test-Path -LiteralPath $vswhere) {
+                  $vsPath = & $vswhere -latest -prerelease -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+                  if ($vsPath) {
+                    $found = Get-ChildItem -Path (Join-Path $vsPath 'VC\Tools\MSVC') -Filter 'dumpbin.exe' -Recurse -ErrorAction SilentlyContinue |
+                      Where-Object { $_.FullName -match 'Hostx64\\x64\\dumpbin\.exe$' } |
+                      Select-Object -First 1
+                    if ($found) { $dumpbinPath = $found.FullName }
+                  }
                 }
               }
+              if ($dumpbinPath) {
+                Write-Host "PE dependents (dumpbin /dependents):"
+                & $dumpbinPath /nologo /dependents .\VPXTest_BGFX64.exe
+              }
             }
-            if ($dumpbinPath) {
-              Write-Host "PE dependents (dumpbin /dependents):"
-              & $dumpbinPath /nologo /dependents .\VPXTest_BGFX64.exe
+            if ($status -eq 0) {
+              exit 1
             }
           }
           exit $status
