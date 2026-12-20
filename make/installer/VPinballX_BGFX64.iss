@@ -70,9 +70,9 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Excludes: "VPinballX.ini,*.log,*.pdb,*.exp,*.lib,*.ilk,*.iobj,*.ipdb"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\Visual Pinball X (BGFX)"; Filename: "{app}\VPinballX_BGFX64.exe"; WorkingDir: "{app}"
+Name: "{group}\Visual Pinball X (BGFX)"; Filename: "{app}\VPinballX_BGFX64.exe"; WorkingDir: "{app}"; Comment: "Visual Pinball X (BGFX) v{#AppVersion}"
 Name: "{group}\{cm:UninstallProgram,Visual Pinball X (BGFX)}"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\Visual Pinball X (BGFX)"; Filename: "{app}\VPinballX_BGFX64.exe"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{autodesktop}\Visual Pinball X (BGFX)"; Filename: "{app}\VPinballX_BGFX64.exe"; WorkingDir: "{app}"; Comment: "Visual Pinball X (BGFX) v{#AppVersion}"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\VPinballX_BGFX64.exe"; Description: "{cm:LaunchProgram,Visual Pinball X (BGFX)}"; Flags: nowait postinstall skipifsilent

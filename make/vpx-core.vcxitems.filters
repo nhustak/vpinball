@@ -1233,6 +1233,9 @@
     <ClCompile Include="$(SolutionDir)/../../src/utils/TableHash.cpp">
       <Filter>utils</Filter>
     </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../src/utils/TrayIcon.cpp">
+      <Filter>utils</Filter>
+    </ClCompile>
     <ClCompile Include="$(SolutionDir)/../../src/utils/ushock_output.cpp">
       <Filter>utils</Filter>
     </ClCompile>
@@ -1243,6 +1246,9 @@
       <Filter>utils</Filter>
     </ClCompile>
     <ClCompile Include="$(SolutionDir)/../../src/utils/fileio.cpp">
+      <Filter>utils</Filter>
+    </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../src/utils/ForkVersionDisplay.cpp">
       <Filter>utils</Filter>
     </ClCompile>
     <ClCompile Include="$(SolutionDir)/../../src/utils/GitHubUpdater.cpp">
@@ -2585,7 +2591,13 @@
     <ClInclude Include="$(SolutionDir)/../../src/utils/TableHash.h">
       <Filter>utils</Filter>
     </ClInclude>
+    <ClInclude Include="$(SolutionDir)/../../src/utils/TrayIcon.h">
+      <Filter>utils</Filter>
+    </ClInclude>
     <ClInclude Include="$(SolutionDir)/../../src/utils/ushock_output.h">
+      <Filter>utils</Filter>
+    </ClInclude>
+    <ClInclude Include="$(SolutionDir)/../../src/utils/ForkVersionDisplay.h">
       <Filter>utils</Filter>
     </ClInclude>
     <ClInclude Include="$(SolutionDir)/../../src/utils/GitHubUpdater.h">

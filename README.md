@@ -17,6 +17,7 @@
 - **Streamlined Input Settings:** Cleaner mapping rows without repetitive filler subtitles, tighter horizontal spacing with alternating row striping on wide/ultrawide/8K displays, and a **Quick Filter** search bar for actions and inputs.
 - **Dedicated Error Log & Recent Failures Viewer:** Rolling `errors.log` with `[Table: <name>]` context, mirrored notification errors, and an in-app **Recent Failures** viewer under **Settings → Logging Settings**.
 - **Unattended CLI Smoke Testing & Screenshots:** `-Unattended` (`-NoDialogs`), `-SmokeTest <seconds>`, and `-Screenshot "<out.png>"` flags for automated table testing without blocking modal dialogs or first-run overlays.
+- **Easy Version Visibility:** Displays the exact fork release version (`VP_FORK_RELEASE_TAG` or local `dev` revision/SHA) on Desktop/Start Menu shortcut tooltips, Windows `.exe` file properties, taskbar window titles, a lightweight Windows system tray icon with right-click version/copy/focus/exit menu, and a subtle in-app header badge.
 - **Windows x64 BGFX Installer & Portable Releases:** Self-contained `Setup.exe` (per-user by default with all-users option, preserves existing configs and tables on upgrade) and portable `.zip` packages with bundled MSVC x64 runtime DLLs and `SHA256SUMS.txt` published on [GitHub Releases](https://github.com/nhustak/vpinball/releases/latest) — ready to run on clean Windows machines without installing Visual Studio or a separate VC++ Redistributable.
 
 ## Download & Install (Windows x64 BGFX)

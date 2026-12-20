@@ -22,6 +22,7 @@
 #include "ui/live/ingameui/LoadingPage.h"
 #include "ui/live/LiveUI.h"
 #include "ui/VPXFileFeedback.h"
+#include "utils/ForkVersionDisplay.h"
 
 #include <fstream>
 #include <optional>
@@ -3003,6 +3004,20 @@ void FrontendUI::DrawInfoBand()
          hints.insert(hints.end() - 1, { "Stereo", m_player->IsVR() ? "desktop" : "VR" });
    }
    InGameUI::RenderDesktopHintBar(m_player, drawList, ImVec2(0.f, io.DisplaySize.y - InGameUI::DesktopHintBarHeight(m_player)), io.DisplaySize.x, hints);
+
+   // Subtle top-right version badge so the running fork build is visible at a glance in fullscreen cabinet mode
+   static const string versionBadge = VPX::GetForkVersionShort();
+   const float dpi = m_liveUI.GetDPI();
+   ImFont *const font = ImGui::GetFont();
+   const float fontSize = ImGui::GetFontSize();
+   const ImVec2 textSize = font->CalcTextSizeA(fontSize, FLT_MAX, 0.f, versionBadge.c_str());
+   const float padX = 8.f * dpi;
+   const float padY = 4.f * dpi;
+   const float margin = 12.f * dpi;
+   const ImVec2 badgeMax(io.DisplaySize.x - margin, margin + textSize.y + 2.f * padY);
+   const ImVec2 badgeMin(badgeMax.x - textSize.x - 2.f * padX, margin);
+   drawList->AddRectFilled(badgeMin, badgeMax, IM_COL32(0, 0, 0, 96), 4.f * dpi);
+   drawList->AddText(font, fontSize, ImVec2(badgeMin.x + padX, badgeMin.y + padY), IM_COL32(255, 255, 255, 160), versionBadge.c_str());
 }
 
 

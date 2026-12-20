@@ -20,6 +20,7 @@ set(VPX_TEST_SOURCES
    tests/core/test-def.cpp
    tests/core/test-editablereg.cpp
    tests/core/test-filelocator.cpp
+   tests/core/test-forkversiondisplay.cpp
    tests/core/test-githubupdater.cpp
    tests/core/test-layeredinipropertystore.cpp
    tests/core/test-pinundo.cpp

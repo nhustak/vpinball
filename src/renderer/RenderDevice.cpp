@@ -7,6 +7,7 @@
 #include "math/math.h"
 #include "parts/Collection.h"
 #include "utils/denormals.h"
+#include "utils/ForkVersionDisplay.h"
 
 #ifdef _MSC_VER
 #include "dwmapi.h"
@@ -1866,7 +1867,7 @@ RenderDevice::RenderDevice(
    // It is configured as the playfield display: all of its settings come from the playfield window properties
    if (isVR && !g_isAndroid)
    {
-      VPX::Window* desktopWnd = new VPX::Window("Visual Pinball Desktop Display"s, g_settingsService.GetActiveSettings(), VPXWindowId::VPXWINDOW_Playfield);
+      VPX::Window* desktopWnd = new VPX::Window(VPX::GetWindowTitle("Visual Pinball Desktop Display"), g_settingsService.GetActiveSettings(), VPXWindowId::VPXWINDOW_Playfield);
 #ifdef ENABLE_BGFX
       // Color and depth format are likely wrong => use the ones selected by the OpenXR backend
       RenderTarget* backbuffer = new RenderTarget(this, SurfaceType::RT_DEFAULT, BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE, bgfx::TextureFormat::RGBA8, BGFX_INVALID_HANDLE,

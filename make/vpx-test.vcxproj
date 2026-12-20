@@ -56,6 +56,9 @@
     <ClCompile Include="../../tests/core/test-def.cpp" />
     <ClCompile Include="../../tests/core/test-editablereg.cpp" />
     <ClCompile Include="../../tests/core/test-filelocator.cpp" />
+    <ClCompile Include="../../tests/core/test-forkversiondisplay.cpp">
+        <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="../../tests/core/test-githubupdater.cpp" />
     <ClCompile Include="../../tests/core/test-layeredinipropertystore.cpp" />
     <ClCompile Include="../../tests/core/test-pinundo.cpp" />

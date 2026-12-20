@@ -592,10 +592,14 @@ set(VPX_SOURCES
    src/utils/JSONSerializer.h
    src/utils/objloader.cpp
    src/utils/objloader.h
+   src/utils/ForkVersionDisplay.cpp
+   src/utils/ForkVersionDisplay.h
    src/utils/GitHubUpdater.cpp
    src/utils/GitHubUpdater.h
    src/utils/Logger.cpp
    src/utils/Logger.h
+   src/utils/TrayIcon.cpp
+   src/utils/TrayIcon.h
 
    third-party/include/forsyth.h
    third-party/include/gpuprofiler.cpp
