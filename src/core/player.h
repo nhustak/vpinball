@@ -17,6 +17,7 @@
 #include "core/AudioLaneMixer.h"
 #include "core/CaptureSpec.h"
 #include "core/GameSession.h"
+#include "utils/TableTelemetry.h"
 #include "core/LoadingUIController.h"
 #include "core/TexturePreloader.h"
 #include "core/TimerManager.h"
@@ -454,14 +455,33 @@ public:
    bool m_hasScriptError = false;
    bool m_screenshotFailed = false;
 
+   // Telemetry & scripted test playback (-RecordTelemetry, -TelemetryHz, -TelemetrySummary, -TestScript)
+   std::filesystem::path m_telemetryPath;
+   int m_telemetryHz = VPX::Telemetry::kDefaultTelemetryHz;
+   std::filesystem::path m_telemetrySummaryPath;
+   std::filesystem::path m_testScriptPath;
+
 private:
    struct ScreenshotRequestState;
    void UpdateAutomatedSession();
+   void InitTelemetryAndTestScript();
+   void UpdateTelemetryAndTestScript();
+   void ExecuteTestScriptAction(const VPX::Telemetry::ScriptEvent& ev);
+   void ShutdownTelemetryAndTestScript();
+   void SetScriptVirtualAction(unsigned int actionId, bool pressed);
    uint64_t m_automatedStartTickUs = 0;
    uint64_t m_screenshotRequestTickUs = 0;
    bool m_screenshotRequested = false;
    bool m_screenshotHandled = false;
    std::shared_ptr<ScreenshotRequestState> m_screenshotState;
+
+   std::unique_ptr<VPX::Telemetry::TableTelemetryRecorder> m_telemetryRecorder;
+   std::unique_ptr<VPX::Telemetry::TestScriptPlayer> m_testScriptPlayer;
+   bool m_telemetryInitialized = false;
+   bool m_testScriptInitialized = false;
+   uint64_t m_telemetryErrorRevision = 0;
+   size_t m_telemetryMirroredErrorCount = 0;
+   std::unordered_map<unsigned int, int> m_scriptInputSlots;
 
 public:
 

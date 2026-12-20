@@ -67,6 +67,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File make\build_win_bgfx.ps1 -Reg
 
 The Release BGFX x64 binary is written to `.build\bin\vpx\Release_BGFX-x64\VPinballX_BGFX64.exe`.
 
+## Fork Features & Improvements
+
+- **AI Table Telemetry & Scripted Test Playback** — Structured JSONL session recording (`-RecordTelemetry <path.jsonl>`, `-TelemetryHz <1-120>`, `-TelemetrySummary <path.json>`) with line-by-line flushing, playfield element catalogs, sampled ball/flipper frames, hit/error events, and automatic `stuck_ball` / `out_of_bounds` anomaly detection, paired with deterministic JSON input & QA probe playback (`-TestScript <path.json>`) supporting virtual controls (`credit`, `start`, `plunger`, flippers, magna saves, nudges), `spawn_ball` test shots, `destroy_balls`, and `screenshot` actions.
+
 ## Features
 
 - Simulates pinball table physics and renders the table via [bgfx](https://bkaradzic.github.io/bgfx/overview.html) (Vulkan, Metal, DirectX 11/12, OpenGL/ES, WebGPU) (legacy DirectX 9 and OpenGL builds are working, but deprecated)

@@ -65,6 +65,7 @@
     <ClCompile Include="../../tests/core/test-startupwizard.cpp" />
     <ClCompile Include="../../tests/core/test-tablecatalog.cpp" />
     <ClCompile Include="../../tests/core/test-tabledb.cpp" />
+    <ClCompile Include="../../tests/core/test-tabletelemetry.cpp" />
     <ClCompile Include="../../tests/input/test-buttonmapping.cpp" />
     <ClCompile Include="../../tests/input/test-inputaction.cpp" />
     <ClCompile Include="../../tests/input/test-plunger-kalman.cpp" />

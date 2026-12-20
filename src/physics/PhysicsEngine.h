@@ -12,6 +12,10 @@
 class BallControl;
 class InputAction;
 class PlungerHandler;
+namespace VPX::Telemetry
+{
+class TableTelemetryRecorder;
+}
 
 class PhysicsEngine final
 {
@@ -90,6 +94,12 @@ public:
    // Last simulated time at which a ball hit the plunger vicinity (feedback for UI and toys)
    uint32_t GetLastPlungerHit() const { return m_lastPlungerHit; }
    void NotifyPlungerBallContact() { m_lastPlungerHit = m_time_msec; }
+
+   void SetTelemetryRecorder(VPX::Telemetry::TableTelemetryRecorder* recorder)
+   {
+      m_telemetryRecorder = recorder;
+      m_lastTelemetryHitMs.clear();
+   }
 
    // Access to the player services used by the physics objects. These are no-ops / null
    // when there is no active player (e.g. headless simulation).
@@ -188,6 +198,10 @@ private:
    uint32_t m_phys_max = 0;
    uint64_t m_phys_total_iterations = 0;
    uint64_t m_count = 0; // Number of frames included in the total variant of the counters
+
+   VPX::Telemetry::TableTelemetryRecorder* m_telemetryRecorder = nullptr;
+   std::unordered_map<uint64_t, uint32_t> m_lastTelemetryHitMs;
+   void RecordTelemetryCollision(const HitBall* pball, const HitObject* pho);
 
 #ifdef DEBUGPHYSICS
 public:
