@@ -1359,14 +1359,19 @@ void InGameUIDesktopRenderer::RenderItems(InGameUIPage& page, const vector<InGam
    const auto& items = page.GetItems();
    const float itemPadding = 6.f * dpi;
    const float itemAreaW = ImGui::GetContentRegionAvail().x;
+   // Cap row width on wide/ultrawide/8K displays so labels and right-aligned
+   // controls stay close enough to scan effortlessly across each row
+   const float rowW = std::min(itemAreaW, 760.f * dpi);
    const float markerW = ImGui::GetFrameHeight();
-   const float ctlW = std::clamp((itemAreaW - markerW) * 0.42f, 180.f * dpi, 420.f * dpi);
-   const float labelW = itemAreaW - ctlW - markerW - 2.f * style.ItemSpacing.x;
+   const float ctlW = std::clamp((rowW - markerW) * 0.44f, 180.f * dpi, 340.f * dpi);
+   const float labelW = rowW - ctlW - markerW - 2.f * style.ItemSpacing.x;
    const float textH = ImGui::GetTextLineHeight();
    const float frameH = ImGui::GetFrameHeight();
    ImDrawList* const itemDrawList = ImGui::GetWindowDrawList();
    const ImU32 hoveredBackgroundColor = ImGui::GetColorU32(IM_COL32(0, 0, 128, 50));
+   const ImU32 zebraBackgroundColor = ImGui::GetColorU32(IM_COL32(255, 255, 255, 8));
    const ImU32 separatorColor = ImGui::GetColorU32(IM_COL32(255, 255, 255, 22));
+   int rowIndex = 0;
 
    for (int i = 0; i < (int)items.size(); i++)
    {
@@ -1416,7 +1421,8 @@ void InGameUIDesktopRenderer::RenderItems(InGameUIPage& page, const vector<InGam
             ImGui::Text("%s", item->m_label.c_str());
             ImGui::PopFont();
             const ImVec2 max = ImGui::GetItemRectMax();
-            itemDrawList->AddLine(ImVec2(rowPos.x, max.y + 2.f * dpi), ImVec2(rowPos.x + itemAreaW, max.y + 2.f * dpi), ImGui::GetColorU32(IM_COL32(255, 255, 255, 140)));
+            itemDrawList->AddLine(ImVec2(rowPos.x, max.y + 2.f * dpi), ImVec2(rowPos.x + rowW, max.y + 2.f * dpi), ImGui::GetColorU32(IM_COL32(255, 255, 255, 140)));
+            rowIndex = 0;
             break;
          }
          case InGameUIItem::LabelType::Markdown:
@@ -1458,14 +1464,14 @@ void InGameUIDesktopRenderer::RenderItems(InGameUIPage& page, const vector<InGam
       // in portrait frames the label takes the full width and the control is
       // stacked under it, spanning nearly the full row width
       const bool stacked = m_stackedItemRows && (item->m_type == Property || item->m_type == ActionInputMapping);
-      const float rowLabelW = stacked ? itemAreaW - markerW - style.ItemSpacing.x : labelW;
+      const float rowLabelW = stacked ? rowW - markerW - style.ItemSpacing.x : labelW;
       float subH = 0.f;
       if (!item->m_tooltip.empty())
          subH = style.ItemSpacing.y * 0.5f + ImGui::CalcTextSize(item->m_tooltip.c_str(), nullptr, false, rowLabelW).y;
       const size_t bindingCount = item->m_type == ActionInputMapping ? item->m_inputAction->GetBindings().size() : 0;
       const float ctlH = bindingCount > 1 ? static_cast<float>(bindingCount + 1) * frameH + static_cast<float>(bindingCount) * style.ItemSpacing.y : frameH;
       const float rowH = std::max(textH + subH, ctlH) + itemPadding * 2.f + (stacked ? ctlH + style.ItemSpacing.y : 0.f);
-      const ImVec2 rowMax = rowPos + ImVec2(itemAreaW, rowH);
+      const ImVec2 rowMax = rowPos + ImVec2(rowW, rowH);
       const bool isMouseOver
          = ImGui::IsWindowHovered() && ImGui::GetMousePos().x >= rowPos.x && ImGui::GetMousePos().x <= rowMax.x && ImGui::GetMousePos().y >= rowPos.y && ImGui::GetMousePos().y <= rowMax.y;
 
@@ -1474,7 +1480,7 @@ void InGameUIDesktopRenderer::RenderItems(InGameUIPage& page, const vector<InGam
       if (item->m_type == Navigation || item->m_type == Runnable)
       {
          ImGui::SetCursorScreenPos(rowPos);
-         rowPressed = ImGui::InvisibleButton(std::format("##Item{}", i).c_str(), ImVec2(itemAreaW, rowH), RowButtonFlags(m_player));
+         rowPressed = ImGui::InvisibleButton(std::format("##Item{}", i).c_str(), ImVec2(rowW, rowH), RowButtonFlags(m_player));
          if (ImGui::IsItemActive())
             m_dragPassThroughId = ImGui::GetItemID();
       }
@@ -1485,6 +1491,11 @@ void InGameUIDesktopRenderer::RenderItems(InGameUIPage& page, const vector<InGam
          if (navHovered)
             itemDrawList->AddRect(rowPos, rowMax, ImGui::GetColorU32(kFocusColor), 3.f * dpi, 0, 2.5f * dpi);
       }
+      else if ((rowIndex % 2) == 1)
+      {
+         itemDrawList->AddRectFilled(rowPos, rowMax, zebraBackgroundColor, 3.f * dpi);
+      }
+      rowIndex++;
 
       if (navHovered)
       {
@@ -1515,7 +1526,7 @@ void InGameUIDesktopRenderer::RenderItems(InGameUIPage& page, const vector<InGam
       // stacked rows place it in a band under the label, spanning nearly the
       // whole row with a small inset for readability and the marker column
       const float ctlPadX = stacked ? 12.f * dpi : 0.f;
-      const float rowCtlW = stacked ? itemAreaW - markerW - style.ItemSpacing.x - 2.f * ctlPadX : ctlW;
+      const float rowCtlW = stacked ? rowW - markerW - style.ItemSpacing.x - 2.f * ctlPadX : ctlW;
       const ImVec2 ctlPos(stacked ? rowPos.x + ctlPadX : rowMax.x - markerW - ctlW, stacked ? rowMax.y - itemPadding - ctlH : rowPos.y + (rowH - ctlH) * 0.5f);
       switch (item->m_type)
       {
