@@ -448,6 +448,23 @@ public:
 
    bool m_disablePauseMenu = false; // Debugger (and user input close request) opening disabled; set by the legacy -Minimized command line option
 
+   // Automated smoke-test & screenshot options (-SmokeTest <seconds>, -Screenshot <out.png>)
+   float m_smokeTestDurationSec = 0.f;
+   std::filesystem::path m_screenshotPath;
+   bool m_hasScriptError = false;
+   bool m_screenshotFailed = false;
+
+private:
+   struct ScreenshotRequestState;
+   void UpdateAutomatedSession();
+   uint64_t m_automatedStartTickUs = 0;
+   uint64_t m_screenshotRequestTickUs = 0;
+   bool m_screenshotRequested = false;
+   bool m_screenshotHandled = false;
+   std::shared_ptr<ScreenshotRequestState> m_screenshotState;
+
+public:
+
    bool m_debugBalls = false;    // Draw balls in the foreground via 'O' key
 
    bool &m_noTimeCorrect = m_gameSession.m_noTimeCorrect; // Used so the frame after debugging does not do normal time correction

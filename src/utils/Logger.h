@@ -40,6 +40,7 @@ public:
    static std::filesystem::path GetErrorLogPath();
    static std::vector<ErrorEntry> GetRecentErrors();
    static size_t GetRecentErrorCount();
+   static uint64_t GetErrorCount();
    static uint64_t GetErrorLogRevision();
    static void ClearErrorLog();
    static bool WasRecentlyLoggedError(const std::string& message);

@@ -500,6 +500,8 @@ Player::Player(PinTable *const table, const PlayMode playMode, LoadProgress &loa
 // First launches: present the touch controls by briefly showing their overlay (unless always shown)
 void Player::ShowTouchControlsHint()
 {
+   if (IsUnattendedMode())
+      return;
    const int numberOfTimesToShowTouchMessage = g_settingsService.GetAppSettings().GetPlayer_NumberOfTimesToShowTouchMessage();
    if (m_liveUI == nullptr || m_vrDevice || numberOfTimesToShowTouchMessage == 0 || g_settingsService.GetAppSettings().GetPlayer_TouchOverlay())
       return;
@@ -1322,8 +1324,9 @@ Player::~Player()
 
    // A cancelled media capture may have screenshots in flight (render thread, worker pool): they would write files after the capture
    // cleanup and call back into the capture and its progress screen while destroyed
-   if (m_attractCapture != nullptr && m_renderer != nullptr)
+   if ((m_attractCapture != nullptr || m_screenshotState != nullptr) && m_renderer != nullptr)
       m_renderer->m_renderDevice->AbortScreenshots();
+   m_screenshotState.reset();
    m_attractCapture.reset();
    m_captureProgressScreen.reset();
    m_closing = CS_CLOSED;
@@ -1512,12 +1515,16 @@ void Player::SetPlayState(const bool isPlaying, const uint32_t delayBeforePauseM
 
 void Player::OnScriptError(ScriptInterpreter::ErrorType type, int line, int column, const string &description, const vector<string> &stackDump)
 {
-   if (m_playMode == Player::PlayMode::CaptureAttract)
+   m_hasScriptError = true;
+   if (m_playMode == Player::PlayMode::CaptureAttract || IsUnattendedMode())
       SetCloseState(Player::CloseState::CS_STOP_PLAY);
 
    const string errorType = (type == ScriptInterpreter::ErrorType::Runtime) ? "Runtime" : "Compile";
    const string desc = string_from_utf8_or_cp1252(description.c_str(), description.length());
-   PLOGE << errorType << " error on line " << line << ", col " << column << ": " << desc;
+   PLOGE << "VBScript " << errorType << " error on line " << line << ", col " << column << ": " << desc;
+   if (IsUnattendedMode())
+      return;
+
    if (m_liveUI && m_nScriptErrorNotification < 200)
    {
       m_liveUI->PushNotification(errorType + " error: " + desc, 5000, 0, false);
@@ -1951,9 +1958,127 @@ void Player::UpdateGameLogic()
 
    m_pluginManager.ProcessAsyncCallbacks();
 
+   UpdateAutomatedSession();
+
    #ifdef MSVC_CONCURRENCY_VIEWER
    delete tagSpan;
    #endif
+}
+
+struct Player::ScreenshotRequestState
+{
+   std::atomic<bool> done { false };
+   std::atomic<bool> success { false };
+};
+
+void Player::UpdateAutomatedSession()
+{
+   if (m_smokeTestDurationSec <= 0.f && m_screenshotPath.empty())
+      return;
+   if (GetCloseState() != CS_PLAYING)
+      return;
+   if (m_isLoading || m_isStartupLoading)
+      return;
+
+   const uint64_t nowUs = SDL_GetTicksNS() / 1000;
+   if (m_automatedStartTickUs == 0)
+      m_automatedStartTickUs = nowUs;
+   const double elapsedSec = static_cast<double>(nowUs - m_automatedStartTickUs) / 1000000.0;
+
+   if (m_screenshotRequested && !m_screenshotHandled && m_screenshotState != nullptr)
+   {
+      constexpr double kScreenshotTimeoutSec = 5.0;
+      const bool done = m_screenshotState->done.load(std::memory_order_acquire);
+      const bool timedOut = !done && (static_cast<double>(nowUs - m_screenshotRequestTickUs) / 1000000.0) >= kScreenshotTimeoutSec;
+      if (done || timedOut)
+      {
+         m_screenshotHandled = true;
+         const bool ok = done && m_screenshotState->success.load(std::memory_order_acquire) && FileExists(m_screenshotPath);
+         if (ok)
+         {
+            PLOGI << "Saved playfield screenshot to '" << PathToUTF8(m_screenshotPath) << '\'';
+         }
+         else
+         {
+            m_screenshotFailed = true;
+            if (timedOut)
+               PLOGE << "Timed out waiting to save playfield screenshot to '" << PathToUTF8(m_screenshotPath) << '\'';
+            else
+               PLOGE << "Failed to save playfield screenshot to '" << PathToUTF8(m_screenshotPath) << '\'';
+         }
+      }
+   }
+
+   const auto requestScreenshot = [&]()
+   {
+      m_screenshotRequested = true;
+      m_screenshotRequestTickUs = nowUs;
+      if (!m_screenshotPath.parent_path().empty())
+      {
+         std::error_code ec;
+         std::filesystem::create_directories(m_screenshotPath.parent_path(), ec);
+         if (ec)
+         {
+            m_screenshotHandled = true;
+            m_screenshotFailed = true;
+            PLOGE << "Failed to create screenshot output directory '" << PathToUTF8(m_screenshotPath.parent_path()) << "': " << ec.message();
+            return;
+         }
+      }
+      if (m_renderer == nullptr || m_renderer->m_renderDevice == nullptr || m_playfieldWnd == nullptr)
+      {
+         m_screenshotHandled = true;
+         m_screenshotFailed = true;
+         PLOGE << "Cannot capture playfield screenshot to '" << PathToUTF8(m_screenshotPath) << "': playfield render device is unavailable";
+         return;
+      }
+      m_screenshotState = std::make_shared<ScreenshotRequestState>();
+      std::weak_ptr<ScreenshotRequestState> weakState = m_screenshotState;
+      m_renderer->m_renderDevice->CaptureScreenshot(
+         { m_playfieldWnd },
+         {},
+         { m_screenshotPath },
+         [weakState](bool success)
+         {
+            if (auto state = weakState.lock())
+            {
+               state->success.store(success, std::memory_order_release);
+               state->done.store(true, std::memory_order_release);
+            }
+         },
+         1);
+   };
+
+   if (m_smokeTestDurationSec > 0.f)
+   {
+      constexpr unsigned int kMinRenderedFrames = 5;
+      constexpr double kLowFpsGraceSec = 5.0;
+      if (elapsedSec < static_cast<double>(m_smokeTestDurationSec))
+         return;
+      if (m_overall_frames < kMinRenderedFrames && elapsedSec < static_cast<double>(m_smokeTestDurationSec) + kLowFpsGraceSec)
+         return;
+
+      if (!m_screenshotPath.empty())
+      {
+         if (!m_screenshotRequested)
+         {
+            requestScreenshot();
+            return;
+         }
+         if (!m_screenshotHandled)
+            return;
+      }
+
+      PLOGI << "Smoke test completed after " << std::fixed << std::setprecision(2) << elapsedSec << "s (" << m_overall_frames << " frames)";
+      SetCloseState(CS_STOP_PLAY);
+   }
+   else if (!m_screenshotPath.empty() && !m_screenshotRequested)
+   {
+      constexpr unsigned int kPlayScreenshotMinFrames = 10;
+      constexpr double kPlayScreenshotDelaySec = 1.0;
+      if (m_overall_frames >= kPlayScreenshotMinFrames && elapsedSec >= kPlayScreenshotDelaySec)
+         requestScreenshot();
+   }
 }
 
 bool Player::IsUIOnlyFrameRateLimited() const

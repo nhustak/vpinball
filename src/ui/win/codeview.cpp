@@ -416,7 +416,7 @@ void CodeViewer::OnScriptError(ScriptInterpreter::ErrorType type, int line, int 
    AppendLastErrorTextW(MakeWString(description));
    SetLastErrorVisibility(true);
 
-   if (!m_suppressErrorDialogs && type != ScriptInterpreter::ErrorType::DebugConsole)
+   if (!m_suppressErrorDialogs && !IsUnattendedMode() && type != ScriptInterpreter::ErrorType::DebugConsole)
    {
       if (g_pplayer)
          g_pplayer->LockForegroundWindow(false);
