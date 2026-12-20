@@ -252,6 +252,8 @@ if(PLATFORM STREQUAL "windows")
       dxguid.lib
       nvapi.lib
       winmm.lib
+      winhttp.lib
+      bcrypt.lib
       dinput8.lib
       opusfile.lib
       opus.lib
@@ -480,6 +482,8 @@ elseif(PLATFORM STREQUAL "windows-mingw")
       z
       backtrace
       dbghelp
+      winhttp
+      bcrypt
    )
 
    target_link_options(vpinball PUBLIC

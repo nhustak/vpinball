@@ -20,6 +20,7 @@
 #include "renderer/VRDevice.h"
 #include "ui/CaptureProgressScreen.h"
 #include "ui/live/ImGuiHelpers.h"
+#include "utils/GitHubUpdater.h"
 
 #include "imgui/imgui.h"
 #include "imgui/imgui_impl_sdl3.h"
@@ -1219,9 +1220,100 @@ void LiveUI::BuildMainUI(const int width, const int height)
       { // No UI displayed: process ball control & throw balls
          m_ballControl.Update(width, height);
       }
+
+      UpdateAutoUpdaterUI();
    }
 
    ImGui::PopFont();
+}
+
+void LiveUI::UpdateAutoUpdaterUI()
+{
+   if (m_player->m_isLoading || IsUnattendedMode())
+      return;
+
+   auto& updater = VPX::GitHubUpdater::GetInstance();
+   Settings& appSettings = g_settingsService.GetAppSettings();
+   const string skippedVersion = appSettings.GetGlobal_SkippedUpdateVersion();
+
+   updater.MaybeStartAutoCheck(appSettings.GetGlobal_CheckUpdatesOnStartup(), skippedVersion, IsUnattendedMode());
+
+   const auto status = updater.GetStatus();
+   if (status.state == VPX::GitHubUpdater::State::ReadyToInstall && !m_inGameUI.IsOpened("settings/updates"s))
+   {
+      appSettings.Save();
+      std::string error;
+      if (updater.LaunchDownloadedInstaller(error))
+      {
+         PushNotification("Launching update installer..."s, 3000, 0, false);
+         m_player->SetCloseState(Player::CloseState::CS_CLOSE_APP);
+      }
+      else
+      {
+         PushNotification("Failed to launch installer: " + error, 6000, 0, true);
+      }
+      return;
+   }
+
+   if (!updater.HasPendingStartupPrompt(skippedVersion))
+      return;
+
+   const string& tag = status.release.tagName;
+   if (!m_updateToastShown)
+   {
+      m_updateToastShown = true;
+      PushNotification(std::format("Update available: {}", tag), 6000, 0, false);
+   }
+
+   if (IsEditorUIOpened() || IsInGameUIOpened())
+      return;
+
+   const ImVec2 displaySize = ImGui::GetIO().DisplaySize;
+   const float margin = 16.f * m_uiScale;
+   ImGui::SetNextWindowPos(ImVec2(displaySize.x - margin, margin), ImGuiCond_Always, ImVec2(1.f, 0.f));
+   ImGui::SetNextWindowBgAlpha(0.92f);
+   const ImGuiWindowFlags flags = ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_AlwaysAutoResize
+      | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoMove;
+
+   if (ImGui::Begin("Update Available##VPXUpdaterPrompt", nullptr, flags))
+   {
+      ImGui::TextUnformatted(std::format("Visual Pinball X {} is available", tag).c_str());
+      ImGui::TextDisabled("%s", std::format("Current version: {}", VP_FORK_RELEASE_TAG).c_str());
+      ImGui::Spacing();
+
+      if (ImGui::Button("Install Update"))
+      {
+         updater.DismissStartupPrompt();
+         OpenInGameUI("settings/updates"s);
+         const int mode = appSettings.GetGlobal_UpdateInstallMode();
+         if (mode == static_cast<int>(VPX::GitHubUpdater::InstallMode::SilentRelaunch))
+            updater.StartDownloadAsync(VPX::GitHubUpdater::InstallMode::SilentRelaunch);
+         else if (mode == static_cast<int>(VPX::GitHubUpdater::InstallMode::Wizard))
+            updater.StartDownloadAsync(VPX::GitHubUpdater::InstallMode::Wizard);
+         else
+            m_inGameUI.OpenUpdateInstallModePrompt(tag);
+      }
+      ImGui::SameLine();
+      if (ImGui::Button("Details"))
+      {
+         updater.DismissStartupPrompt();
+         OpenInGameUI("settings/updates"s);
+      }
+      ImGui::SameLine();
+      if (ImGui::Button("Skip This Version"))
+      {
+         appSettings.SetGlobal_SkippedUpdateVersion(tag, false);
+         appSettings.Save();
+         updater.DismissStartupPrompt();
+         PushNotification(std::format("Skipped update {}", tag), 3000, 0, false);
+      }
+      ImGui::SameLine();
+      if (ImGui::Button("Later"))
+      {
+         updater.DismissStartupPrompt();
+      }
+   }
+   ImGui::End();
 }
 
 void LiveUI::BuildOverlayUI()

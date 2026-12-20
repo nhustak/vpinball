@@ -6,6 +6,11 @@ PropString(Version, VPinball, "VPX Version"s, "VPX version that saved this file"
 PropBool(Global, EnableLog, "Enable Log"s, "Enable general logging to the vpinball.log file"s, true);
 PropBool(Global, LogScriptOutput, "Log Script Output"s, "Enable script logging output"s, true);
 PropBool(Global, ResetLogOnPlay, "Reset Log on Play"s, "Reset the log file when a table is played"s, g_isMobile);
+// Update settings
+PropBool(Global, CheckUpdatesOnStartup, "Check for Updates on Startup"s, "Automatically check GitHub Releases for newer fork versions when VPX starts"s, true);
+PropEnum(Global, UpdateInstallMode, "Install Mode"s, "How updates are installed when you choose Install Update"s, int, 0,
+   "Ask each time"s, "Silent install & relaunch"s, "Show installer wizard"s);
+PropString(Global, SkippedUpdateVersion, "Skipped Update Version"s, "Release tag that will not trigger automatic update notifications"s, ""s);
 // Profile settings
 PropString(Global, ProfileName, "Profile Name"s, "Profile name spliced into the table ini filename as '<table><profile>.ini' to select a profile specific override. Empty disables profiles"s, ""s);
 
