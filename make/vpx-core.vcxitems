@@ -1200,6 +1200,9 @@
     <ClCompile Include="$(SolutionDir)/../../src/utils/md2.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/utils/MemoryStatus.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/utils/objloader.cpp" />
+    <ClCompile Include="$(SolutionDir)/../../src/utils/SingleInstanceGuard.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="$(SolutionDir)/../../src/utils/StackTrace.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/utils/TableFoldersList.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
@@ -2261,6 +2264,7 @@
     <ClInclude Include="$(SolutionDir)/../../src/utils/md2.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/MemoryStatus.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/objloader.h" />
+    <ClInclude Include="$(SolutionDir)/../../src/utils/SingleInstanceGuard.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/StackTrace.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/TableFoldersList.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/TableHash.h" />

@@ -20,6 +20,7 @@
 #include "utils/BiffReader.h"
 #include "utils/JSONSerializer.h"
 #include "utils/TableTelemetry.h"
+#include "utils/SingleInstanceGuard.h"
 #include "utils/color.h"
 
 #include "pole/pole.h"
@@ -773,6 +774,7 @@ enum option_names
    OPTION_TELEMETRY_HZ,
    OPTION_TELEMETRY_SUMMARY,
    OPTION_TEST_SCRIPT,
+   OPTION_ALLOW_MULTIPLE_INSTANCES,
    OPTION_INVALID,
 };
 struct CommandLineOption
@@ -829,6 +831,7 @@ static const CommandLineOption options[] = {
    { OPTION_TELEMETRY_HZ, "TelemetryHz"s, "[hz]  Sampling rate in Hz for periodic telemetry frames (default 30, clamped to 1-120)"s },
    { OPTION_TELEMETRY_SUMMARY, "TelemetrySummary"s, "[path.json]  Output path for end-of-run telemetry JSON summary (defaults to <telemetry_base>.summary.json)"s },
    { OPTION_TEST_SCRIPT, "TestScript"s, "[path.json]  Execute a JSON script of timed virtual inputs and QA probe actions"s },
+   { OPTION_ALLOW_MULTIPLE_INSTANCES, "AllowMultipleInstances"s, "Allow running multiple Visual Pinball X instances simultaneously"s },
 };
 
 std::filesystem::path CommandLineProcessor::GetPathFromArg(const string& arg)
@@ -894,6 +897,10 @@ CommandLineProcessor::EarlyOptions CommandLineProcessor::PreParseEarlyOptions(in
       {
          opts.unattended = true;
       }
+      else if (VPX::SingleInstanceGuard::IsAllowMultipleInstancesArg(arg))
+      {
+         opts.allowMultipleInstances = true;
+      }
       else if (StrCompareNoCase(arg, "-PrefPath"s) || StrCompareNoCase(arg, "/PrefPath"s))
       {
          if (i + 1 < nArgs)
@@ -923,13 +930,16 @@ void CommandLineProcessor::ProcessCommandLine()
 
 void CommandLineProcessor::ProcessCommandLine(int nArgs, const char* szArglist[])
 {
-   PreParseEarlyOptions(nArgs, szArglist);
+   const EarlyOptions earlyOpts = PreParseEarlyOptions(nArgs, szArglist);
+   m_allowMultipleInstances = earlyOpts.allowMultipleInstances;
    g_app->SetCommandLineCustomSettingsFileName(""s);
 
    const auto findOption = [](const char* arg)
    {
+      if (StrCompareNoCase(arg, "--version"s) || StrCompareNoCase(arg, "-version"s) || StrCompareNoCase(arg, "/version"s))
+         return option_names::OPTION_VERSION;
       for (size_t i2 = 0; i2 < std::size(options); ++i2)
-         if (StrCompareNoCase(arg, '-' + options[i2].arg) || StrCompareNoCase(arg, '/' + options[i2].arg))
+         if (StrCompareNoCase(arg, '-' + options[i2].arg) || StrCompareNoCase(arg, "--" + options[i2].arg) || StrCompareNoCase(arg, '/' + options[i2].arg))
             return options[i2].name;
       return option_names::OPTION_INVALID;
    };
@@ -1381,6 +1391,10 @@ void CommandLineProcessor::ProcessCommandLine(int nArgs, const char* szArglist[]
          }
          testScriptPath = GetPathFromArg(szArglist[i + 1]);
          i++;
+         break;
+
+      case OPTION_ALLOW_MULTIPLE_INSTANCES:
+         m_allowMultipleInstances = true;
          break;
 
       default:

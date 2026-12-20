@@ -166,12 +166,13 @@ public:
    struct EarlyOptions
    {
       bool unattended = false;
+      bool allowMultipleInstances = false;
       std::filesystem::path prefPath;
    };
 
    CommandLineProcessor() = default;
 
-   // Pre-scan command line for -Unattended/-NoDialogs/-SmokeTest and -PrefPath before UI sinks or logs are initialized
+   // Pre-scan command line for -Unattended/-NoDialogs/-SmokeTest, -AllowMultipleInstances, and -PrefPath before UI sinks or logs are initialized
    static EarlyOptions PreParseEarlyOptions();
    static EarlyOptions PreParseEarlyOptions(int nArgs, const char* szArglist[]);
 
@@ -180,6 +181,7 @@ public:
    void ProcessCommandLine(int nArgs, const char* szArglist[]);
 
    std::unique_ptr<AppCommand> m_command;
+   bool m_allowMultipleInstances = false;
 
 private:
 #ifndef __STANDALONE__

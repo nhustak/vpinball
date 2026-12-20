@@ -248,4 +248,24 @@ TEST_CASE("AppCommands")
       REQUIRE(playLow != nullptr);
       CHECK(playLow->m_telemetryHz == 1);
    }
+
+   SUBCASE("allow multiple instances flag defaults to false and parses case-insensitively")
+   {
+      const char* argsDefault[] = { "vpx" };
+      const auto earlyDefault = CommandLineProcessor::PreParseEarlyOptions(1, argsDefault);
+      CHECK_FALSE(earlyDefault.allowMultipleInstances);
+
+      CommandLineProcessor cmdDefault;
+      cmdDefault.ProcessCommandLine(1, argsDefault);
+      CHECK_FALSE(cmdDefault.m_allowMultipleInstances);
+
+      const char* argsEnabled[] = { "vpx", "-allowmultipleinstances" };
+      const auto earlyEnabled = CommandLineProcessor::PreParseEarlyOptions(2, argsEnabled);
+      CHECK(earlyEnabled.allowMultipleInstances);
+
+      CommandLineProcessor cmdEnabled;
+      cmdEnabled.ProcessCommandLine(2, argsEnabled);
+      CHECK(cmdEnabled.m_allowMultipleInstances);
+      CHECK(dynamic_cast<FrontendCommand*>(cmdEnabled.m_command.get()) != nullptr);
+   }
 }
