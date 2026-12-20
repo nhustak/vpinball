@@ -2,6 +2,7 @@
 
 #include "core/stdafx.h"
 #include "GitHubUpdater.h"
+#include "SingleInstanceGuard.h"
 
 #include "core/vpversion.h"
 
@@ -754,8 +755,14 @@ bool GitHubUpdater::LaunchDownloadedInstaller(std::string& outError)
    sei.lpDirectory = wWorkDir.c_str();
    sei.nShow = SW_SHOWNORMAL;
 
+   // Release the single-instance lock before spawning Setup.exe so /RELAUNCH=1 cannot race with this outgoing process
+   const bool hadProcessGuard = SingleInstanceGuard::HasProcessGuard();
+   SingleInstanceGuard::ReleaseProcessGuard();
+
    if (!ShellExecuteExW(&sei))
    {
+      if (hadProcessGuard)
+         SingleInstanceGuard::AcquireProcessGuard();
       const DWORD err = GetLastError();
       outError = "Failed to launch installer (" + FormatWin32Error(err) + ").";
       PLOGE << "GitHubUpdater: " << outError;

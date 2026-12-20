@@ -71,6 +71,6 @@ void RenderDesktopHintBar(Player* player, ImDrawList* drawList, const ImVec2& po
 // Case-insensitive substring match for quick-filter inputs
 bool ContainsCaseInsensitive(const string& haystack, const string& needle);
 
-// Quick-filter search bar with a clear button; Escape clears and unfocuses cleanly
-bool RenderQuickFilterBar(Player* player, const ImVec4& rect, const char* id, const char* hint, string& filter);
+// Quick-filter search bar with a clear button; Down/Tab/Enter/Escape exit cleanly back to list navigation
+bool RenderQuickFilterBar(Player* player, const ImVec4& rect, const char* id, const char* hint, string& filter, bool* focusRequested = nullptr, bool* exitedToList = nullptr);
 }

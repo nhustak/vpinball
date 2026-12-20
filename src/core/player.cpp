@@ -24,11 +24,14 @@
 #include "media/H264F4VEncoder.h"
 #include "parts/ball.h"
 #include "parts/flasher.h"
+#include "parts/flipper.h"
 #include "parts/kicker.h"
 #include "parts/light.h"
+#include "parts/plunger.h"
 #include "parts/primitive.h"
 #include "parts/Sound.h"
 #include "physics/cabinet/NudgeHandler.h"
+#include "physics/hitflipper.h"
 #include "physics/hittimer.h"
 #include "physics/PhysicsEngine.h"
 #include "plugins/ControllerPlugin.h"
@@ -1365,6 +1368,8 @@ Player::~Player()
    delete m_liveUI;
    m_liveUI = nullptr;
 
+   ShutdownTelemetryAndTestScript();
+
    m_gameSession.ShutdownTableSession(*this);
 
    // Release any stacked table session and pending table switch
@@ -1549,6 +1554,12 @@ void Player::OnScriptError(ScriptInterpreter::ErrorType type, int line, int colu
    const string errorType = (type == ScriptInterpreter::ErrorType::Runtime) ? "Runtime" : "Compile";
    const string desc = string_from_utf8_or_cp1252(description.c_str(), description.length());
    PLOGE << "VBScript " << errorType << " error on line " << line << ", col " << column << ": " << desc;
+   if (m_telemetryRecorder != nullptr)
+   {
+      m_telemetryRecorder->RecordTableError(m_time_msec, "VBScript:" + errorType, "Line " + std::to_string(line) + ", col " + std::to_string(column) + ": " + desc);
+      m_telemetryErrorRevision = Logger::GetErrorLogRevision();
+      m_telemetryMirroredErrorCount = Logger::GetRecentErrors().size();
+   }
    if (IsUnattendedMode())
       return;
 
@@ -1592,6 +1603,8 @@ Ball *Player::CreateBall(const float x, const float y, const float z, const floa
       m_pactiveballDebug = pBall;
    if (m_scriptInterpreter)
       m_scriptInterpreter->AddItem(pBall, false);
+   if (m_telemetryRecorder != nullptr)
+      m_telemetryRecorder->RecordBallSpawn(m_time_msec, pBall->GetID(), pBall->m_hitBall.m_d.m_pos.x, pBall->m_hitBall.m_d.m_pos.y, pBall->m_hitBall.m_d.m_pos.z);
    return pBall;
 }
 
@@ -1600,6 +1613,8 @@ void Player::DestroyBall(Ball *pBall)
    assert(pBall);
    if (!pBall) return;
 
+   if (m_telemetryRecorder != nullptr)
+      m_telemetryRecorder->RecordBallDestroy(m_time_msec, pBall->GetID(), pBall->m_hitBall.m_d.m_pos.x, pBall->m_hitBall.m_d.m_pos.y, pBall->m_hitBall.m_d.m_pos.z);
    RemoveBallFromSession(pBall);
    m_vballDelete.push_back(pBall);
    pBall->PhysicRelease(m_physics, false);
@@ -1985,6 +2000,7 @@ void Player::UpdateGameLogic()
 
    m_pluginManager.ProcessAsyncCallbacks();
 
+   UpdateTelemetryAndTestScript();
    UpdateAutomatedSession();
 
    #ifdef MSVC_CONCURRENCY_VIEWER
@@ -2106,6 +2122,331 @@ void Player::UpdateAutomatedSession()
       if (m_overall_frames >= kPlayScreenshotMinFrames && elapsedSec >= kPlayScreenshotDelaySec)
          requestScreenshot();
    }
+}
+
+void Player::SetScriptVirtualAction(unsigned int actionId, bool pressed)
+{
+   const auto& actions = m_pininput.GetInputActions();
+   if (actionId >= actions.size() || !actions[actionId])
+      return;
+   auto it = m_scriptInputSlots.find(actionId);
+   if (it == m_scriptInputSlots.end())
+      it = m_scriptInputSlots.emplace(actionId, actions[actionId]->NewDirectStateSlot()).first;
+   actions[actionId]->SetDirectState(it->second, pressed);
+}
+
+void Player::InitTelemetryAndTestScript()
+{
+   if (!m_telemetryPath.empty() && !m_telemetryInitialized)
+   {
+      m_telemetryInitialized = true;
+      VPX::Telemetry::SessionStartInfo info;
+      info.tableTitle = !m_ptable->m_tableName.empty() ? m_ptable->m_tableName : m_ptable->m_title;
+      info.tableFilename = PathToUTF8(m_ptable->m_filename);
+      info.bounds.left = m_ptable->m_left;
+      info.bounds.top = m_ptable->m_top;
+      info.bounds.width = m_ptable->m_right - m_ptable->m_left;
+      info.bounds.height = m_ptable->m_bottom - m_ptable->m_top;
+      info.bounds.topGlassHeight = m_ptable->m_glassTopHeight;
+      info.bounds.bottomGlassHeight = m_ptable->m_glassBottomHeight;
+      info.telemetryHz = m_telemetryHz;
+      info.startTimeMs = m_time_msec;
+
+      for (const IEditable* const part : m_ptable->GetParts())
+      {
+         const char* kind = nullptr;
+         switch (part->GetItemType())
+         {
+         case eItemFlipper: kind = "flipper"; break;
+         case eItemBumper: kind = "bumper"; break;
+         case eItemTrigger: kind = "trigger"; break;
+         case eItemKicker: kind = "kicker"; break;
+         case eItemSpinner: kind = "spinner"; break;
+         case eItemHitTarget: kind = "target"; break;
+         case eItemSurface: kind = "wall"; break;
+         case eItemRamp: kind = "ramp"; break;
+         case eItemGate: kind = "gate"; break;
+         case eItemPlunger: kind = "plunger"; break;
+         default: break;
+         }
+         if (kind == nullptr)
+            continue;
+         VPX::Telemetry::ElementInfo elem;
+         elem.name = part->GetName();
+         elem.kind = kind;
+         const Vertex2D center = part->GetCenter();
+         elem.x = center.x;
+         elem.y = center.y;
+         elem.hasPosition = true;
+         info.elements.push_back(std::move(elem));
+      }
+
+      auto recorder = std::make_unique<VPX::Telemetry::TableTelemetryRecorder>();
+      if (recorder->StartSession(m_telemetryPath, m_telemetrySummaryPath, info))
+      {
+         m_telemetryRecorder = std::move(recorder);
+         if (m_physics != nullptr)
+            m_physics->SetTelemetryRecorder(m_telemetryRecorder.get());
+
+         // Mirror any load-time errors already recorded for the active table
+         const auto recentErrors = Logger::GetRecentErrors();
+         m_telemetryErrorRevision = Logger::GetErrorLogRevision();
+         m_telemetryMirroredErrorCount = recentErrors.size();
+         const string activeTable = Logger::GetActiveTable();
+         for (const auto& entry : recentErrors)
+         {
+            if (activeTable.empty() || entry.tableName == activeTable)
+               m_telemetryRecorder->RecordTableError(m_time_msec, entry.source, entry.message);
+         }
+
+         PLOGI << "Recording table telemetry to '" << PathToUTF8(m_telemetryPath) << "' at " << m_telemetryRecorder->GetTelemetryHz() << " Hz";
+      }
+      else
+      {
+         PLOGE << "Failed to open telemetry output file '" << PathToUTF8(m_telemetryPath) << '\'';
+      }
+   }
+
+   if (!m_testScriptPath.empty() && !m_testScriptInitialized)
+   {
+      m_testScriptInitialized = true;
+      auto scriptPlayer = std::make_unique<VPX::Telemetry::TestScriptPlayer>();
+      vector<string> warnings;
+      string error;
+      if (scriptPlayer->LoadFromFile(m_testScriptPath, warnings, error))
+      {
+         for (const string& w : warnings)
+            PLOGW << "TestScript warning: " << w;
+         PLOGI << "Loaded test script '" << PathToUTF8(m_testScriptPath) << "' (" << scriptPlayer->GetEventCount() << " scheduled events)";
+         m_testScriptPlayer = std::move(scriptPlayer);
+      }
+      else
+      {
+         PLOGE << "Failed to load test script '" << PathToUTF8(m_testScriptPath) << "': " << error;
+      }
+   }
+}
+
+void Player::ExecuteTestScriptAction(const VPX::Telemetry::ScriptEvent& ev)
+{
+   using VPX::Telemetry::ScriptActionType;
+   nlohmann::json details = nlohmann::json::object();
+
+   switch (ev.type)
+   {
+   case ScriptActionType::CreditDown: SetScriptVirtualAction(m_pininput.GetAddCreditActionId(0), true); break;
+   case ScriptActionType::CreditUp: SetScriptVirtualAction(m_pininput.GetAddCreditActionId(0), false); break;
+   case ScriptActionType::StartDown: SetScriptVirtualAction(m_pininput.GetStartActionId(), true); break;
+   case ScriptActionType::StartUp: SetScriptVirtualAction(m_pininput.GetStartActionId(), false); break;
+   case ScriptActionType::PlungerDown: SetScriptVirtualAction(m_pininput.GetLaunchBallActionId(), true); break;
+   case ScriptActionType::PlungerUp: SetScriptVirtualAction(m_pininput.GetLaunchBallActionId(), false); break;
+   case ScriptActionType::LeftFlipperDown: SetScriptVirtualAction(m_pininput.GetLeftFlipperActionId(), true); break;
+   case ScriptActionType::LeftFlipperUp: SetScriptVirtualAction(m_pininput.GetLeftFlipperActionId(), false); break;
+   case ScriptActionType::RightFlipperDown: SetScriptVirtualAction(m_pininput.GetRightFlipperActionId(), true); break;
+   case ScriptActionType::RightFlipperUp: SetScriptVirtualAction(m_pininput.GetRightFlipperActionId(), false); break;
+   case ScriptActionType::LeftMagnaDown: SetScriptVirtualAction(m_pininput.GetLeftMagnaActionId(), true); break;
+   case ScriptActionType::LeftMagnaUp: SetScriptVirtualAction(m_pininput.GetLeftMagnaActionId(), false); break;
+   case ScriptActionType::RightMagnaDown: SetScriptVirtualAction(m_pininput.GetRightMagnaActionId(), true); break;
+   case ScriptActionType::RightMagnaUp: SetScriptVirtualAction(m_pininput.GetRightMagnaActionId(), false); break;
+   case ScriptActionType::NudgeLeftDown: SetScriptVirtualAction(m_pininput.GetLeftNudgeActionId(), true); break;
+   case ScriptActionType::NudgeLeftUp: SetScriptVirtualAction(m_pininput.GetLeftNudgeActionId(), false); break;
+   case ScriptActionType::NudgeRightDown: SetScriptVirtualAction(m_pininput.GetRightNudgeActionId(), true); break;
+   case ScriptActionType::NudgeRightUp: SetScriptVirtualAction(m_pininput.GetRightNudgeActionId(), false); break;
+   case ScriptActionType::NudgeCenterDown: SetScriptVirtualAction(m_pininput.GetCenterNudgeActionId(), true); break;
+   case ScriptActionType::NudgeCenterUp: SetScriptVirtualAction(m_pininput.GetCenterNudgeActionId(), false); break;
+   case ScriptActionType::SpawnBall:
+   {
+      Ball* const ball = CreateBall(ev.x, ev.y, ev.z, ev.vx, ev.vy, ev.vz, DEFAULT_BALL_SIZE, 1.f);
+      details["x"] = ev.x;
+      details["y"] = ev.y;
+      details["z"] = ev.z;
+      details["vx"] = ev.vx;
+      details["vy"] = ev.vy;
+      details["vz"] = ev.vz;
+      if (ball != nullptr)
+         details["ball_id"] = ball->GetID();
+      break;
+   }
+   case ScriptActionType::DestroyBalls:
+   {
+      const vector<Ball*> balls = m_vball;
+      details["destroyed_count"] = balls.size();
+      for (Ball* const pBall : balls)
+         DestroyBall(pBall);
+      break;
+   }
+   case ScriptActionType::Screenshot:
+   {
+      std::filesystem::path outPath = PathFromUTF8(ev.path);
+      if (outPath.is_relative() && !m_testScriptPath.empty())
+         outPath = m_testScriptPath.parent_path() / outPath;
+      outPath = std::filesystem::weakly_canonical(std::filesystem::absolute(outPath));
+      details["path"] = PathToUTF8(outPath);
+
+      if (!outPath.parent_path().empty())
+      {
+         std::error_code ec;
+         std::filesystem::create_directories(outPath.parent_path(), ec);
+      }
+      if (m_renderer != nullptr && m_renderer->m_renderDevice != nullptr && m_playfieldWnd != nullptr)
+      {
+         m_renderer->m_renderDevice->CaptureScreenshot(
+            { m_playfieldWnd },
+            {},
+            { outPath },
+            [outPath](bool success)
+            {
+               if (success)
+                  PLOGI << "TestScript saved screenshot to '" << PathToUTF8(outPath) << '\'';
+               else
+                  PLOGE << "TestScript failed to save screenshot to '" << PathToUTF8(outPath) << '\'';
+            },
+            1);
+      }
+      else
+      {
+         PLOGE << "TestScript cannot capture screenshot to '" << PathToUTF8(outPath) << "': playfield render device is unavailable";
+      }
+      break;
+   }
+   }
+
+   if (m_telemetryRecorder != nullptr)
+   {
+      if (ev.isAutoRelease)
+         details["auto_release"] = true;
+      m_telemetryRecorder->RecordScriptAction(m_time_msec, ev.actionName, details);
+   }
+}
+
+void Player::UpdateTelemetryAndTestScript()
+{
+   if (m_telemetryPath.empty() && m_testScriptPath.empty())
+      return;
+   if (GetCloseState() != CS_PLAYING || m_isLoading || m_isStartupLoading || m_ptable == nullptr)
+      return;
+   if (m_physics == nullptr || !m_physics->IsStarted())
+      return;
+
+   if ((!m_telemetryPath.empty() && !m_telemetryInitialized) || (!m_testScriptPath.empty() && !m_testScriptInitialized))
+      InitTelemetryAndTestScript();
+
+   // Mirror any newly logged errors into telemetry
+   if (m_telemetryRecorder != nullptr)
+   {
+      const uint64_t rev = Logger::GetErrorLogRevision();
+      if (rev != m_telemetryErrorRevision)
+      {
+         m_telemetryErrorRevision = rev;
+         const auto recentErrors = Logger::GetRecentErrors();
+         if (recentErrors.size() > m_telemetryMirroredErrorCount)
+         {
+            for (size_t i = m_telemetryMirroredErrorCount; i < recentErrors.size(); ++i)
+               m_telemetryRecorder->RecordTableError(m_time_msec, recentErrors[i].source, recentErrors[i].message);
+         }
+         m_telemetryMirroredErrorCount = recentErrors.size();
+      }
+   }
+
+   // Execute due test script actions deterministically against simulation time
+   if (m_testScriptPlayer != nullptr && !m_testScriptPlayer->IsFinished())
+   {
+      const auto dueActions = m_testScriptPlayer->ConsumeDueActions(m_time_msec);
+      for (const auto& ev : dueActions)
+         ExecuteTestScriptAction(ev);
+   }
+
+   // Sample periodic frame telemetry & evaluate anomalies
+   if (m_telemetryRecorder != nullptr)
+   {
+      VPX::Telemetry::FrameState frame;
+      frame.tMs = m_time_msec;
+      frame.balls.reserve(m_vball.size());
+
+      // Gather plunger lane bounds once per tick to avoid false stuck_ball alerts while resting on the shooter rod
+      struct PlungerLaneBox { float xMin, xMax, yMin, yMax; };
+      vector<PlungerLaneBox> plungerLanes;
+      for (const IEditable* const part : m_ptable->GetParts())
+      {
+         if (part->GetItemType() == eItemPlunger)
+         {
+            const auto* const plunger = static_cast<const Plunger*>(part);
+            const float halfW = std::max(plunger->m_d.m_width, 30.f);
+            plungerLanes.push_back({
+               plunger->m_d.m_v.x - halfW,
+               plunger->m_d.m_v.x + halfW,
+               plunger->m_d.m_v.y - plunger->m_d.m_stroke - 60.f,
+               plunger->m_d.m_v.y + plunger->m_d.m_height + 20.f
+            });
+         }
+         else if (part->GetItemType() == eItemFlipper)
+         {
+            const auto* const flipper = static_cast<const Flipper*>(part);
+            VPX::Telemetry::FlipperState fs;
+            fs.name = flipper->GetName();
+            if (const HitFlipper* const hitFlipper = flipper->GetHitFlipper(); hitFlipper != nullptr)
+            {
+               fs.angle = RADTOANG(hitFlipper->m_flipperMover.m_angleCur);
+               fs.active = hitFlipper->m_flipperMover.m_solState;
+            }
+            else
+            {
+               fs.angle = flipper->m_d.m_StartAngle;
+               fs.active = false;
+            }
+            frame.flippers.push_back(std::move(fs));
+         }
+      }
+
+      for (const Ball* const pBall : m_vball)
+      {
+         VPX::Telemetry::BallState bs;
+         bs.id = pBall->GetID();
+         const vec3& pos = pBall->m_hitBall.m_d.m_pos;
+         const vec3& vel = pBall->m_hitBall.m_d.m_vel;
+         bs.x = pos.x;
+         bs.y = pos.y;
+         bs.z = pos.z;
+         bs.vx = vel.x;
+         bs.vy = vel.y;
+         bs.vz = vel.z;
+         bs.inKicker = pBall->m_hitBall.m_d.m_lockedInKicker;
+         bs.frozen = bs.inKicker;
+         for (const PlungerLaneBox& box : plungerLanes)
+         {
+            if (pos.x >= box.xMin && pos.x <= box.xMax && pos.y >= box.yMin && pos.y <= box.yMax)
+            {
+               bs.inPlungerLane = true;
+               break;
+            }
+         }
+         frame.balls.push_back(bs);
+      }
+
+      m_telemetryRecorder->UpdateFrame(frame);
+   }
+}
+
+void Player::ShutdownTelemetryAndTestScript()
+{
+   for (const auto& [actionId, slot] : m_scriptInputSlots)
+   {
+      const auto& actions = m_pininput.GetInputActions();
+      if (actionId < actions.size() && actions[actionId])
+         actions[actionId]->SetDirectState(slot, false);
+   }
+   m_scriptInputSlots.clear();
+
+   if (m_physics != nullptr)
+      m_physics->SetTelemetryRecorder(nullptr);
+
+   if (m_telemetryRecorder != nullptr)
+   {
+      m_telemetryRecorder->EndSession(m_time_msec);
+      PLOGI << "Saved table telemetry summary to '" << PathToUTF8(m_telemetryRecorder->GetSummaryPath()) << '\'';
+      m_telemetryRecorder.reset();
+   }
+   m_testScriptPlayer.reset();
 }
 
 bool Player::IsUIOnlyFrameRateLimited() const

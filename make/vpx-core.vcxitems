@@ -1069,10 +1069,14 @@
     <ClCompile Include="$(SolutionDir)/../../src/ui/live/ingameui/StartupWizardModel.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/ui/live/ingameui/StartupWizardPage.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/ui/live/ingameui/StereoSettingsPage.cpp" />
+    <ClCompile Include="$(SolutionDir)/../../src/ui/live/ingameui/TableFoldersPage.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/ui/live/ingameui/TableMiscPage.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/ui/live/ingameui/TableOptionsPage.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/ui/live/ingameui/TableRulesPage.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/ui/live/ingameui/TouchDevicePage.cpp" />
+    <ClCompile Include="$(SolutionDir)/../../src/ui/live/ingameui/UIKeyboardNav.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="$(SolutionDir)/../../src/ui/live/ingameui/VRSettingsPage.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/ui/live/ingameui/SystemInfoPage.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/ui/win/PinFontRegistrar.cpp" />
@@ -1199,8 +1203,17 @@
     <ClCompile Include="$(SolutionDir)/../../src/utils/md2.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/utils/MemoryStatus.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/utils/objloader.cpp" />
+    <ClCompile Include="$(SolutionDir)/../../src/utils/SingleInstanceGuard.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="$(SolutionDir)/../../src/utils/StackTrace.cpp" />
+    <ClCompile Include="$(SolutionDir)/../../src/utils/TableFoldersList.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="$(SolutionDir)/../../src/utils/TableHash.cpp" />
+    <ClCompile Include="$(SolutionDir)/../../src/utils/TableTelemetry.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="$(SolutionDir)/../../src/utils/TrayIcon.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
@@ -2125,10 +2138,12 @@
     <ClInclude Include="$(SolutionDir)/../../src/ui/live/ingameui/StartupWizardModel.h" />
     <ClInclude Include="$(SolutionDir)/../../src/ui/live/ingameui/StartupWizardPage.h" />
     <ClInclude Include="$(SolutionDir)/../../src/ui/live/ingameui/StereoSettingsPage.h" />
+    <ClInclude Include="$(SolutionDir)/../../src/ui/live/ingameui/TableFoldersPage.h" />
     <ClInclude Include="$(SolutionDir)/../../src/ui/live/ingameui/TableMiscPage.h" />
     <ClInclude Include="$(SolutionDir)/../../src/ui/live/ingameui/TableOptionsPage.h" />
     <ClInclude Include="$(SolutionDir)/../../src/ui/live/ingameui/TableRulesPage.h" />
     <ClInclude Include="$(SolutionDir)/../../src/ui/live/ingameui/TouchDevicePage.h" />
+    <ClInclude Include="$(SolutionDir)/../../src/ui/live/ingameui/UIKeyboardNav.h" />
     <ClInclude Include="$(SolutionDir)/../../src/ui/live/ingameui/VRSettingsPage.h" />
     <ClInclude Include="$(SolutionDir)/../../src/ui/live/ingameui/SystemInfoPage.h" />
     <ClInclude Include="$(SolutionDir)/../../src/ui/win/PinFontRegistrar.h" />
@@ -2256,8 +2271,11 @@
     <ClInclude Include="$(SolutionDir)/../../src/utils/md2.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/MemoryStatus.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/objloader.h" />
+    <ClInclude Include="$(SolutionDir)/../../src/utils/SingleInstanceGuard.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/StackTrace.h" />
+    <ClInclude Include="$(SolutionDir)/../../src/utils/TableFoldersList.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/TableHash.h" />
+    <ClInclude Include="$(SolutionDir)/../../src/utils/TableTelemetry.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/TrayIcon.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/ushock_output.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/vector.h" />

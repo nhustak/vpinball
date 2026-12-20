@@ -18,7 +18,6 @@ namespace VPX::InGameUI
 
 using VPX::Properties::BoolPropertyDef;
 using VPX::Properties::EnumPropertyDef;
-using VPX::Properties::StringPropertyDef;
 
 namespace
 {
@@ -44,11 +43,6 @@ namespace
       return std::make_unique<InGameUIItem>(prop, getValue, [](const Settings&) { return false; }, onChange, [](Settings&) {}, [](bool, Settings&, bool) {});
    }
 
-   std::unique_ptr<InGameUIItem> CustomStringItem(const StringPropertyDef& prop, const std::function<string()>& getValue, const std::function<void(const string&, const string&)>& onChange)
-   {
-      return std::make_unique<InGameUIItem>(prop, getValue, [](const Settings&) -> string { return ""s; }, onChange, [](Settings&) {}, [](const string&, Settings&, bool) {});
-   }
-
 }
 
 StartupWizardPage::StartupWizardPage()
@@ -56,6 +50,11 @@ StartupWizardPage::StartupWizardPage()
    , m_model(std::make_unique<StartupWizardModel>(g_settingsService.GetAppSettings(), VPX::Window::GetDisplays(),
         g_settingsService.GetAppSettings().GetPlayer_StartupWizardVersion() != StartupWizardModel::kStartupWizardVersion && !StartupWizardModel::HasExistingOutputSetup(g_settingsService.GetAppSettings()),
         VPX::XR::HMDMonitor::Get().GetAvailability() == VPX::XR::HMDMonitor::Availability::Available))
+   , m_tableFoldersManager(
+        m_player,
+        [this]() { return m_model->GetDraft().GetFrontend_TableFolders(); },
+        [this](const string& serialized) { m_model->GetDraft().SetFrontend_TableFolders(serialized, false); },
+        false, false)
    , m_vrMonitorLease(VPX::XR::HMDMonitor::Get().AcquireLease())
    , m_hmdAvailability(VPX::XR::HMDMonitor::Get().GetAvailability())
 {
@@ -72,6 +71,8 @@ void StartupWizardPage::Update(float elapsedS)
       if ((availability == VPX::XR::HMDMonitor::Availability::Available && m_model->AdoptDetectedHMD()) || GetStepKind(m_step) == StepKind::PlayMode)
          RequestRebuild(); // Adopted mode change, or refresh of the detection hint on the play mode step
    }
+   if (GetStepKind(m_step) == StepKind::TableFolder && !(m_model->IsFinished() && m_model->IsRestartRequired()))
+      m_tableFoldersManager.Update();
    InGameUIPage::Update(elapsedS);
 }
 
@@ -178,6 +179,7 @@ void StartupWizardPage::GoToStep(int step)
    if (m_cancelPrompt)
    {
       m_cancelPrompt = false;
+      SelectItem(-1);
       RequestRebuild();
    }
    step = clamp(step, 0, GetStepCount() - 1);
@@ -185,6 +187,7 @@ void StartupWizardPage::GoToStep(int step)
       return;
    m_step = step;
    m_layoutPreviewState.Reset();
+   SelectItem(-1);
    RequestRebuild();
 }
 
@@ -203,6 +206,7 @@ void StartupWizardPage::BackOrCancel()
    if (m_cancelPrompt)
    {
       m_cancelPrompt = false; // Back to the wizard
+      SelectItem(-1);
       RequestRebuild();
    }
    else if (m_step == 0)
@@ -217,6 +221,7 @@ void StartupWizardPage::Cancel()
    if (!m_model->IsFinished() && StartupWizardModel::ShouldAutoOpen(g_settingsService.GetAppSettings()))
    {
       m_cancelPrompt = true;
+      SelectItem(-1);
       RequestRebuild();
       return;
    }
@@ -270,7 +275,10 @@ void StartupWizardPage::Finish()
    if (m_player->m_playMode == Player::PlayMode::Frontend)
       m_player->m_liveUI->m_frontendUI.Rescan();
    if (m_model->IsRestartRequired())
+   {
+      SelectItem(-1);
       RequestRebuild();
+   }
    else
       CloseOrBack();
 }
@@ -415,13 +423,8 @@ void StartupWizardPage::AddTableFolderStep()
          "# Setup saved\n\nThe machine setup has been saved. Some display, cabinet or VR changes require restarting the player session before they can be applied.\n\nUse **Restart now** to recreate the session, or **Continue without restart** to apply them the next time Visual Pinball starts."s));
       return;
    }
-   AddItem(std::make_unique<InGameUIItem>(InGameUIItem::LabelType::Info, "Choose the root folder scanned by the frontend for tables. Additional roots may be separated by semicolons."s));
-   AddItem(CustomStringItem(
-      StringPropertyDef("Frontend"s, "TableFolders"s, "Table folder"s, "Root folder recursively scanned for pinball tables."s, false, ""s, StringPropertyDef::PathType::Folder), //
-      [this]() { return m_model->GetDraft().GetFrontend_TableFolders(); }, //
-      [this](const string&, const string& v) { m_model->GetDraft().SetFrontend_TableFolders(v, false); }));
-   if (m_model->GetDraft().GetFrontend_TableFolders().empty())
-      AddItem(std::make_unique<InGameUIItem>(InGameUIItem::LabelType::Info, "No table folder is configured yet. You may finish now and configure it later from the frontend settings."s));
+   AddItem(std::make_unique<InGameUIItem>(InGameUIItem::LabelType::Info,
+      "Add one or more local or network (UNC) root folders to be recursively scanned for pinball tables. You may also finish now and manage folders later under Settings > Table Folders."s));
 }
 void StartupWizardPage::AddOutputSettingsStep(VPXWindowId output)
 {
@@ -998,6 +1001,14 @@ void StartupWizardPage::CollectPanes(vector<InGameUIPane>& panes)
       pane.id = "outputLayout"s;
       pane.measure = [](float availW, float availH) { return ImVec2(availW, std::min(availH, std::max(180.f, availW * 0.38f))); };
       pane.render = [this, output = GetOutputStepOutput(m_step)](const ImVec4& rect) { RenderOutputPreview(output, rect); };
+      panes.push_back(std::move(pane));
+   }
+   else if (GetStepKind(m_step) == StepKind::TableFolder && !(m_model->IsFinished() && m_model->IsRestartRequired()))
+   {
+      InGameUIPane pane;
+      pane.placement = InGameUIPane::Placement::Embedded;
+      pane.id = "wizardTableFolders"s;
+      pane.render = [this](const ImVec4& rect) { m_tableFoldersManager.Render(rect); };
       panes.push_back(std::move(pane));
    }
 }

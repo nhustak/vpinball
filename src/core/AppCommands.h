@@ -64,6 +64,10 @@ public:
    bool m_disablePauseMenu = false; // Legacy -Minimized: disables the debugger (escape always exits)
    float m_smokeTestSeconds = 0.f;  // > 0 when -SmokeTest <seconds> is active
    std::filesystem::path m_screenshotPath; // Optional -Screenshot <out.png>
+   std::filesystem::path m_telemetryPath; // Optional -RecordTelemetry <path.jsonl>
+   int m_telemetryHz = 30; // Optional -TelemetryHz <hz> (clamped 1..120)
+   std::filesystem::path m_telemetrySummaryPath; // Optional -TelemetrySummary <path.json>
+   std::filesystem::path m_testScriptPath; // Optional -TestScript <path.json>
 
 private:
    int m_exitCode = 0;
@@ -162,12 +166,13 @@ public:
    struct EarlyOptions
    {
       bool unattended = false;
+      bool allowMultipleInstances = false;
       std::filesystem::path prefPath;
    };
 
    CommandLineProcessor() = default;
 
-   // Pre-scan command line for -Unattended/-NoDialogs/-SmokeTest and -PrefPath before UI sinks or logs are initialized
+   // Pre-scan command line for -Unattended/-NoDialogs/-SmokeTest, -AllowMultipleInstances, and -PrefPath before UI sinks or logs are initialized
    static EarlyOptions PreParseEarlyOptions();
    static EarlyOptions PreParseEarlyOptions(int nArgs, const char* szArglist[]);
 
@@ -176,6 +181,7 @@ public:
    void ProcessCommandLine(int nArgs, const char* szArglist[]);
 
    std::unique_ptr<AppCommand> m_command;
+   bool m_allowMultipleInstances = false;
 
 private:
 #ifndef __STANDALONE__

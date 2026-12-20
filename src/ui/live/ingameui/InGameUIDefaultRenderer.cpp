@@ -624,6 +624,8 @@ void InGameUIDefaultRenderer::RenderPage(InGameUIPage& page, float elapsedS)
             if (!stackFields)
                sameLineToScreenX(labelEndScreenX);
             string v = item->GetStringValue();
+            if (page.ConsumeTextInputFocusRequest(i))
+               ImGui::SetKeyboardFocusHere();
             if (prop->m_pathType != VPX::Properties::StringPropertyDef::PathType::None)
             {
                const bool isFolder = prop->m_pathType == VPX::Properties::StringPropertyDef::PathType::Folder;
@@ -632,6 +634,8 @@ void InGameUIDefaultRenderer::RenderPage(InGameUIPage& page, float elapsedS)
                const float browseButtonWidth = IconButtonInkSize(browseIcon).x;
                ImGui::SetNextItemWidth(itemFieldEndScreenX - ImGui::GetCursorScreenPos().x - browseButtonWidth - style.ItemSpacing.x);
                ImGui::InputTextWithHint(std::format("##Item{}", i).c_str(), hint, &v);
+               if (ImGui::IsItemActive() && (ImGui::IsKeyPressed(ImGuiKey_DownArrow) || ImGui::IsKeyPressed(ImGuiKey_UpArrow) || ImGui::IsKeyPressed(ImGuiKey_Tab)))
+                  ImGui::ClearActiveID();
                ImGui::SameLine();
                if (IconButtonInk(browseIcon, std::format("##BrowseItem{}", i).c_str()))
                   page.BrowseForPath(*item);
@@ -642,6 +646,8 @@ void InGameUIDefaultRenderer::RenderPage(InGameUIPage& page, float elapsedS)
             {
                ImGui::SetNextItemWidth(itemFieldEndScreenX - ImGui::GetCursorScreenPos().x);
                ImGui::InputText(std::format("##Item{}", i).c_str(), &v);
+               if (ImGui::IsItemActive() && (ImGui::IsKeyPressed(ImGuiKey_DownArrow) || ImGui::IsKeyPressed(ImGuiKey_UpArrow) || ImGui::IsKeyPressed(ImGuiKey_Tab)))
+                  ImGui::ClearActiveID();
             }
             if (item->IsModified())
             {

@@ -215,4 +215,57 @@ TEST_CASE("AppCommands")
       CHECK(play->m_screenshotPath == std::filesystem::weakly_canonical(std::filesystem::absolute(PathFromUTF8(shotPath))));
       CHECK_FALSE(IsUnattendedMode());
    }
+
+   SUBCASE("telemetry and test script flags parse with clamping")
+   {
+      SetUnattendedMode(false);
+      const string tablePath = PathToUTF8(GetAssetPath() / "test000-default-table.vpx");
+      const string telemetryPath = PathToUTF8(GetTestTmpDir() / "telemetry" / "run.jsonl");
+      const string summaryPath = PathToUTF8(GetTestTmpDir() / "telemetry" / "custom-summary.json");
+      const string scriptPath = PathToUTF8(GetTestTmpDir() / "telemetry" / "script.json");
+
+      CommandLineProcessor cmdLine;
+      const char* args[] = {
+         "vpx",
+         "-RecordTelemetry", telemetryPath.c_str(),
+         "-TelemetryHz", "240",
+         "-TelemetrySummary", summaryPath.c_str(),
+         "-TestScript", scriptPath.c_str(),
+         tablePath.c_str()
+      };
+      cmdLine.ProcessCommandLine(10, args);
+      const auto* play = dynamic_cast<PlayTableCommand*>(cmdLine.m_command.get());
+      REQUIRE(play != nullptr);
+      CHECK(play->m_telemetryPath == std::filesystem::weakly_canonical(std::filesystem::absolute(PathFromUTF8(telemetryPath))));
+      CHECK(play->m_telemetryHz == 120);
+      CHECK(play->m_telemetrySummaryPath == std::filesystem::weakly_canonical(std::filesystem::absolute(PathFromUTF8(summaryPath))));
+      CHECK(play->m_testScriptPath == std::filesystem::weakly_canonical(std::filesystem::absolute(PathFromUTF8(scriptPath))));
+
+      CommandLineProcessor cmdLineLow;
+      const char* argsLow[] = { "vpx", "-Play", tablePath.c_str(), "-RecordTelemetry", telemetryPath.c_str(), "-TelemetryHz", "0" };
+      cmdLineLow.ProcessCommandLine(7, argsLow);
+      const auto* playLow = dynamic_cast<PlayTableCommand*>(cmdLineLow.m_command.get());
+      REQUIRE(playLow != nullptr);
+      CHECK(playLow->m_telemetryHz == 1);
+   }
+
+   SUBCASE("allow multiple instances flag defaults to false and parses case-insensitively")
+   {
+      const char* argsDefault[] = { "vpx" };
+      const auto earlyDefault = CommandLineProcessor::PreParseEarlyOptions(1, argsDefault);
+      CHECK_FALSE(earlyDefault.allowMultipleInstances);
+
+      CommandLineProcessor cmdDefault;
+      cmdDefault.ProcessCommandLine(1, argsDefault);
+      CHECK_FALSE(cmdDefault.m_allowMultipleInstances);
+
+      const char* argsEnabled[] = { "vpx", "-allowmultipleinstances" };
+      const auto earlyEnabled = CommandLineProcessor::PreParseEarlyOptions(2, argsEnabled);
+      CHECK(earlyEnabled.allowMultipleInstances);
+
+      CommandLineProcessor cmdEnabled;
+      cmdEnabled.ProcessCommandLine(2, argsEnabled);
+      CHECK(cmdEnabled.m_allowMultipleInstances);
+      CHECK(dynamic_cast<FrontendCommand*>(cmdEnabled.m_command.get()) != nullptr);
+   }
 }
