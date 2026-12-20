@@ -4,42 +4,42 @@ BeforeAll {
 }
 
 Describe 'ConvertTo-NumericVersion' {
-    It 'converts fork tag <Input> to <Expected>' -TestCases @(
-        @{ Input = 'v10.9.0-nh.4';               Expected = '10.9.0.4' }
-        @{ Input = '10.9.0-nh.1';                Expected = '10.9.0.1' }
-        @{ Input = 'V10.9.0-rc.2';               Expected = '10.9.0.2' }
-        @{ Input = '10.9.0.123';                 Expected = '10.9.0.123' }
-        @{ Input = '10.9.0';                     Expected = '10.9.0.0' }
-        @{ Input = '10.9';                       Expected = '10.9.0.0' }
-        @{ Input = '10';                         Expected = '10.0.0.0' }
-        @{ Input = '10.9.0.4.99';                Expected = '10.9.0.4' }
-        @{ Input = '10.9.0-rc.2.build.7';        Expected = '10.9.0.2' }
-        @{ Input = 'v10.9.0-abc1234';            Expected = '10.9.0.1234' }
-        @{ Input = 'v10.9.0-abcdef';             Expected = '10.9.0.0' }
-        @{ Input = '0.0.0.0';                    Expected = '0.0.0.0' }
+    It 'converts fork tag <DisplayVersion> to <Expected>' -TestCases @(
+        @{ DisplayVersion = 'v10.9.0-nh.4';               Expected = '10.9.0.4' }
+        @{ DisplayVersion = '10.9.0-nh.1';                Expected = '10.9.0.1' }
+        @{ DisplayVersion = 'V10.9.0-rc.2';               Expected = '10.9.0.2' }
+        @{ DisplayVersion = '10.9.0.123';                 Expected = '10.9.0.123' }
+        @{ DisplayVersion = '10.9.0';                     Expected = '10.9.0.0' }
+        @{ DisplayVersion = '10.9';                       Expected = '10.9.0.0' }
+        @{ DisplayVersion = '10';                         Expected = '10.0.0.0' }
+        @{ DisplayVersion = '10.9.0.4.99';                Expected = '10.9.0.4' }
+        @{ DisplayVersion = '10.9.0-rc.2.build.7';        Expected = '10.9.0.2' }
+        @{ DisplayVersion = 'v10.9.0-abc1234';            Expected = '10.9.0.1234' }
+        @{ DisplayVersion = 'v10.9.0-abcdef';             Expected = '10.9.0.0' }
+        @{ DisplayVersion = '0.0.0.0';                    Expected = '0.0.0.0' }
     ) {
-        param($Input, $Expected)
-        ConvertTo-NumericVersion -DisplayVersion $Input | Should -Be $Expected
+        param($DisplayVersion, $Expected)
+        ConvertTo-NumericVersion -DisplayVersion $DisplayVersion | Should -Be $Expected
     }
 
-    It 'clamps segments exceeding 65535 to 65535' -TestCases @(
-        @{ Input = '10.9.0.65535';               Expected = '10.9.0.65535' }
-        @{ Input = '10.9.0.65536';               Expected = '10.9.0.65535' }
-        @{ Input = '10.70000.99999.123456';      Expected = '10.65535.65535.65535' }
-        @{ Input = '10.9.0.99999999999999999999'; Expected = '10.9.0.65535' }
+    It 'clamps segments exceeding 65535 to 65535 (<DisplayVersion> -> <Expected>)' -TestCases @(
+        @{ DisplayVersion = '10.9.0.65535';               Expected = '10.9.0.65535' }
+        @{ DisplayVersion = '10.9.0.65536';               Expected = '10.9.0.65535' }
+        @{ DisplayVersion = '10.70000.99999.123456';      Expected = '10.65535.65535.65535' }
+        @{ DisplayVersion = '10.9.0.99999999999999999999'; Expected = '10.9.0.65535' }
     ) {
-        param($Input, $Expected)
-        ConvertTo-NumericVersion -DisplayVersion $Input | Should -Be $Expected
+        param($DisplayVersion, $Expected)
+        ConvertTo-NumericVersion -DisplayVersion $DisplayVersion | Should -Be $Expected
     }
 
-    It 'returns 0.0.0.0 for empty or non-numeric inputs' -TestCases @(
-        @{ Input = '';               Expected = '0.0.0.0' }
-        @{ Input = '   ';            Expected = '0.0.0.0' }
-        @{ Input = 'no-digits-here'; Expected = '0.0.0.0' }
-        @{ Input = '---...___';      Expected = '0.0.0.0' }
+    It 'returns 0.0.0.0 for empty or non-numeric inputs (<DisplayVersion>)' -TestCases @(
+        @{ DisplayVersion = '';               Expected = '0.0.0.0' }
+        @{ DisplayVersion = '   ';            Expected = '0.0.0.0' }
+        @{ DisplayVersion = 'no-digits-here'; Expected = '0.0.0.0' }
+        @{ DisplayVersion = '---...___';      Expected = '0.0.0.0' }
     ) {
-        param($Input, $Expected)
-        ConvertTo-NumericVersion -DisplayVersion $Input | Should -Be $Expected
+        param($DisplayVersion, $Expected)
+        ConvertTo-NumericVersion -DisplayVersion $DisplayVersion | Should -Be $Expected
     }
 }
 
