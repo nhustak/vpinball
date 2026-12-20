@@ -1074,6 +1074,9 @@
     <ClCompile Include="$(SolutionDir)/../../src/ui/live/ingameui/TableOptionsPage.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/ui/live/ingameui/TableRulesPage.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/ui/live/ingameui/TouchDevicePage.cpp" />
+    <ClCompile Include="$(SolutionDir)/../../src/ui/live/ingameui/UIKeyboardNav.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="$(SolutionDir)/../../src/ui/live/ingameui/VRSettingsPage.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/ui/live/ingameui/SystemInfoPage.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/ui/win/PinFontRegistrar.cpp" />
@@ -1202,6 +1205,9 @@
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="$(SolutionDir)/../../src/utils/TableHash.cpp" />
+    <ClCompile Include="$(SolutionDir)/../../src/utils/TableTelemetry.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="$(SolutionDir)/../../src/utils/ushock_output.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/utils/wintimer.cpp" />
     <ClCompile Include="$(SolutionDir)/../../third-party/include/pole/pole.cpp">
@@ -2128,6 +2134,7 @@
     <ClInclude Include="$(SolutionDir)/../../src/ui/live/ingameui/TableOptionsPage.h" />
     <ClInclude Include="$(SolutionDir)/../../src/ui/live/ingameui/TableRulesPage.h" />
     <ClInclude Include="$(SolutionDir)/../../src/ui/live/ingameui/TouchDevicePage.h" />
+    <ClInclude Include="$(SolutionDir)/../../src/ui/live/ingameui/UIKeyboardNav.h" />
     <ClInclude Include="$(SolutionDir)/../../src/ui/live/ingameui/VRSettingsPage.h" />
     <ClInclude Include="$(SolutionDir)/../../src/ui/live/ingameui/SystemInfoPage.h" />
     <ClInclude Include="$(SolutionDir)/../../src/ui/win/PinFontRegistrar.h" />
@@ -2257,6 +2264,7 @@
     <ClInclude Include="$(SolutionDir)/../../src/utils/StackTrace.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/TableFoldersList.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/TableHash.h" />
+    <ClInclude Include="$(SolutionDir)/../../src/utils/TableTelemetry.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/ushock_output.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/vector.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/vectorsort.h" />

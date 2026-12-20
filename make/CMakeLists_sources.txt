@@ -557,6 +557,8 @@ set(VPX_SOURCES
    src/ui/live/ingameui/TableRulesPage.cpp
    src/ui/live/ingameui/TouchDevicePage.h
    src/ui/live/ingameui/TouchDevicePage.cpp
+   src/ui/live/ingameui/UIKeyboardNav.h
+   src/ui/live/ingameui/UIKeyboardNav.cpp
    src/ui/live/ingameui/VRSettingsPage.h
    src/ui/live/ingameui/VRSettingsPage.cpp
    src/ui/live/ingameui/SystemInfoPage.h
@@ -600,6 +602,8 @@ set(VPX_SOURCES
    src/utils/GitHubUpdater.h
    src/utils/Logger.cpp
    src/utils/Logger.h
+   src/utils/TableTelemetry.cpp
+   src/utils/TableTelemetry.h
 
    third-party/include/forsyth.h
    third-party/include/gpuprofiler.cpp

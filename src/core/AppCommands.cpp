@@ -19,6 +19,7 @@
 #endif
 #include "utils/BiffReader.h"
 #include "utils/JSONSerializer.h"
+#include "utils/TableTelemetry.h"
 #include "utils/color.h"
 
 #include "pole/pole.h"
@@ -246,6 +247,10 @@ void PlayTableCommand::Execute()
          player->m_disablePauseMenu = m_disablePauseMenu || (m_smokeTestSeconds > 0.f);
          player->m_smokeTestDurationSec = m_smokeTestSeconds;
          player->m_screenshotPath = m_screenshotPath;
+         player->m_telemetryPath = m_telemetryPath;
+         player->m_telemetryHz = m_telemetryHz;
+         player->m_telemetrySummaryPath = m_telemetrySummaryPath;
+         player->m_testScriptPath = m_testScriptPath;
       },
       [&sessionHadError](Player* player)
       {
@@ -764,6 +769,10 @@ enum option_names
    OPTION_NODIALOGS,
    OPTION_SMOKETEST,
    OPTION_SCREENSHOT,
+   OPTION_RECORD_TELEMETRY,
+   OPTION_TELEMETRY_HZ,
+   OPTION_TELEMETRY_SUMMARY,
+   OPTION_TEST_SCRIPT,
    OPTION_INVALID,
 };
 struct CommandLineOption
@@ -816,6 +825,10 @@ static const CommandLineOption options[] = {
    { OPTION_NODIALOGS, "NoDialogs"s, "Alias for -Unattended"s },
    { OPTION_SMOKETEST, "SmokeTest"s, "[seconds]  Run table in unattended mode for <seconds> (1-300), then exit 0 on success or 1 on error"s },
    { OPTION_SCREENSHOT, "Screenshot"s, "[path.png]  Capture a rendered playfield PNG screenshot (works with -SmokeTest and -Play)"s },
+   { OPTION_RECORD_TELEMETRY, "RecordTelemetry"s, "[path.jsonl]  Record structured JSONL table telemetry (flushed line-by-line)"s },
+   { OPTION_TELEMETRY_HZ, "TelemetryHz"s, "[hz]  Sampling rate in Hz for periodic telemetry frames (default 30, clamped to 1-120)"s },
+   { OPTION_TELEMETRY_SUMMARY, "TelemetrySummary"s, "[path.json]  Output path for end-of-run telemetry JSON summary (defaults to <telemetry_base>.summary.json)"s },
+   { OPTION_TEST_SCRIPT, "TestScript"s, "[path.json]  Execute a JSON script of timed virtual inputs and QA probe actions"s },
 };
 
 std::filesystem::path CommandLineProcessor::GetPathFromArg(const string& arg)
@@ -923,6 +936,11 @@ void CommandLineProcessor::ProcessCommandLine(int nArgs, const char* szArglist[]
 
    std::filesystem::path tableIniFileName;
    std::filesystem::path screenshotPath;
+   std::filesystem::path telemetryPath;
+   std::filesystem::path telemetrySummaryPath;
+   std::filesystem::path testScriptPath;
+   int telemetryHz = VPX::Telemetry::kDefaultTelemetryHz;
+   bool hasTelemetryHz = false;
    string bareTableArg;
    float smokeTestSeconds = 0.f;
    bool disablePauseMenu = false;
@@ -1308,14 +1326,72 @@ void CommandLineProcessor::ProcessCommandLine(int nArgs, const char* szArglist[]
          i++;
          break;
 
+      case OPTION_RECORD_TELEMETRY:
+         if (i + 1 >= nArgs)
+         {
+            OnCommandLineError("Command Line Error"s, "Option '"s + szArglist[i] + "' must be followed by an output JSONL file path");
+            exit(1);
+         }
+         telemetryPath = GetPathFromArg(szArglist[i + 1]);
+         i++;
+         break;
+
+      case OPTION_TELEMETRY_HZ:
+      {
+         if (i + 1 >= nArgs)
+         {
+            OnCommandLineError("Command Line Error"s, "Option '"s + szArglist[i] + "' must be followed by a sampling rate in Hz (1-120)");
+            exit(1);
+         }
+         int parsedHz = 0;
+         if (!try_parse_int(szArglist[i + 1], parsedHz))
+         {
+            float parsedFloatHz = 0.f;
+            if (!try_parse_float(szArglist[i + 1], parsedFloatHz) || !std::isfinite(parsedFloatHz))
+            {
+               OnCommandLineError("Command Line Error"s, "Invalid sampling rate '"s + szArglist[i + 1] + "' for option '" + szArglist[i] + "': expected an integer Hz (1-120)");
+               exit(1);
+            }
+            parsedHz = static_cast<int>(std::lround(parsedFloatHz));
+         }
+         const int clampedHz = VPX::Telemetry::ClampTelemetryHz(parsedHz);
+         if (clampedHz != parsedHz)
+            PLOGW << "TelemetryHz " << parsedHz << " clamped to " << clampedHz;
+         telemetryHz = clampedHz;
+         hasTelemetryHz = true;
+         i++;
+         break;
+      }
+
+      case OPTION_TELEMETRY_SUMMARY:
+         if (i + 1 >= nArgs)
+         {
+            OnCommandLineError("Command Line Error"s, "Option '"s + szArglist[i] + "' must be followed by an output JSON summary file path");
+            exit(1);
+         }
+         telemetrySummaryPath = GetPathFromArg(szArglist[i + 1]);
+         i++;
+         break;
+
+      case OPTION_TEST_SCRIPT:
+         if (i + 1 >= nArgs)
+         {
+            OnCommandLineError("Command Line Error"s, "Option '"s + szArglist[i] + "' must be followed by a test script JSON file path");
+            exit(1);
+         }
+         testScriptPath = GetPathFromArg(szArglist[i + 1]);
+         i++;
+         break;
+
       default:
          assert(false);
          break;
       }
    }
 
-   // Support positional table path alongside -SmokeTest, -Screenshot, or -Unattended (e.g. -SmokeTest 5 table.vpx)
-   if (commands.empty() && !bareTableArg.empty() && (smokeTestSeconds > 0.f || !screenshotPath.empty() || IsUnattendedMode()))
+   // Support positional table path alongside -SmokeTest, -Screenshot, -RecordTelemetry, -TestScript, or -Unattended
+   if (commands.empty() && !bareTableArg.empty()
+      && (smokeTestSeconds > 0.f || !screenshotPath.empty() || !telemetryPath.empty() || !testScriptPath.empty() || IsUnattendedMode()))
    {
       const std::filesystem::path filename = GetPathFromArg(bareTableArg);
       if (!std::filesystem::exists(filename))
@@ -1371,6 +1447,30 @@ void CommandLineProcessor::ProcessCommandLine(int nArgs, const char* szArglist[]
          exit(1);
       }
       playCmd->m_screenshotPath = screenshotPath;
+   }
+
+   if (!telemetryPath.empty() || hasTelemetryHz || !telemetrySummaryPath.empty())
+   {
+      auto playCmd = dynamic_cast<PlayTableCommand*>(m_command.get());
+      if (playCmd == nullptr)
+      {
+         OnCommandLineError("Command Line Error"s, "Telemetry options (-RecordTelemetry, -TelemetryHz, -TelemetrySummary) can only be used with -Play or -SmokeTest"s);
+         exit(1);
+      }
+      playCmd->m_telemetryPath = telemetryPath;
+      playCmd->m_telemetryHz = telemetryHz;
+      playCmd->m_telemetrySummaryPath = telemetrySummaryPath;
+   }
+
+   if (!testScriptPath.empty())
+   {
+      auto playCmd = dynamic_cast<PlayTableCommand*>(m_command.get());
+      if (playCmd == nullptr)
+      {
+         OnCommandLineError("Command Line Error"s, "Option '-TestScript' can only be used with -Play or -SmokeTest"s);
+         exit(1);
+      }
+      playCmd->m_testScriptPath = testScriptPath;
    }
 
    if (!tableIniFileName.empty())

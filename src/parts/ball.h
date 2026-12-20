@@ -249,6 +249,7 @@ public:
 
    static void ResetBallIDCounter() { m_nextBallID = 0; }
 
+   unsigned int GetID() const { return m_id; }
    float GetRadius() const { return m_hitBall.m_d.m_radius; }
    const vec3 &GetPosition() const { return m_hitBall.m_d.m_pos; }
    const vec3 &GetVelocity() const { return m_hitBall.m_d.m_vel; }
