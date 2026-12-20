@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 
 namespace VPX::InGameUI::KeyboardNav
 {
@@ -17,9 +18,18 @@ NavAction MapKeyToNavAction(NavKey key, KeyModifiers mods, const NavContext& ctx
    {
    case NavKey::Up: return NavAction::MovePrev;
    case NavKey::Down: return NavAction::MoveNext;
-   case NavKey::Left: return NavAction::AdjustDec;
-   case NavKey::Right: return NavAction::AdjustInc;
-   case NavKey::Tab: return mods.shift ? NavAction::MovePrev : NavAction::MoveNext;
+   case NavKey::Left:
+      if (mods.shift && !mods.ctrl && !mods.alt)
+         return NavAction::TabPrev;
+      return NavAction::AdjustDec;
+   case NavKey::Right:
+      if (mods.shift && !mods.ctrl && !mods.alt)
+         return NavAction::TabNext;
+      return NavAction::AdjustInc;
+   case NavKey::Tab:
+      if (mods.ctrl && !mods.alt)
+         return mods.shift ? NavAction::TabPrev : NavAction::TabNext;
+      return mods.shift ? NavAction::MovePrev : NavAction::MoveNext;
    case NavKey::Enter:
    case NavKey::Space: return NavAction::Activate;
    case NavKey::Escape:
@@ -81,6 +91,111 @@ bool KeyEdgeLatch::Update(bool isDown)
 void KeyEdgeLatch::Suppress() { wasDown = true; }
 
 void KeyEdgeLatch::Reset() { wasDown = false; }
+
+void ModifierChordGuard::OnPress(uint64_t nowMs, bool otherModifierOrChordKeyDown)
+{
+   active = true;
+   pressTimeMs = nowMs;
+   chordConsumed = otherModifierOrChordKeyDown;
+   holdFired = false;
+}
+
+void ModifierChordGuard::OnChordKeyPressed()
+{
+   if (active)
+      chordConsumed = true;
+}
+
+bool ModifierChordGuard::UpdateHold(uint64_t nowMs, uint32_t holdThresholdMs)
+{
+   if (active && !chordConsumed && !holdFired && nowMs >= pressTimeMs && (nowMs - pressTimeMs) >= holdThresholdMs)
+   {
+      holdFired = true;
+      return true;
+   }
+   return false;
+}
+
+bool ModifierChordGuard::OnRelease()
+{
+   const bool fireTap = active && !chordConsumed && !holdFired;
+   active = false;
+   chordConsumed = false;
+   holdFired = false;
+   return fireTap;
+}
+
+void ModifierChordGuard::Reset()
+{
+   active = false;
+   pressTimeMs = 0;
+   chordConsumed = false;
+   holdFired = false;
+}
+
+int ResolveFocusIndexAfterRebuild(const std::vector<NavItemIdentity>& rebuiltItems, const NavItemIdentity& previousItem, int previousIndex)
+{
+   const int n = static_cast<int>(rebuiltItems.size());
+   if (n == 0)
+      return -1;
+
+   // 1. Exact property identity match (groupId + propId), when non-empty
+   if (!previousItem.propId.empty())
+   {
+      for (int i = 0; i < n; ++i)
+      {
+         const auto& item = rebuiltItems[i];
+         if (item.selectable && item.type == previousItem.type && item.propGroup == previousItem.propGroup && item.propId == previousItem.propId)
+            return i;
+      }
+   }
+
+   // 2. Exact navigation path match, when non-empty
+   if (!previousItem.path.empty())
+   {
+      for (int i = 0; i < n; ++i)
+      {
+         const auto& item = rebuiltItems[i];
+         if (item.selectable && item.type == previousItem.type && item.path == previousItem.path)
+            return i;
+      }
+   }
+
+   // 3. Exact type + label match, when label is non-empty
+   if (!previousItem.label.empty())
+   {
+      int bestMatch = -1;
+      int bestDist = n + 1;
+      for (int i = 0; i < n; ++i)
+      {
+         const auto& item = rebuiltItems[i];
+         if (item.selectable && item.type == previousItem.type && item.label == previousItem.label)
+         {
+            const int dist = previousIndex >= 0 ? std::abs(i - previousIndex) : i;
+            if (dist < bestDist)
+            {
+               bestDist = dist;
+               bestMatch = i;
+            }
+         }
+      }
+      if (bestMatch >= 0)
+         return bestMatch;
+   }
+
+   // 4. Fallback: clamp previousIndex and find nearest selectable item without jumping wildly
+   const int clamped = std::clamp(previousIndex < 0 ? 0 : previousIndex, 0, n - 1);
+   if (rebuiltItems[clamped].selectable)
+      return clamped;
+   for (int offset = 1; offset < n; ++offset)
+   {
+      if (clamped + offset < n && rebuiltItems[clamped + offset].selectable)
+         return clamped + offset;
+      if (clamped - offset >= 0 && rebuiltItems[clamped - offset].selectable)
+         return clamped - offset;
+   }
+   return -1;
+}
 
 int FindInitialFocusIndex(const std::vector<NavItemDesc>& items)
 {
@@ -269,6 +384,28 @@ ChromeNavOutcome ApplyChromeNavAction(ChromeNavState& state, NavAction action, c
    if (!layout.hasChrome)
       state.level = ChromeNavLevel::PageItems;
 
+   if (action == NavAction::TabPrev || action == NavAction::TabNext)
+   {
+      if (!layout.hasChrome)
+         return ChromeNavOutcome::None;
+      const auto& mask = !layout.categoryTabs.empty() ? layout.categoryTabs : layout.activatableTabs;
+      int catCount = 0;
+      for (const bool enabled : mask)
+         if (enabled)
+            ++catCount;
+      if (catCount < 2)
+         return ChromeNavOutcome::None;
+      const int dir = action == NavAction::TabPrev ? -1 : 1;
+      const int next = StepActivatableTabIndex(mask, state.tabIndex, dir, true);
+      if (next >= 0 && next != state.tabIndex)
+      {
+         state.tabIndex = next;
+         state.level = ChromeNavLevel::PageItems;
+         return ChromeNavOutcome::SwitchCategoryTab;
+      }
+      return ChromeNavOutcome::None;
+   }
+
    switch (state.level)
    {
    case ChromeNavLevel::TopTabs:
@@ -311,6 +448,12 @@ ChromeNavOutcome ApplyChromeNavAction(ChromeNavState& state, NavAction action, c
       case NavAction::MovePrev:
          if (layout.railCount > 0)
          {
+            if (state.railIndex == 0 && !layout.isSubPageOrPopup && FindValidTabIndex(layout.activatableTabs, state.tabIndex) >= 0)
+            {
+               state.level = ChromeNavLevel::TopTabs;
+               state.tabIndex = FindValidTabIndex(layout.activatableTabs, state.tabIndex);
+               return ChromeNavOutcome::FocusMoved;
+            }
             state.railIndex = state.railIndex < 0 ? layout.railCount - 1 : (state.railIndex - 1 + layout.railCount) % layout.railCount;
             return ChromeNavOutcome::FocusMoved;
          }
@@ -350,6 +493,13 @@ ChromeNavOutcome ApplyChromeNavAction(ChromeNavState& state, NavAction action, c
       {
       case NavAction::MovePrev:
       {
+         const int firstIdx = FindInitialFocusIndex(layout.items);
+         if (layout.hasChrome && !layout.isSubPageOrPopup && state.itemIndex == firstIdx && FindValidTabIndex(layout.activatableTabs, state.tabIndex) >= 0)
+         {
+            state.level = ChromeNavLevel::TopTabs;
+            state.tabIndex = FindValidTabIndex(layout.activatableTabs, state.tabIndex);
+            return ChromeNavOutcome::FocusMoved;
+         }
          const int next = StepFocusIndex(layout.items, state.itemIndex, -1, true);
          if (next >= 0)
          {
@@ -370,7 +520,7 @@ ChromeNavOutcome ApplyChromeNavAction(ChromeNavState& state, NavAction action, c
       }
       case NavAction::AdjustDec:
       {
-         const int footerNext = StepHorizontalGroupIndex(layout.items, state.itemIndex, -1, true);
+         const int footerNext = StepHorizontalGroupIndex(layout.items, state.itemIndex, -1, false);
          if (footerNext >= 0)
          {
             if (footerNext != state.itemIndex)
@@ -384,7 +534,7 @@ ChromeNavOutcome ApplyChromeNavAction(ChromeNavState& state, NavAction action, c
       }
       case NavAction::AdjustInc:
       {
-         const int footerNext = StepHorizontalGroupIndex(layout.items, state.itemIndex, 1, true);
+         const int footerNext = StepHorizontalGroupIndex(layout.items, state.itemIndex, 1, false);
          if (footerNext >= 0)
          {
             if (footerNext != state.itemIndex)
@@ -419,6 +569,31 @@ ChromeNavOutcome ApplyChromeNavAction(ChromeNavState& state, NavAction action, c
       }
    }
    return ChromeNavOutcome::None;
+}
+
+bool ShouldFrontendHandleInput(const FrontendInputGate& gate)
+{
+   return !gate.inGameUIOpened && !gate.editorUIOpened && !gate.updatePromptOpened && !gate.modalPopupOpened && !gate.textInputActive && !gate.tableLoading
+      && !gate.jukeboxInputSuppressed;
+}
+
+ArrowAdjustPolicy EvaluateKeyboardArrowOnPageItem(PageItemKind kind, int direction)
+{
+   switch (kind)
+   {
+   case PageItemKind::PropertySlider:
+   case PageItemKind::Markdown: return { true, true, false };
+   case PageItemKind::PropertyEnum:
+   case PageItemKind::PropertyBool: return { true, false, false };
+   case PageItemKind::Navigation: return { direction > 0, false, false };
+   case PageItemKind::FooterAction: return { false, false, true };
+   case PageItemKind::Runnable:
+   case PageItemKind::ActionInputMapping:
+   case PageItemKind::PropertyString:
+   case PageItemKind::Label:
+   case PageItemKind::Back:
+   default: return { false, false, false };
+   }
 }
 
 void FocusStack::Clear() { m_frames.clear(); }

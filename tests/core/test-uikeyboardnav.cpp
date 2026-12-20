@@ -366,3 +366,276 @@ TEST_CASE("UIKeyboardNav rotated screen coordinate transform and keyboard direct
       CHECK(MapKeyboardDirectionForRotation(NavKey::Right, rot) == NavKey::Right);
    }
 }
+
+TEST_CASE("UIKeyboardNav top-tab switching shortcuts and tab-bar climbing")
+{
+   const NavContext normalCtx {};
+
+   SUBCASE("Shift+Left/Right and Ctrl+Tab/Ctrl+Shift+Tab map to TabPrev/TabNext")
+   {
+      CHECK(MapKeyToNavAction(NavKey::Left, { .shift = true }, normalCtx) == NavAction::TabPrev);
+      CHECK(MapKeyToNavAction(NavKey::Right, { .shift = true }, normalCtx) == NavAction::TabNext);
+      CHECK(MapKeyToNavAction(NavKey::Tab, { .ctrl = true }, normalCtx) == NavAction::TabNext);
+      CHECK(MapKeyToNavAction(NavKey::Tab, { .shift = true, .ctrl = true }, normalCtx) == NavAction::TabPrev);
+
+      // Plain arrows and Tab/Shift+Tab remain unaffected
+      CHECK(MapKeyToNavAction(NavKey::Left, {}, normalCtx) == NavAction::AdjustDec);
+      CHECK(MapKeyToNavAction(NavKey::Right, {}, normalCtx) == NavAction::AdjustInc);
+      CHECK(MapKeyToNavAction(NavKey::Tab, {}, normalCtx) == NavAction::MoveNext);
+      CHECK(MapKeyToNavAction(NavKey::Tab, { .shift = true }, normalCtx) == NavAction::MovePrev);
+   }
+
+   SUBCASE("TabPrev/TabNext cycle only category tabs and skip BACK/QUIT with clean wrap")
+   {
+      ChromeNavLayout layout;
+      // Tabs: 0=BACK(action), 1=TABLE(cat), 2=SETTINGS(cat), 3=PLUGINS(cat), 4=ABOUT(cat), 5=QUIT(action)
+      layout.activatableTabs = { true, true, true, true, true, true };
+      layout.categoryTabs = { false, true, true, true, true, false };
+      layout.railCount = 4;
+      layout.items = {
+         { .selectable = true, .isInteractive = true, .isFooterAction = false, .isEnabled = true },
+         { .selectable = true, .isInteractive = true, .isFooterAction = false, .isEnabled = true },
+      };
+
+      ChromeNavState state { .level = ChromeNavLevel::PageItems, .tabIndex = 2, .railIndex = 1, .itemIndex = 1 };
+
+      CHECK(ApplyChromeNavAction(state, NavAction::TabNext, layout) == ChromeNavOutcome::SwitchCategoryTab);
+      CHECK(state.tabIndex == 3); // PLUGINS
+      CHECK(state.level == ChromeNavLevel::PageItems);
+
+      CHECK(ApplyChromeNavAction(state, NavAction::TabNext, layout) == ChromeNavOutcome::SwitchCategoryTab);
+      CHECK(state.tabIndex == 4); // ABOUT
+
+      // Wraps cleanly from ABOUT -> TABLE (never touches QUIT or BACK)
+      CHECK(ApplyChromeNavAction(state, NavAction::TabNext, layout) == ChromeNavOutcome::SwitchCategoryTab);
+      CHECK(state.tabIndex == 1); // TABLE
+
+      // Reverse wraps cleanly from TABLE -> ABOUT (never touches BACK or QUIT)
+      CHECK(ApplyChromeNavAction(state, NavAction::TabPrev, layout) == ChromeNavOutcome::SwitchCategoryTab);
+      CHECK(state.tabIndex == 4); // ABOUT
+   }
+
+   SUBCASE("Navigating Up from first item or first rail row climbs onto TopTabs")
+   {
+      ChromeNavLayout layout;
+      layout.activatableTabs = { true, true, true };
+      layout.categoryTabs = { false, true, true };
+      layout.railCount = 3;
+      layout.items = {
+         { .selectable = false, .isInteractive = false, .isFooterAction = false, .isEnabled = true }, // 0: Header
+         { .selectable = true, .isInteractive = true, .isFooterAction = false, .isEnabled = true },   // 1: First control
+         { .selectable = true, .isInteractive = true, .isFooterAction = false, .isEnabled = true },   // 2: Second control
+      };
+
+      // Up from item 2 -> moves to item 1
+      ChromeNavState state { .level = ChromeNavLevel::PageItems, .tabIndex = 1, .railIndex = 0, .itemIndex = 2 };
+      CHECK(ApplyChromeNavAction(state, NavAction::MovePrev, layout) == ChromeNavOutcome::FocusMoved);
+      CHECK(state.level == ChromeNavLevel::PageItems);
+      CHECK(state.itemIndex == 1);
+
+      // Up from first focusable item (1) -> climbs onto TopTabs
+      CHECK(ApplyChromeNavAction(state, NavAction::MovePrev, layout) == ChromeNavOutcome::FocusMoved);
+      CHECK(state.level == ChromeNavLevel::TopTabs);
+
+      // Up from SideRail row 0 -> climbs onto TopTabs
+      state = { .level = ChromeNavLevel::SideRail, .tabIndex = 1, .railIndex = 0, .itemIndex = 1 };
+      CHECK(ApplyChromeNavAction(state, NavAction::MovePrev, layout) == ChromeNavOutcome::FocusMoved);
+      CHECK(state.level == ChromeNavLevel::TopTabs);
+   }
+}
+
+TEST_CASE("UIKeyboardNav ModifierChordGuard prevents Shift/Ctrl Flipper/Magna misfires")
+{
+   SUBCASE("Shift+Right chord consumes LShift and never fires LeftFlipper")
+   {
+      ModifierChordGuard leftFlipper;
+      leftFlipper.OnPress(1000, false);
+      CHECK_FALSE(leftFlipper.IsContinuousHoldActive());
+
+      // 60ms later, Right arrow is pressed -> chord consumed
+      leftFlipper.OnChordKeyPressed();
+      CHECK_FALSE(leftFlipper.UpdateHold(1500));
+      CHECK_FALSE(leftFlipper.IsContinuousHoldActive());
+      CHECK_FALSE(leftFlipper.OnRelease());
+   }
+
+   SUBCASE("Ctrl+Shift+Tab chord marks both modifiers consumed")
+   {
+      ModifierChordGuard leftMagna;
+      ModifierChordGuard leftFlipper;
+
+      leftMagna.OnPress(1000, false);
+      leftMagna.OnChordKeyPressed();
+      leftFlipper.OnPress(1020, true);
+      leftMagna.OnChordKeyPressed();
+      leftFlipper.OnChordKeyPressed();
+
+      CHECK_FALSE(leftFlipper.OnRelease());
+      CHECK_FALSE(leftMagna.OnRelease());
+   }
+
+   SUBCASE("Standalone LShift tap fires on release and hold promotes after threshold")
+   {
+      ModifierChordGuard leftFlipper;
+      leftFlipper.OnPress(1000, false);
+      CHECK_FALSE(leftFlipper.UpdateHold(1100));
+      CHECK(leftFlipper.OnRelease()); // Standalone tap fires once on release
+      CHECK_FALSE(leftFlipper.OnRelease());
+
+      // Standalone hold past 250ms promotes to continuous hold and does not double-fire on release
+      leftFlipper.OnPress(2000, false);
+      CHECK(leftFlipper.UpdateHold(2260));
+      CHECK(leftFlipper.IsContinuousHoldActive());
+      CHECK_FALSE(leftFlipper.UpdateHold(2500));
+      CHECK_FALSE(leftFlipper.OnRelease());
+   }
+}
+
+TEST_CASE("UIKeyboardNav Right/Left arrow policy prevents table launch and double-fire")
+{
+   SUBCASE("Runnable items (such as Play on FrontendTablePage) never execute on Left or Right arrow")
+   {
+      const auto rightRunnable = EvaluateKeyboardArrowOnPageItem(PageItemKind::Runnable, 1);
+      CHECK_FALSE(rightRunnable.allowInitialAdjust);
+      CHECK_FALSE(rightRunnable.allowContinuousAdjust);
+      CHECK_FALSE(rightRunnable.stepHorizontalFooter);
+
+      const auto leftRunnable = EvaluateKeyboardArrowOnPageItem(PageItemKind::Runnable, -1);
+      CHECK_FALSE(leftRunnable.allowInitialAdjust);
+      CHECK_FALSE(leftRunnable.allowContinuousAdjust);
+      CHECK_FALSE(leftRunnable.stepHorizontalFooter);
+   }
+
+   SUBCASE("Discrete controls step once and never run continuous hold adjust")
+   {
+      const auto enumRight = EvaluateKeyboardArrowOnPageItem(PageItemKind::PropertyEnum, 1);
+      CHECK(enumRight.allowInitialAdjust);
+      CHECK_FALSE(enumRight.allowContinuousAdjust);
+
+      const auto boolRight = EvaluateKeyboardArrowOnPageItem(PageItemKind::PropertyBool, 1);
+      CHECK(boolRight.allowInitialAdjust);
+      CHECK_FALSE(boolRight.allowContinuousAdjust);
+
+      const auto navRight = EvaluateKeyboardArrowOnPageItem(PageItemKind::Navigation, 1);
+      CHECK(navRight.allowInitialAdjust);
+      CHECK_FALSE(navRight.allowContinuousAdjust);
+
+      const auto navLeft = EvaluateKeyboardArrowOnPageItem(PageItemKind::Navigation, -1);
+      CHECK_FALSE(navLeft.allowInitialAdjust);
+      CHECK_FALSE(navLeft.allowContinuousAdjust);
+
+      const auto footerRight = EvaluateKeyboardArrowOnPageItem(PageItemKind::FooterAction, 1);
+      CHECK(footerRight.stepHorizontalFooter);
+      CHECK_FALSE(footerRight.allowInitialAdjust);
+      CHECK_FALSE(footerRight.allowContinuousAdjust);
+   }
+
+   SUBCASE("Sliders and scrollable Markdown allow both initial step and continuous hold")
+   {
+      const auto sliderRight = EvaluateKeyboardArrowOnPageItem(PageItemKind::PropertySlider, 1);
+      CHECK(sliderRight.allowInitialAdjust);
+      CHECK(sliderRight.allowContinuousAdjust);
+
+      const auto mdRight = EvaluateKeyboardArrowOnPageItem(PageItemKind::Markdown, 1);
+      CHECK(mdRight.allowInitialAdjust);
+      CHECK(mdRight.allowContinuousAdjust);
+   }
+
+   SUBCASE("Footer buttons clamp at edges instead of backpedaling on Right arrow")
+   {
+      ChromeNavLayout layout;
+      layout.activatableTabs = { true, true };
+      layout.items = {
+         { .selectable = true, .isInteractive = true, .isFooterAction = false, .isEnabled = true }, // 0: Control
+         { .selectable = true, .isInteractive = true, .isFooterAction = true, .isEnabled = true },  // 1: Previous
+         { .selectable = true, .isInteractive = true, .isFooterAction = true, .isEnabled = true },  // 2: Next
+      };
+      ChromeNavState state { .level = ChromeNavLevel::PageItems, .tabIndex = 0, .railIndex = 0, .itemIndex = 1 };
+
+      // Right on Previous -> moves to Next (single step)
+      CHECK(ApplyChromeNavAction(state, NavAction::AdjustInc, layout) == ChromeNavOutcome::FocusMoved);
+      CHECK(state.itemIndex == 2);
+
+      // Right on Next -> clamps at Next, NEVER backpedals to Previous
+      CHECK(ApplyChromeNavAction(state, NavAction::AdjustInc, layout) == ChromeNavOutcome::None);
+      CHECK(state.itemIndex == 2);
+
+      // Left on Next -> moves to Previous
+      CHECK(ApplyChromeNavAction(state, NavAction::AdjustDec, layout) == ChromeNavOutcome::FocusMoved);
+      CHECK(state.itemIndex == 1);
+
+      // Left on Previous -> clamps at Previous
+      CHECK(ApplyChromeNavAction(state, NavAction::AdjustDec, layout) == ChromeNavOutcome::None);
+      CHECK(state.itemIndex == 1);
+   }
+}
+
+TEST_CASE("UIKeyboardNav preserves focus across dynamic page rebuilds (Cabinet / Output sub-settings)")
+{
+   SUBCASE("Inserting items above the focused control keeps focus on the exact same control")
+   {
+      // Before rebuild: [0: Info, 1: Display mode (Cabinet), 2: Previous, 3: Next]
+      const NavItemIdentity focusedBefore {
+         .type = 4, // Property
+         .label = "Display mode",
+         .path = "",
+         .propGroup = "",
+         .propId = "DisplayMode",
+         .selectable = true,
+      };
+
+      // After rebuild: an extra banner/button is inserted above "Display mode" AND a Cabinet sub-setting below it
+      const std::vector<NavItemIdentity> rebuilt {
+         { .type = 0, .label = "Info", .path = "", .propGroup = "", .propId = "", .selectable = false },
+         { .type = 1, .label = "Use detected setup for this output", .path = "", .propGroup = "", .propId = "", .selectable = true }, // Inserted above!
+         { .type = 4, .label = "Display mode", .path = "", .propGroup = "", .propId = "DisplayMode", .selectable = true },
+         { .type = 4, .label = "Cabinet width", .path = "", .propGroup = "Player", .propId = "ScreenWidth", .selectable = true },
+         { .type = 1, .label = "Previous", .path = "", .propGroup = "", .propId = "", .selectable = true },
+         { .type = 1, .label = "Next", .path = "", .propGroup = "", .propId = "", .selectable = true },
+      };
+
+      // Focus moves from index 1 -> index 2 ("Display mode") instead of backpedaling to "Use detected setup"
+      CHECK(ResolveFocusIndexAfterRebuild(rebuilt, focusedBefore, 1) == 2);
+   }
+
+   SUBCASE("Removing the focused control falls back to the nearest selectable item")
+   {
+      const NavItemIdentity removedItem {
+         .type = 4,
+         .label = "Non-VR host mode",
+         .path = "",
+         .propGroup = "",
+         .propId = "VRHostMode",
+         .selectable = true,
+      };
+      const std::vector<NavItemIdentity> rebuilt {
+         { .type = 0, .label = "Info", .path = "", .propGroup = "", .propId = "", .selectable = false },
+         { .type = 4, .label = "Display mode", .path = "", .propGroup = "", .propId = "DisplayMode", .selectable = true },
+         { .type = 1, .label = "Next", .path = "", .propGroup = "", .propId = "", .selectable = true },
+      };
+      CHECK(ResolveFocusIndexAfterRebuild(rebuilt, removedItem, 2) == 2);
+   }
+}
+
+TEST_CASE("UIKeyboardNav strict Frontend input isolation prevents keystroke leakage behind Settings")
+{
+   // Normal Frontend browsing (no overlays open) -> allowed
+   CHECK(ShouldFrontendHandleInput({}));
+
+   // InGameUI / Settings / Startup Wizard open -> Frontend MUST NOT handle Right arrow, Enter, Space, etc.
+   CHECK_FALSE(ShouldFrontendHandleInput({ .inGameUIOpened = true }));
+
+   // Editor UI open -> isolated
+   CHECK_FALSE(ShouldFrontendHandleInput({ .editorUIOpened = true }));
+
+   // Auto-Updater prompt open -> isolated
+   CHECK_FALSE(ShouldFrontendHandleInput({ .updatePromptOpened = true }));
+
+   // Any modal popup or active text input -> isolated
+   CHECK_FALSE(ShouldFrontendHandleInput({ .modalPopupOpened = true }));
+   CHECK_FALSE(ShouldFrontendHandleInput({ .textInputActive = true }));
+
+   // Table loading or jukebox suppression -> isolated
+   CHECK_FALSE(ShouldFrontendHandleInput({ .tableLoading = true }));
+   CHECK_FALSE(ShouldFrontendHandleInput({ .jukeboxInputSuppressed = true }));
+}

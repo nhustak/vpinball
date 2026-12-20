@@ -29,6 +29,10 @@ public:
    // item selection); renderers with multi-level navigation consume the events.
    virtual bool OnUINavigatePrev(InGameUIPage* page) { return false; }
    virtual bool OnUINavigateNext(InGameUIPage* page) { return false; }
+   virtual bool OnUIKeyboardUp(InGameUIPage* page) { return OnUINavigatePrev(page); }
+   virtual bool OnUIKeyboardDown(InGameUIPage* page) { return OnUINavigateNext(page); }
+   virtual bool OnUISwitchTab(InGameUIPage* page, int direction) { return false; }
+   virtual bool CanKeyboardContinuousAdjust(const InGameUIPage* page) const { return true; }
    virtual bool OnUIAdjust(InGameUIPage* page, float direction, bool isInitialPress) { return false; }
    virtual bool OnUIKeyboardAdjust(InGameUIPage* page, float direction, bool isInitialPress) { return OnUIAdjust(page, direction, isInitialPress); }
    virtual bool OnUIActivate(InGameUIPage* page) { return OnUIAdjust(page, 1.f, true); }

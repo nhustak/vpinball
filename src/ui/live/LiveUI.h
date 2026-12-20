@@ -70,6 +70,7 @@ public:
    // default: the homepage in play sessions, the frontend home in frontend mode)
    void OpenInGameUI(const string &page = ""s);
    bool IsInGameUIOpened() const { return m_inGameUI.IsOpened(); }
+   bool IsUpdatePromptOpen() const { return m_updatePromptOpen; }
    bool IsGameplayInputSuspended() const { return m_inGameUI.IsGameplayInputSuspended(); }
 
    void ToggleFPS() { m_perfUI.NextPerfMode(); }
@@ -204,6 +205,7 @@ private:
    // Notifications
    NotificationOverlay m_notificationOverlay;
    bool m_updateToastShown = false;
+   bool m_updatePromptOpen = false;
    int m_updatePromptFocusIndex = 0;
 
    // MarkDown support

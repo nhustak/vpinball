@@ -39,6 +39,10 @@ public:
 
    bool OnUINavigatePrev(InGameUIPage* page) override;
    bool OnUINavigateNext(InGameUIPage* page) override;
+   bool OnUIKeyboardUp(InGameUIPage* page) override;
+   bool OnUIKeyboardDown(InGameUIPage* page) override;
+   bool OnUISwitchTab(InGameUIPage* page, int direction) override;
+   bool CanKeyboardContinuousAdjust(const InGameUIPage* page) const override;
    bool OnUIAdjust(InGameUIPage* page, float direction, bool isInitialPress) override;
    bool OnUIKeyboardAdjust(InGameUIPage* page, float direction, bool isInitialPress) override;
    bool OnUIActivate(InGameUIPage* page) override;
@@ -91,6 +95,8 @@ private:
    bool HasNavFocusableItem(const InGameUIPage& page) const;
    void EnsureNavSelection(InGameUIPage& page, int direction);
    vector<bool> BuildActivatableTabMask() const;
+   vector<bool> BuildCategoryTabMask() const;
+   int FindFirstFocusableItemIndex(const InGameUIPage& page) const;
    void ActivateFocusedTab();
    void ActivateFocusedRailRow();
    void RenderContentPage(InGameUIPage& page, const vector<InGameUIPane>& panes, bool isNavSource, const string& pagePath);
@@ -138,8 +144,10 @@ private:
    struct TabNav
    {
       string label;
+      string group;
       std::function<void()> activate;
       bool descendToItems; // The destination group's rail is empty (a single page): the activation descends straight to the page items
+      bool isCategory; // True for content category tabs (TABLE/SETTINGS/PLUGINS/ABOUT), false for BACK/QUIT/CANCEL
    };
    vector<TabNav> m_navTabs; // Top tabs in left-to-right order, rebuilt each frame
    struct RailNav

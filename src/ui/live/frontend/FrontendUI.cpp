@@ -20,6 +20,7 @@
 #include "ui/live/ImGuiHelpers.h"
 #include "ui/live/ingameui/InGameUIWidgets.h"
 #include "ui/live/ingameui/LoadingPage.h"
+#include "ui/live/ingameui/UIKeyboardNav.h"
 #include "ui/live/LiveUI.h"
 #include "ui/VPXFileFeedback.h"
 
@@ -1069,14 +1070,25 @@ void FrontendUI::ApplyWheelDrag(const float deltaX, const float pxPerCell)
 
 void FrontendUI::HandleInput()
 {
-   // The in-game UI chrome owns the input while it is open over the wheel, and the loading
-   // screen suspends it while a table file is being parsed
-   if (m_liveUI.IsInGameUIOpened() || m_tableLoad || IsJukeboxInputSuppressed())
+   // Strict input isolation: whenever Settings, Startup Wizard, Editor, Auto-Updater prompt,
+   // or any modal/text-input owns input, suppress all Frontend navigation and table launch triggers
+   // and keep edge latches held (true) so keys pressed/held when closing an overlay never leak through.
+   const VPX::InGameUI::KeyboardNav::FrontendInputGate inputGate {
+      m_liveUI.IsInGameUIOpened(),
+      m_liveUI.IsEditorUIOpened(),
+      m_liveUI.IsUpdatePromptOpen(),
+      ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId),
+      ImGui::IsAnyItemActive(),
+      m_tableLoad != nullptr,
+      IsJukeboxInputSuppressed(),
+   };
+   if (!VPX::InGameUI::KeyboardNav::ShouldFrontendHandleInput(inputGate))
    {
       m_wheelNavDir = m_wheelNavSince = 0;
-      m_confirmWasPressed = m_launchWasPressed = m_stagedLaunchWasPressed = false;
+      m_wheelNavResync = true;
+      m_confirmWasPressed = m_launchWasPressed = m_stagedLaunchWasPressed = true;
       m_bothFlippersWasPressed = true; // Require releasing the chord after closing the menu/modal
-      m_leftMagnaWasPressed = m_rightMagnaWasPressed = false;
+      m_leftMagnaWasPressed = m_rightMagnaWasPressed = true;
       return;
    }
    InputManager &input = m_player->m_pininput;

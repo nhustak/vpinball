@@ -186,6 +186,10 @@ void InGameUI::Open(const string& page)
    // see focus on a default control; moving the mouse still smoothly switches to pointer mode
    m_useFlipperNav = true;
    m_prevMousePos = ImGui::GetMousePos();
+   m_leftFlipperModGuard.Reset();
+   m_rightFlipperModGuard.Reset();
+   m_leftMagnaModGuard.Reset();
+   m_rightMagnaModGuard.Reset();
    SuppressKeyLatches();
    m_renderer->OnUIOpened();
 }
@@ -194,6 +198,11 @@ void InGameUI::Close()
 {
    m_navigationHistory.clear();
    m_focusStack.Clear();
+   m_leftFlipperModGuard.Reset();
+   m_rightFlipperModGuard.Reset();
+   m_leftMagnaModGuard.Reset();
+   m_rightMagnaModGuard.Reset();
+   m_keyboardContinuousAdjustAllowed = false;
    if (GetActivePage())
       GetActivePage()->Close(false);
    // Closing the loading page does not end a UI session: the startup owns the play state, and no option was edited
@@ -309,6 +318,54 @@ void InGameUI::OnUIDownAction()
       GetActivePage()->SelectPrevItem();
 }
 
+void InGameUI::OnUIKeyboardUpAction()
+{
+   if (ImGui::IsAnyItemActive())
+      return;
+
+   const bool wasFlipperNav = m_useFlipperNav;
+   m_useFlipperNav = true;
+   m_flipperNavStart = SDL_GetTicks();
+   m_flipperNavRepeatCount = 0;
+   if (m_player->ShouldHideDesktopCursor())
+      SDL_HideCursor();
+   if (m_renderer->OnUIKeyboardUp(GetActivePage()))
+      return;
+   GetActivePage()->SelectPrevItem();
+   if (!wasFlipperNav)
+      GetActivePage()->SelectNextItem();
+}
+
+void InGameUI::OnUIKeyboardDownAction()
+{
+   if (ImGui::IsAnyItemActive())
+      return;
+
+   const bool wasFlipperNav = m_useFlipperNav;
+   m_useFlipperNav = true;
+   m_flipperNavStart = SDL_GetTicks();
+   m_flipperNavRepeatCount = 0;
+   if (m_player->ShouldHideDesktopCursor())
+      SDL_HideCursor();
+   if (m_renderer->OnUIKeyboardDown(GetActivePage()))
+      return;
+   GetActivePage()->SelectNextItem();
+   if (!wasFlipperNav)
+      GetActivePage()->SelectPrevItem();
+}
+
+void InGameUI::OnUISwitchTabAction(int direction)
+{
+   if (ImGui::IsAnyItemActive())
+      return;
+
+   m_useFlipperNav = true;
+   m_keyboardContinuousAdjustAllowed = false;
+   if (m_player->ShouldHideDesktopCursor())
+      SDL_HideCursor();
+   m_renderer->OnUISwitchTab(GetActivePage(), direction);
+}
+
 void InGameUI::OnUILeftAction()
 {
    if (ImGui::IsAnyItemActive())
@@ -341,8 +398,10 @@ void InGameUI::OnUIKeyboardLeftAction()
    m_useFlipperNav = true;
    if (m_player->ShouldHideDesktopCursor())
       SDL_HideCursor();
+   const bool canContinue = m_renderer->CanKeyboardContinuousAdjust(GetActivePage());
    if (!m_renderer->OnUIKeyboardAdjust(GetActivePage(), -1.f, true))
       GetActivePage()->AdjustItem(-1, true);
+   m_keyboardContinuousAdjustAllowed = canContinue && m_renderer->CanKeyboardContinuousAdjust(GetActivePage());
 }
 
 void InGameUI::OnUIKeyboardRightAction()
@@ -353,8 +412,10 @@ void InGameUI::OnUIKeyboardRightAction()
    m_useFlipperNav = true;
    if (m_player->ShouldHideDesktopCursor())
       SDL_HideCursor();
+   const bool canContinue = m_renderer->CanKeyboardContinuousAdjust(GetActivePage());
    if (!m_renderer->OnUIKeyboardAdjust(GetActivePage(), 1.f, true))
       GetActivePage()->AdjustItem(1, true);
+   m_keyboardContinuousAdjustAllowed = canContinue && m_renderer->CanKeyboardContinuousAdjust(GetActivePage());
 }
 
 void InGameUI::OnUIActivateAction()
@@ -363,14 +424,73 @@ void InGameUI::OnUIActivateAction()
       return;
 
    m_useFlipperNav = true;
+   m_keyboardContinuousAdjustAllowed = false;
    if (m_player->ShouldHideDesktopCursor())
       SDL_HideCursor();
    if (!m_renderer->OnUIActivate(GetActivePage()))
       GetActivePage()->ActivateItem();
 }
 
+void InGameUI::OnKeyboardModifierNavAction(ModifierNavAction action, bool isPressed)
+{
+   if (ImGui::IsAnyItemActive() || m_player->m_pininput.IsButtonCaptureActive())
+   {
+      if (!isPressed)
+      {
+         m_leftFlipperModGuard.Reset();
+         m_rightFlipperModGuard.Reset();
+         m_leftMagnaModGuard.Reset();
+         m_rightMagnaModGuard.Reset();
+      }
+      return;
+   }
+
+   KeyboardNav::ModifierChordGuard* guard = nullptr;
+   switch (action)
+   {
+   case ModifierNavAction::LeftFlipper: guard = &m_leftFlipperModGuard; break;
+   case ModifierNavAction::RightFlipper: guard = &m_rightFlipperModGuard; break;
+   case ModifierNavAction::LeftMagna: guard = &m_leftMagnaModGuard; break;
+   case ModifierNavAction::RightMagna: guard = &m_rightMagnaModGuard; break;
+   }
+   if (guard == nullptr)
+      return;
+
+   if (isPressed)
+   {
+      const bool otherGuardActive = (guard != &m_leftFlipperModGuard && m_leftFlipperModGuard.active)
+         || (guard != &m_rightFlipperModGuard && m_rightFlipperModGuard.active)
+         || (guard != &m_leftMagnaModGuard && m_leftMagnaModGuard.active)
+         || (guard != &m_rightMagnaModGuard && m_rightMagnaModGuard.active);
+      const bool chordKeyDown = ImGui::IsKeyDown(ImGuiKey_LeftArrow) || ImGui::IsKeyDown(ImGuiKey_RightArrow) || ImGui::IsKeyDown(ImGuiKey_UpArrow)
+         || ImGui::IsKeyDown(ImGuiKey_DownArrow) || ImGui::IsKeyDown(ImGuiKey_Tab) || ImGui::IsKeyDown(ImGuiKey_F) || ImGui::GetIO().KeyAlt;
+      if (otherGuardActive || chordKeyDown)
+         ConsumeModifierChords();
+      guard->OnPress(SDL_GetTicks(), otherGuardActive || chordKeyDown);
+   }
+   else if (guard->OnRelease())
+   {
+      switch (action)
+      {
+      case ModifierNavAction::LeftFlipper: OnUILeftAction(); break;
+      case ModifierNavAction::RightFlipper: OnUIRightAction(); break;
+      case ModifierNavAction::LeftMagna: OnUIUpAction(); break;
+      case ModifierNavAction::RightMagna: OnUIDownAction(); break;
+      }
+   }
+}
+
+void InGameUI::ConsumeModifierChords()
+{
+   m_leftFlipperModGuard.OnChordKeyPressed();
+   m_rightFlipperModGuard.OnChordKeyPressed();
+   m_leftMagnaModGuard.OnChordKeyPressed();
+   m_rightMagnaModGuard.OnChordKeyPressed();
+}
+
 void InGameUI::SuppressKeyLatches()
 {
+   m_keyboardContinuousAdjustAllowed = false;
    m_upArrowLatch.Suppress();
    m_downArrowLatch.Suppress();
    m_leftArrowLatch.Suppress();
@@ -495,12 +615,26 @@ void InGameUI::HandlePageInput()
 
    const auto dispatchKey = [this, mods, navCtx, activePage](KeyboardNav::NavKey key)
    {
+      if (mods.shift || mods.ctrl || mods.alt)
+         ConsumeModifierChords();
       switch (KeyboardNav::MapKeyToNavAction(key, mods, navCtx))
       {
-      case KeyboardNav::NavAction::MovePrev: OnUIUpAction(); break;
-      case KeyboardNav::NavAction::MoveNext: OnUIDownAction(); break;
+      case KeyboardNav::NavAction::MovePrev:
+         if (key == KeyboardNav::NavKey::Up)
+            OnUIKeyboardUpAction();
+         else
+            OnUIUpAction();
+         break;
+      case KeyboardNav::NavAction::MoveNext:
+         if (key == KeyboardNav::NavKey::Down)
+            OnUIKeyboardDownAction();
+         else
+            OnUIDownAction();
+         break;
       case KeyboardNav::NavAction::AdjustDec: OnUIKeyboardLeftAction(); break;
       case KeyboardNav::NavAction::AdjustInc: OnUIKeyboardRightAction(); break;
+      case KeyboardNav::NavAction::TabPrev: OnUISwitchTabAction(-1); break;
+      case KeyboardNav::NavAction::TabNext: OnUISwitchTabAction(1); break;
       case KeyboardNav::NavAction::Activate: OnUIActivateAction(); break;
       case KeyboardNav::NavAction::Back: OnUINavigateBack(); break;
       case KeyboardNav::NavAction::FocusFilter:
@@ -511,15 +645,21 @@ void InGameUI::HandlePageInput()
       }
    };
 
-   if (m_upArrowLatch.Update(upArrowDown))
+   const bool upJustTriggered = m_upArrowLatch.Update(upArrowDown);
+   const bool downJustTriggered = m_downArrowLatch.Update(downArrowDown);
+   const bool tabJustTriggered = m_tabLatch.Update(tabDown);
+   const bool leftJustTriggered = m_leftArrowLatch.Update(leftArrowDown);
+   const bool rightJustTriggered = m_rightArrowLatch.Update(rightArrowDown);
+
+   if (upJustTriggered)
       dispatchKey(KeyboardNav::NavKey::Up);
-   if (m_downArrowLatch.Update(downArrowDown))
+   if (downJustTriggered)
       dispatchKey(KeyboardNav::NavKey::Down);
-   if (m_tabLatch.Update(tabDown))
+   if (tabJustTriggered)
       dispatchKey(KeyboardNav::NavKey::Tab);
-   if (m_leftArrowLatch.Update(leftArrowDown))
+   if (leftJustTriggered)
       dispatchKey(KeyboardNav::NavKey::Left);
-   if (m_rightArrowLatch.Update(rightArrowDown))
+   if (rightJustTriggered)
       dispatchKey(KeyboardNav::NavKey::Right);
    if (m_enterLatch.Update(enterDown))
       dispatchKey(KeyboardNav::NavKey::Enter);
@@ -532,6 +672,17 @@ void InGameUI::HandlePageInput()
    if (m_filterLatch.Update(filterShortcutDown))
       dispatchKey(mods.ctrl ? KeyboardNav::NavKey::LetterF : KeyboardNav::NavKey::Slash);
 
+   // Promote standalone bare-modifier holds (LShift/RShift/LCtrl/RCtrl held alone without any chord key)
+   const uint64_t now = SDL_GetTicks();
+   if (m_leftFlipperModGuard.UpdateHold(now))
+      OnUILeftAction();
+   if (m_rightFlipperModGuard.UpdateHold(now))
+      OnUIRightAction();
+   if (m_leftMagnaModGuard.UpdateHold(now))
+      OnUIUpAction();
+   if (m_rightMagnaModGuard.UpdateHold(now))
+      OnUIDownAction();
+
    // While a VR controller points at a scrollable pane, pointer gestures
    // (wheel/drag) own its scroll position: drop focus navigation so the
    // keep-focus-visible scrolling doesn't fight them (causing a flicker)
@@ -543,10 +694,13 @@ void InGameUI::HandlePageInput()
       m_useFlipperNav |= page->IsFlipperNavNeeded();
 
    // Handle continuous press navigation
-   const uint64_t now = SDL_GetTicks();
    const uint32_t flipperNavRepeat = KeyboardNav::GetRepeatDelayMs(m_flipperNavRepeatCount);
-   const bool prevPressed = input.IsPressed(input.GetUIUpActionId()) || input.IsPressed(input.GetLeftMagnaActionId()) || upArrowDown;
-   const bool nextPressed = input.IsPressed(input.GetUIDownActionId()) || input.IsPressed(input.GetRightMagnaActionId()) || downArrowDown;
+   const bool cabinetPrev = input.IsPressed(input.GetUIUpActionId())
+      || (input.IsPressed(input.GetLeftMagnaActionId()) && (!m_leftMagnaModGuard.active || m_leftMagnaModGuard.IsContinuousHoldActive()));
+   const bool cabinetNext = input.IsPressed(input.GetUIDownActionId())
+      || (input.IsPressed(input.GetRightMagnaActionId()) && (!m_rightMagnaModGuard.active || m_rightMagnaModGuard.IsContinuousHoldActive()));
+   const bool prevPressed = cabinetPrev || (upArrowDown && !mods.shift && !mods.ctrl && !mods.alt);
+   const bool nextPressed = cabinetNext || (downArrowDown && !mods.shift && !mods.ctrl && !mods.alt);
    if (m_useFlipperNav && prevPressed && (now - m_flipperNavStart) > flipperNavRepeat)
    {
       m_flipperNavStart = now;
@@ -562,11 +716,18 @@ void InGameUI::HandlePageInput()
          GetActivePage()->SelectNextItem();
    }
 
-   // Handle continuous press item adjustment, applying remaining adjustment on release
-   const bool cabinetLeft = input.IsPressed(input.GetUILeftActionId()) || input.IsPressed(input.GetLeftFlipperActionId());
-   const bool cabinetRight = input.IsPressed(input.GetUIRightActionId()) || input.IsPressed(input.GetRightFlipperActionId());
-   const bool leftPressed = m_useFlipperNav && (cabinetLeft || leftArrowDown);
-   const bool rightPressed = m_useFlipperNav && (cabinetRight || rightArrowDown);
+   // Handle continuous press item adjustment, applying remaining adjustment on release.
+   // Never fire continuous adjust on the same frame as an initial keyboard press, or on discrete controls / modifier chords.
+   const bool cabinetLeft = input.IsPressed(input.GetUILeftActionId())
+      || (input.IsPressed(input.GetLeftFlipperActionId()) && (!m_leftFlipperModGuard.active || m_leftFlipperModGuard.IsContinuousHoldActive()));
+   const bool cabinetRight = input.IsPressed(input.GetUIRightActionId())
+      || (input.IsPressed(input.GetRightFlipperActionId()) && (!m_rightFlipperModGuard.active || m_rightFlipperModGuard.IsContinuousHoldActive()));
+   if (!leftArrowDown && !rightArrowDown)
+      m_keyboardContinuousAdjustAllowed = false;
+   const bool keyboardLeftContinuous = m_keyboardContinuousAdjustAllowed && leftArrowDown && !leftJustTriggered && !mods.shift && !mods.ctrl && !mods.alt;
+   const bool keyboardRightContinuous = m_keyboardContinuousAdjustAllowed && rightArrowDown && !rightJustTriggered && !mods.shift && !mods.ctrl && !mods.alt;
+   const bool leftPressed = m_useFlipperNav && (cabinetLeft || keyboardLeftContinuous);
+   const bool rightPressed = m_useFlipperNav && (cabinetRight || keyboardRightContinuous);
    if (leftPressed)
    {
       const bool handled = cabinetLeft ? m_renderer->OnUIAdjust(GetActivePage(), -1.f, false) : m_renderer->OnUIKeyboardAdjust(GetActivePage(), -1.f, false);
@@ -579,12 +740,12 @@ void InGameUI::HandlePageInput()
       if (!handled)
          GetActivePage()->AdjustItem(1, false);
    }
-   else if (m_itemAdjustWasPressed)
+   else if (m_itemAdjustWasPressed && !leftArrowDown && !rightArrowDown && !cabinetLeft && !cabinetRight)
    {
       if (!m_renderer->OnUIReleaseAdjust(GetActivePage()))
          GetActivePage()->ReleaseAdjustedItem();
    }
-   m_itemAdjustWasPressed = leftPressed || rightPressed;
+   m_itemAdjustWasPressed = leftPressed || rightPressed || (m_keyboardContinuousAdjustAllowed && (leftArrowDown || rightArrowDown));
 }
 
 bool InGameUI::ProposeInputLayout(const string& deviceName, const std::function<void(bool, bool)>& handler)

@@ -1229,6 +1229,7 @@ void LiveUI::BuildMainUI(const int width, const int height)
 
 void LiveUI::UpdateAutoUpdaterUI()
 {
+   m_updatePromptOpen = false;
    if (m_player->m_isLoading || IsUnattendedMode())
       return;
 
@@ -1267,6 +1268,8 @@ void LiveUI::UpdateAutoUpdaterUI()
 
    if (IsEditorUIOpened() || IsInGameUIOpened())
       return;
+
+   m_updatePromptOpen = true;
 
    const ImVec2 displaySize = ImGui::GetIO().DisplaySize;
    const float margin = 16.f * m_uiScale;

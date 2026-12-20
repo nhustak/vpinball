@@ -484,8 +484,25 @@ void InGameUIPage::Update(float elapsedS)
       m_needsRebuild = true;
    }
 
+   bool hadRebuild = false;
+   KeyboardNav::NavItemIdentity prevSelectedIdentity;
+   int prevSelectedIndex = m_selectedItem;
    if (m_needsRebuild)
    {
+      hadRebuild = true;
+      if (m_selectedItem >= 0 && m_selectedItem < static_cast<int>(m_items.size()))
+      {
+         const InGameUIItem& prevItem = *m_items[m_selectedItem];
+         prevSelectedIdentity.type = static_cast<int>(prevItem.m_type);
+         prevSelectedIdentity.label = prevItem.m_property != nullptr ? prevItem.m_property->m_label : prevItem.m_label;
+         prevSelectedIdentity.path = prevItem.m_path;
+         if (prevItem.m_property != nullptr)
+         {
+            prevSelectedIdentity.propGroup = prevItem.m_property->m_groupId;
+            prevSelectedIdentity.propId = prevItem.m_property->m_propId;
+         }
+         prevSelectedIdentity.selectable = prevItem.IsSelectable();
+      }
       // Pages are always built here, before rendering and interaction handling, to avoid item lifecycle issues (for example when changing a setting may result in other settings being added/removed).
       assert(!m_isBuildingPage);
       m_needsRebuild = false;
@@ -542,6 +559,26 @@ void InGameUIPage::Update(float elapsedS)
          descs.push_back({ selectable, isInteractive, false, true });
       }
       m_selectedItem = KeyboardNav::FindInitialFocusIndex(descs);
+   }
+   else if (hadRebuild && prevSelectedIndex >= 0 && prevSelectedIdentity.selectable)
+   {
+      vector<KeyboardNav::NavItemIdentity> rebuilt;
+      rebuilt.reserve(m_items.size());
+      for (const auto& item : m_items)
+      {
+         KeyboardNav::NavItemIdentity id;
+         id.type = static_cast<int>(item->m_type);
+         id.label = item->m_property != nullptr ? item->m_property->m_label : item->m_label;
+         id.path = item->m_path;
+         if (item->m_property != nullptr)
+         {
+            id.propGroup = item->m_property->m_groupId;
+            id.propId = item->m_property->m_propId;
+         }
+         id.selectable = item->IsSelectable();
+         rebuilt.push_back(std::move(id));
+      }
+      m_selectedItem = KeyboardNav::ResolveFocusIndexAfterRebuild(rebuilt, prevSelectedIdentity, prevSelectedIndex);
    }
    else
    {

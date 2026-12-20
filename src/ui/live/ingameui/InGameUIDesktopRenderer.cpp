@@ -451,7 +451,11 @@ void InGameUIDesktopRenderer::RenderPages(const vector<InGameUIPage*>& pages, fl
       };
       m_navTabs.clear();
       for (const DesktopTopTab& tab : tabs)
-         m_navTabs.push_back({ tab.label, tab.activate, railEmpty(tab.group.c_str()) });
+      {
+         const bool isCategory = static_cast<bool>(tab.activate) && tab.group != "game"s && tab.group != "games"s && tab.group != "quit"s && tab.group != "wizard"s
+            && tab.group != "wizard-title"s;
+         m_navTabs.push_back({ tab.label, tab.group, tab.activate, railEmpty(tab.group.c_str()), isCategory });
+      }
       // The tab focus syncs to the selected group when entering the level, skipping non-activatable title tabs
       const vector<bool> activatableMask = BuildActivatableTabMask();
       if (m_navTabIndex < 0)
@@ -662,23 +666,32 @@ void InGameUIDesktopRenderer::RenderPages(const vector<InGameUIPage*>& pages, fl
       }
       else
       {
+         const vector<bool> categoryMask = BuildCategoryTabMask();
+         int categoryCount = 0;
+         for (const bool isCat : categoryMask)
+            if (isCat)
+               ++categoryCount;
          if (m_navLevel == NavLevel::TopTabs)
          {
             hints.push_back({ "Left/Right"s, navVerb });
-            hints.push_back({ "Enter/Space"s, selVerb });
+            hints.push_back({ "Down/Enter"s, selVerb });
             hints.push_back({ "Esc"s, "Close" });
          }
          else if (m_navLevel == NavLevel::SideRail)
          {
             hints.push_back({ "Up/Down/Tab"s, navVerb });
             hints.push_back({ "Enter/Right"s, selVerb });
-            hints.push_back({ "Esc/Left"s, "Categories" });
+            if (categoryCount >= 2)
+               hints.push_back({ "Ctrl+Tab / Shift+L/R"s, "Tabs", true });
+            hints.push_back({ "Esc/Left"s, "Top Bar" });
          }
          else
          {
             hints.push_back({ "Up/Down/Tab"s, navVerb });
             hints.push_back({ "Left/Right"s, "Adjust / Buttons" });
             hints.push_back({ "Enter/Space"s, "Activate" });
+            if (categoryCount >= 2)
+               hints.push_back({ "Ctrl+Tab / Shift+L/R"s, "Tabs", true });
             hints.push_back({ "Esc/Bksp"s, "Back" });
             if (contentPage->HasQuickFilter())
                hints.push_back({ "/"s, "Filter" });
@@ -793,6 +806,24 @@ vector<bool> InGameUIDesktopRenderer::BuildActivatableTabMask() const
    for (const TabNav& tab : m_navTabs)
       mask.push_back(static_cast<bool>(tab.activate));
    return mask;
+}
+
+vector<bool> InGameUIDesktopRenderer::BuildCategoryTabMask() const
+{
+   vector<bool> mask;
+   mask.reserve(m_navTabs.size());
+   for (const TabNav& tab : m_navTabs)
+      mask.push_back(tab.isCategory);
+   return mask;
+}
+
+int InGameUIDesktopRenderer::FindFirstFocusableItemIndex(const InGameUIPage& page) const
+{
+   const auto& items = page.GetItems();
+   for (int i = 0; i < (int)items.size(); ++i)
+      if (IsItemNavFocusable(page, i))
+         return i;
+   return -1;
 }
 
 void InGameUIDesktopRenderer::ActivateFocusedTab()
@@ -934,6 +965,172 @@ bool InGameUIDesktopRenderer::OnUINavigatePrev(InGameUIPage* page) { return NavS
 
 bool InGameUIDesktopRenderer::OnUINavigateNext(InGameUIPage* page) { return NavStep(page, 1); }
 
+bool InGameUIDesktopRenderer::OnUIKeyboardUp(InGameUIPage* page)
+{
+   if (m_modalActive)
+      return false;
+   if (!m_navWasActive)
+   {
+      EngageNav(page, -1);
+      return true;
+   }
+   switch (m_navLevel)
+   {
+   case NavLevel::TopTabs:
+      return NavStep(page, -1);
+   case NavLevel::SideRail:
+      if (m_navRailIndex <= 0 && !m_isSubPageOrPopup && KeyboardNav::FindValidTabIndex(BuildActivatableTabMask(), m_navTabIndex) >= 0)
+      {
+         m_navLevel = NavLevel::TopTabs;
+         m_navTabIndex = -1;
+         return true;
+      }
+      return NavStep(page, -1);
+   case NavLevel::PageItems:
+      if (page != nullptr && !m_isSubPageOrPopup && KeyboardNav::FindValidTabIndex(BuildActivatableTabMask(), m_navTabIndex) >= 0)
+      {
+         const int firstIdx = FindFirstFocusableItemIndex(*page);
+         if (firstIdx >= 0 && page->GetSelectedItemIndex() == firstIdx)
+         {
+            m_navLevel = NavLevel::TopTabs;
+            m_navTabIndex = -1;
+            return true;
+         }
+      }
+      return NavStep(page, -1);
+   }
+   return true;
+}
+
+bool InGameUIDesktopRenderer::OnUIKeyboardDown(InGameUIPage* page)
+{
+   if (m_modalActive)
+      return false;
+   if (!m_navWasActive)
+   {
+      EngageNav(page, 1);
+      return true;
+   }
+   if (m_navLevel == NavLevel::TopTabs)
+   {
+      const int idx = KeyboardNav::FindValidTabIndex(BuildActivatableTabMask(), m_navTabIndex);
+      if (idx >= 0 && idx < (int)m_navTabs.size())
+      {
+         m_navTabIndex = idx;
+         const TabNav& tab = m_navTabs[idx];
+         if (tab.isCategory && tab.group != m_selectedGroup)
+         {
+            ActivateFocusedTab();
+            return true;
+         }
+      }
+      if (!m_navRailRows.empty())
+      {
+         m_navLevel = NavLevel::SideRail;
+         m_navRailIndex = -1;
+      }
+      else
+      {
+         m_navLevel = NavLevel::PageItems;
+         if (page != nullptr)
+            EnsureNavSelection(*page, 1);
+      }
+      return true;
+   }
+   return NavStep(page, 1);
+}
+
+bool InGameUIDesktopRenderer::OnUISwitchTab(InGameUIPage* page, int direction)
+{
+   if (m_modalActive)
+      return false;
+   m_navWasActive = true;
+   const vector<bool> categoryMask = BuildCategoryTabMask();
+   int categoryCount = 0;
+   for (const bool isCat : categoryMask)
+      if (isCat)
+         ++categoryCount;
+   if (categoryCount < 2)
+      return true;
+
+   int currentTab = -1;
+   for (int i = 0; i < (int)m_navTabs.size(); ++i)
+   {
+      if (m_navTabs[i].isCategory && m_navTabs[i].group == m_selectedGroup)
+      {
+         currentTab = i;
+         break;
+      }
+   }
+   if (currentTab < 0 && m_navTabIndex >= 0 && m_navTabIndex < (int)categoryMask.size() && categoryMask[m_navTabIndex])
+      currentTab = m_navTabIndex;
+
+   const int nextTab = KeyboardNav::StepActivatableTabIndex(categoryMask, currentTab, direction < 0 ? -1 : 1, true);
+   if (nextTab >= 0 && nextTab < (int)m_navTabs.size() && nextTab != currentTab)
+   {
+      m_navTabIndex = nextTab;
+      const TabNav& tab = m_navTabs[nextTab];
+      if (tab.activate)
+         tab.activate();
+      const auto& history = m_inGameUI.GetNavigationHistory();
+      m_lastNavPath = history.empty() ? ""s : history.back();
+      m_navRailIndex = -1;
+      m_navLevel = NavLevel::PageItems;
+      if (InGameUIPage* const active = m_inGameUI.GetActivePage())
+      {
+         active->SelectItem(-1);
+         EnsureNavSelection(*active, 1);
+      }
+   }
+   return true;
+}
+
+static KeyboardNav::PageItemKind ClassifyPageItemKind(const InGameUIPage& page, int index, bool isFooterAction)
+{
+   const auto& items = page.GetItems();
+   if (index < 0 || index >= (int)items.size())
+      return KeyboardNav::PageItemKind::Label;
+   if (isFooterAction)
+      return KeyboardNav::PageItemKind::FooterAction;
+   const InGameUIItem& item = *items[index];
+   switch (item.m_type)
+   {
+   case InGameUIItem::Type::Label:
+      return item.m_labelType == InGameUIItem::LabelType::Markdown ? KeyboardNav::PageItemKind::Markdown : KeyboardNav::PageItemKind::Label;
+   case InGameUIItem::Type::Runnable: return KeyboardNav::PageItemKind::Runnable;
+   case InGameUIItem::Type::Navigation: return KeyboardNav::PageItemKind::Navigation;
+   case InGameUIItem::Type::ActionInputMapping: return KeyboardNav::PageItemKind::ActionInputMapping;
+   case InGameUIItem::Type::Back: return KeyboardNav::PageItemKind::Back;
+   case InGameUIItem::Type::ResetToDefaults:
+   case InGameUIItem::Type::ResetToStoredValues:
+   case InGameUIItem::Type::SaveChanges: return KeyboardNav::PageItemKind::FooterAction;
+   case InGameUIItem::Type::Property:
+      if (item.m_property != nullptr)
+      {
+         switch (item.m_property->m_type)
+         {
+         case VPX::Properties::PropertyDef::Type::Float:
+         case VPX::Properties::PropertyDef::Type::Int: return KeyboardNav::PageItemKind::PropertySlider;
+         case VPX::Properties::PropertyDef::Type::Enum: return KeyboardNav::PageItemKind::PropertyEnum;
+         case VPX::Properties::PropertyDef::Type::Bool: return KeyboardNav::PageItemKind::PropertyBool;
+         case VPX::Properties::PropertyDef::Type::String: return KeyboardNav::PageItemKind::PropertyString;
+         default: break;
+         }
+      }
+      return KeyboardNav::PageItemKind::Label;
+   }
+   return KeyboardNav::PageItemKind::Label;
+}
+
+bool InGameUIDesktopRenderer::CanKeyboardContinuousAdjust(const InGameUIPage* page) const
+{
+   if (m_modalActive || !m_navWasActive || m_navLevel != NavLevel::PageItems || page == nullptr)
+      return false;
+   const int sel = page->GetSelectedItemIndex();
+   const KeyboardNav::PageItemKind kind = ClassifyPageItemKind(*page, sel, IsItemFooterAction(*page, sel));
+   return KeyboardNav::EvaluateKeyboardArrowOnPageItem(kind, 1).allowContinuousAdjust;
+}
+
 // UI left/right (cabinet flippers / UILeft / UIRight): selects the focused element on the tab/rail levels (pressing
 // descends to the first element of the level below), adjusts the focused item on the page level
 bool InGameUIDesktopRenderer::OnUIAdjust(InGameUIPage* page, float direction, bool isInitialPress)
@@ -967,7 +1164,8 @@ bool InGameUIDesktopRenderer::OnUIAdjust(InGameUIPage* page, float direction, bo
 }
 
 // Keyboard Left/Right Arrow: switches horizontal tabs on TopTabs, moves between side-by-side
-// footer buttons on PageItems, climbs/descends on SideRail, and adjusts sliders/enums/bindings.
+// footer buttons on PageItems, climbs/descends on SideRail, and adjusts sliders/enums/toggles.
+// Runnable items (such as "Play" on FrontendTablePage) NEVER execute on Left/Right Arrow.
 bool InGameUIDesktopRenderer::OnUIKeyboardAdjust(InGameUIPage* page, float direction, bool isInitialPress)
 {
    if (m_modalActive)
@@ -1007,7 +1205,9 @@ bool InGameUIDesktopRenderer::OnUIKeyboardAdjust(InGameUIPage* page, float direc
          if (page != nullptr)
          {
             const int sel = page->GetSelectedItemIndex();
-            if (IsItemFooterAction(*page, sel))
+            const KeyboardNav::PageItemKind kind = ClassifyPageItemKind(*page, sel, IsItemFooterAction(*page, sel));
+            const KeyboardNav::ArrowAdjustPolicy policy = KeyboardNav::EvaluateKeyboardArrowOnPageItem(kind, direction < 0.f ? -1 : 1);
+            if (policy.stepHorizontalFooter)
             {
                const auto& items = page->GetItems();
                vector<KeyboardNav::NavItemDesc> descs;
@@ -1017,16 +1217,12 @@ bool InGameUIDesktopRenderer::OnUIKeyboardAdjust(InGameUIPage* page, float direc
                   const bool focusable = IsItemNavFocusable(*page, i);
                   descs.push_back({ focusable, focusable, IsItemFooterAction(*page, i), true });
                }
-               const int nextIdx = KeyboardNav::StepHorizontalGroupIndex(descs, sel, direction < 0.f ? -1 : 1, true);
-               if (nextIdx >= 0)
+               const int nextIdx = KeyboardNav::StepHorizontalGroupIndex(descs, sel, direction < 0.f ? -1 : 1, false);
+               if (nextIdx >= 0 && nextIdx != sel)
                   page->SelectItem(nextIdx);
             }
-            else if (sel >= 0 && sel < (int)page->GetItems().size())
+            else if (policy.allowInitialAdjust)
             {
-               const InGameUIItem::Type t = page->GetItems()[sel]->m_type;
-               // Do not accidentally execute a runnable/navigation button when pressing Left Arrow
-               if (direction < 0.f && (t == InGameUIItem::Type::Runnable || t == InGameUIItem::Type::Navigation))
-                  break;
                page->AdjustItem(direction, true);
             }
          }
@@ -1036,12 +1232,10 @@ bool InGameUIDesktopRenderer::OnUIKeyboardAdjust(InGameUIPage* page, float direc
    else if (m_navWasActive && m_navLevel == NavLevel::PageItems && page != nullptr)
    {
       const int sel = page->GetSelectedItemIndex();
-      if (!IsItemFooterAction(*page, sel) && sel >= 0 && sel < (int)page->GetItems().size())
-      {
-         const InGameUIItem::Type t = page->GetItems()[sel]->m_type;
-         if (t != InGameUIItem::Type::Runnable && t != InGameUIItem::Type::Navigation)
-            page->AdjustItem(direction, false);
-      }
+      const KeyboardNav::PageItemKind kind = ClassifyPageItemKind(*page, sel, IsItemFooterAction(*page, sel));
+      const KeyboardNav::ArrowAdjustPolicy policy = KeyboardNav::EvaluateKeyboardArrowOnPageItem(kind, direction < 0.f ? -1 : 1);
+      if (policy.allowContinuousAdjust)
+         page->AdjustItem(direction, false);
    }
    return true;
 }

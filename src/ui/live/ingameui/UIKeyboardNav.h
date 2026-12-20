@@ -34,7 +34,9 @@ enum class NavAction
    AdjustInc,
    Activate,
    Back,
-   FocusFilter
+   FocusFilter,
+   TabPrev,
+   TabNext
 };
 
 struct KeyModifiers
@@ -89,6 +91,25 @@ struct KeyEdgeLatch
    void Reset();
 };
 
+// Defers bare keyboard modifier keys (LShift/RShift/LCtrl/RCtrl, which VPX binds by default to
+// Flipper/Magna actions) while InGameUI is open so modifier chords like Shift+Left/Right,
+// Shift+Tab, Ctrl+Tab, and Ctrl+Shift+Tab never misfire Flipper/Magna actions, while standalone
+// taps and holds still work for keyboard-only flipper navigation.
+struct ModifierChordGuard
+{
+   bool active = false;
+   uint64_t pressTimeMs = 0;
+   bool chordConsumed = false;
+   bool holdFired = false;
+
+   void OnPress(uint64_t nowMs, bool otherModifierOrChordKeyDown = false);
+   void OnChordKeyPressed();
+   bool UpdateHold(uint64_t nowMs, uint32_t holdThresholdMs = 250);
+   bool OnRelease();
+   bool IsContinuousHoldActive() const { return active && holdFired && !chordConsumed; }
+   void Reset();
+};
+
 struct NavItemDesc
 {
    bool selectable = false;
@@ -96,6 +117,21 @@ struct NavItemDesc
    bool isFooterAction = false;
    bool isEnabled = true;
 };
+
+struct NavItemIdentity
+{
+   int type = 0;
+   std::string label;
+   std::string path;
+   std::string propGroup;
+   std::string propId;
+   bool selectable = false;
+};
+
+// Resolves the selected item index after a dynamic page rebuild (e.g. toggling Cabinet/VR mode
+// or changing Output mode), preserving focus on the exact same control even when items are
+// inserted or removed above it so focus never backpedals or jumps unexpectedly.
+int ResolveFocusIndexAfterRebuild(const std::vector<NavItemIdentity>& rebuiltItems, const NavItemIdentity& previousItem, int previousIndex);
 
 // Selects a sensible default focus index when a page, wizard step, or modal opens:
 // prefers the first enabled interactive control, falling back to the first enabled selectable item
@@ -144,6 +180,7 @@ struct ChromeNavState
 struct ChromeNavLayout
 {
    std::vector<bool> activatableTabs;
+   std::vector<bool> categoryTabs;
    int railCount = 0;
    std::vector<NavItemDesc> items;
    bool isSubPageOrPopup = false;
@@ -160,11 +197,53 @@ enum class ChromeNavOutcome
    AdjustItemDec,
    AdjustItemInc,
    NavigateBackPage,
-   CloseUI
+   CloseUI,
+   SwitchCategoryTab
 };
 
 // Pure state-machine transition for keyboard navigation inside the multi-level desktop chrome.
 ChromeNavOutcome ApplyChromeNavAction(ChromeNavState& state, NavAction action, const ChromeNavLayout& layout);
+
+struct FrontendInputGate
+{
+   bool inGameUIOpened = false;
+   bool editorUIOpened = false;
+   bool updatePromptOpened = false;
+   bool modalPopupOpened = false;
+   bool textInputActive = false;
+   bool tableLoading = false;
+   bool jukeboxInputSuppressed = false;
+};
+
+// Strict input isolation: returns true ONLY when no Settings/Wizard/Editor/Updater/Modal overlay owns input.
+bool ShouldFrontendHandleInput(const FrontendInputGate& gate);
+
+enum class PageItemKind
+{
+   Label,
+   Markdown,
+   Runnable,
+   Navigation,
+   ActionInputMapping,
+   PropertySlider,
+   PropertyEnum,
+   PropertyBool,
+   PropertyString,
+   FooterAction,
+   Back
+};
+
+struct ArrowAdjustPolicy
+{
+   bool allowInitialAdjust = false;
+   bool allowContinuousAdjust = false;
+   bool stepHorizontalFooter = false;
+};
+
+// Defines what keyboard Left/Right Arrow may do on a focused PageItems control.
+// Runnable items (e.g. "Play" on FrontendTablePage) NEVER execute on Left/Right Arrow,
+// and discrete controls never run continuous-hold adjustment.
+ArrowAdjustPolicy EvaluateKeyboardArrowOnPageItem(PageItemKind kind, int direction);
 
 // Focus stack preserving each page/modal's navigation state across push/pop transitions.
 struct FocusFrame

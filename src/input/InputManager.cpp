@@ -990,21 +990,61 @@ void InputManager::CreateInputActions()
 
    auto keyMapping = [](const SDL_Scancode sdlScancode) { return sdlScancode == SDL_SCANCODE_UNKNOWN ? ""s : ("Key;"s + std::to_string(static_cast<int>(sdlScancode))); };
 
-   auto addKeyAction = [this, keyMapping](const string& settingId, const string& label, const SDL_Scancode sdlScancode)
+   const auto isBareKeyboardModifier = [this](const InputAction::Binding& b)
+   {
+      if (b.buttons.size() != 1 || b.buttons[0].GetDeviceId() != m_keyboardDeviceId)
+         return false;
+      const uint16_t key = b.buttons[0].GetAxisOrButtonId();
+      return key == static_cast<uint16_t>(SDL_SCANCODE_LSHIFT) || key == static_cast<uint16_t>(SDL_SCANCODE_RSHIFT)
+         || key == static_cast<uint16_t>(SDL_SCANCODE_LCTRL) || key == static_cast<uint16_t>(SDL_SCANCODE_RCTRL);
+   };
+   const auto isPressedOnlyByKeyboardModifier = [&isBareKeyboardModifier](const InputAction& action)
+   {
+      bool sawModifier = false;
+      for (const InputAction::Binding& b : action.GetBindings())
+      {
+         if (b.suppressed || b.buttons.empty() || !std::ranges::all_of(b.buttons, [](const ButtonMapping& m) { return m.IsPressed(); }))
+            continue;
+         if (!isBareKeyboardModifier(b))
+            return false;
+         sawModifier = true;
+      }
+      return sawModifier;
+   };
+
+   auto addKeyAction = [this, keyMapping, isPressedOnlyByKeyboardModifier](const string& settingId, const string& label, const SDL_Scancode sdlScancode)
    {
       auto newAction = AddAction(std::make_unique<InputAction>(this, settingId, label, sdlScancode == SDL_SCANCODE_UNKNOWN ? ""s : keyMapping(sdlScancode),
-         [this](const InputAction& action, bool, bool isPressed)
+         [this, isPressedOnlyByKeyboardModifier](const InputAction& action, bool, bool isPressed)
          {
             if (m_player->m_liveUI->IsInGameUIOpened())
             {
                if (m_buttonCaptureState != 0)
                   return;
+               const unsigned int actionId = action.GetActionId();
+               if (actionId == m_leftMagnaActionId || actionId == m_rightMagnaActionId)
+               {
+                  const auto modAction = actionId == m_leftMagnaActionId ? VPX::InGameUI::InGameUI::ModifierNavAction::LeftMagna : VPX::InGameUI::InGameUI::ModifierNavAction::RightMagna;
+                  if (isPressed)
+                  {
+                     if (isPressedOnlyByKeyboardModifier(action))
+                        m_player->m_liveUI->m_inGameUI.OnKeyboardModifierNavAction(modAction, true);
+                     else if (actionId == m_leftMagnaActionId)
+                        m_player->m_liveUI->m_inGameUI.OnUIUpAction();
+                     else
+                        m_player->m_liveUI->m_inGameUI.OnUIDownAction();
+                  }
+                  else
+                  {
+                     m_player->m_liveUI->m_inGameUI.OnKeyboardModifierNavAction(modAction, false);
+                  }
+                  return;
+               }
                if (isPressed)
                {
-                  const unsigned int actionId = action.GetActionId();
-                  if (actionId == m_uiUpActionId || actionId == m_leftMagnaActionId)
+                  if (actionId == m_uiUpActionId)
                      m_player->m_liveUI->m_inGameUI.OnUIUpAction();
-                  else if (actionId == m_uiDownActionId || actionId == m_rightMagnaActionId)
+                  else if (actionId == m_uiDownActionId)
                      m_player->m_liveUI->m_inGameUI.OnUIDownAction();
                   else if (actionId == m_uiLeftActionId)
                      m_player->m_liveUI->m_inGameUI.OnUILeftAction();
@@ -1032,6 +1072,8 @@ void InputManager::CreateInputActions()
                }
                return;
             }
+            if (m_player->m_liveUI->IsUpdatePromptOpen())
+               return;
             CComVariant rgvar[1] = { CComVariant(0x10000 | static_cast<int>(action.GetActionId())) };
             DISPPARAMS dispparams = { rgvar, nullptr, 1, 0 };
             m_player->m_ptable->FireDispID(isPressed ? DISPID_GameEvents_KeyDown : DISPID_GameEvents_KeyUp, &dispparams);
@@ -1039,24 +1081,38 @@ void InputManager::CreateInputActions()
       return newAction->GetActionId();
    };
 
-   auto addFlipperKeyAction = [this, keyMapping](const string& settingId, const string& label, const SDL_Scancode sdlScancode)
+   auto addFlipperKeyAction = [this, keyMapping, isPressedOnlyByKeyboardModifier](const string& settingId, const string& label, const SDL_Scancode sdlScancode)
    {
       auto newAction = AddAction(std::make_unique<InputAction>(this, settingId, label, keyMapping(sdlScancode),
-         [this](const InputAction& action, bool prev, bool isPressed)
+         [this, isPressedOnlyByKeyboardModifier](const InputAction& action, bool prev, bool isPressed)
          {
             if (m_player->m_liveUI->IsInGameUIOpened())
             {
                if (m_buttonCaptureState != 0)
                   return;
-               if (isPressed)
+               const unsigned int actionId = action.GetActionId();
+               if (actionId == m_leftFlipperActionId || actionId == m_rightFlipperActionId)
                {
-                  if (action.GetActionId() == m_leftFlipperActionId)
-                     m_player->m_liveUI->m_inGameUI.OnUILeftAction();
-                  else if (action.GetActionId() == m_rightFlipperActionId)
-                     m_player->m_liveUI->m_inGameUI.OnUIRightAction();
+                  const auto modAction
+                     = actionId == m_leftFlipperActionId ? VPX::InGameUI::InGameUI::ModifierNavAction::LeftFlipper : VPX::InGameUI::InGameUI::ModifierNavAction::RightFlipper;
+                  if (isPressed)
+                  {
+                     if (isPressedOnlyByKeyboardModifier(action))
+                        m_player->m_liveUI->m_inGameUI.OnKeyboardModifierNavAction(modAction, true);
+                     else if (actionId == m_leftFlipperActionId)
+                        m_player->m_liveUI->m_inGameUI.OnUILeftAction();
+                     else
+                        m_player->m_liveUI->m_inGameUI.OnUIRightAction();
+                  }
+                  else
+                  {
+                     m_player->m_liveUI->m_inGameUI.OnKeyboardModifierNavAction(modAction, false);
+                  }
                }
                return;
             }
+            if (m_player->m_liveUI->IsUpdatePromptOpen())
+               return;
             if (isPressed && m_player->IsPlaying() && m_player->ShouldHideDesktopCursor())
                SDL_HideCursor();
          
@@ -1077,7 +1133,7 @@ void InputManager::CreateInputActions()
       auto newAction = AddAction(std::make_unique<InputAction>(this, settingId, label, keyMapping(sdlScancode),
          [this](const InputAction& action, bool prev, bool isPressed)
          {
-            if (m_player->m_liveUI->IsInGameUIOpened())
+            if (m_player->m_liveUI->IsInGameUIOpened() || m_player->m_liveUI->IsUpdatePromptOpen())
                return;
             const int prevIndex = m_nudgeHandler->GetKeyboardNudgeIndex();
             CComVariant rgvar[1] = { CComVariant(0x10000 | static_cast<int>(action.GetActionId())) };

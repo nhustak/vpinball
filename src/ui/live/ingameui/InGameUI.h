@@ -49,6 +49,9 @@ public:
    bool UsesDesktopRenderer() const;
    void OnUIUpAction();
    void OnUIDownAction();
+   void OnUIKeyboardUpAction();
+   void OnUIKeyboardDownAction();
+   void OnUISwitchTabAction(int direction);
    void OnUILeftAction();
    void OnUIRightAction();
    void OnUIKeyboardLeftAction();
@@ -59,15 +62,26 @@ public:
    void OnUISaveChanges();
    void OnUINavigateBack();
 
+   enum class ModifierNavAction
+   {
+      LeftFlipper,
+      RightFlipper,
+      LeftMagna,
+      RightMagna
+   };
+   void OnKeyboardModifierNavAction(ModifierNavAction action, bool isPressed);
+
 private:
    void HandlePageInput();
    void SuppressKeyLatches();
+   void ConsumeModifierChords();
    bool IsKeyBoundToUIActiveAction(SDL_Scancode scancode) const;
 
    Player *m_player;
    ImVec2 m_prevMousePos;
    bool m_useFlipperNav = false;
    bool m_itemAdjustWasPressed = false;
+   bool m_keyboardContinuousAdjustAllowed = false;
    KeyboardNav::KeyEdgeLatch m_upArrowLatch;
    KeyboardNav::KeyEdgeLatch m_downArrowLatch;
    KeyboardNav::KeyEdgeLatch m_leftArrowLatch;
@@ -78,6 +92,10 @@ private:
    KeyboardNav::KeyEdgeLatch m_escapeLatch;
    KeyboardNav::KeyEdgeLatch m_backspaceLatch;
    KeyboardNav::KeyEdgeLatch m_filterLatch;
+   KeyboardNav::ModifierChordGuard m_leftFlipperModGuard;
+   KeyboardNav::ModifierChordGuard m_rightFlipperModGuard;
+   KeyboardNav::ModifierChordGuard m_leftMagnaModGuard;
+   KeyboardNav::ModifierChordGuard m_rightMagnaModGuard;
    KeyboardNav::FocusStack m_focusStack;
    int m_flipperNavRepeatCount = 0;
    uint64_t m_flipperNavStart = 0;
