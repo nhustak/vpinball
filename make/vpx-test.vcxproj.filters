@@ -80,6 +80,9 @@
     <ClCompile Include="../../tests/core/test-settings.cpp">
       <Filter>core</Filter>
     </ClCompile>
+    <ClCompile Include="../../tests/core/test-singleinstance.cpp">
+      <Filter>core</Filter>
+    </ClCompile>
     <ClCompile Include="../../tests/core/test-startupwizard.cpp">
       <Filter>core</Filter>
     </ClCompile>

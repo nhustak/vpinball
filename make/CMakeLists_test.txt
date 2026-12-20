@@ -27,6 +27,7 @@ set(VPX_TEST_SOURCES
    tests/core/test-propertydef.cpp
    tests/core/test-propertyregistry.cpp
    tests/core/test-settings.cpp
+   tests/core/test-singleinstance.cpp
    tests/core/test-startupwizard.cpp
    tests/core/test-tablecatalog.cpp
    tests/core/test-tabledb.cpp
@@ -138,6 +139,12 @@ if(PLATFORM STREQUAL "windows")
 
    target_precompile_headers(vpx-test PUBLIC
       src/core/stdafx.h
+   )
+
+   set_source_files_properties(
+      src/utils/SingleInstanceGuard.cpp
+      tests/core/test-singleinstance.cpp
+      PROPERTIES SKIP_PRECOMPILE_HEADERS ON
    )
 
    # vpx-test compiles the same sources needing the MIDL outputs (vpinball.tlb,

@@ -11,6 +11,7 @@
 
 #include "core/AppCommands.h"
 #include "core/VPApp.h"
+#include "utils/SingleInstanceGuard.h"
 
 #ifndef __STANDALONE__
 #include "ui/win/Win32DialogSink.h"
@@ -283,6 +284,23 @@ extern "C" int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, 
 
       CommandLineProcessor cmdLine;
       cmdLine.ProcessCommandLine();
+
+      const bool allowMultipleInstances = earlyOpts.allowMultipleInstances || cmdLine.m_allowMultipleInstances;
+      const bool isInfoCommand = dynamic_cast<ShowInfoAndExitCommand*>(cmdLine.m_command.get()) != nullptr;
+      if (!allowMultipleInstances && !isInfoCommand)
+      {
+         if (!VPX::SingleInstanceGuard::AcquireProcessGuard())
+         {
+            PLOGI << "Another instance of Visual Pinball X is already running; focusing existing window and exiting.";
+            VPX::SingleInstanceGuard::FocusExistingInstance();
+            return 0;
+         }
+      }
+      struct ScopedSingleInstanceRelease
+      {
+         ~ScopedSingleInstanceRelease() { VPX::SingleInstanceGuard::ReleaseProcessGuard(); }
+      } singleInstanceRelease;
+
       theApp.InitInstance(dynamic_cast<PlayTableCommand*>(cmdLine.m_command.get()) != nullptr || dynamic_cast<FrontendCommand*>(cmdLine.m_command.get()) != nullptr);
 
       // The video subsystem is initialized lazily when a window is created (see VPX::Window), so
