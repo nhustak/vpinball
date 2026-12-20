@@ -23,6 +23,7 @@
 #include "ui/live/ingameui/UIKeyboardNav.h"
 #include "ui/live/LiveUI.h"
 #include "ui/VPXFileFeedback.h"
+#include "utils/TableFoldersList.h"
 
 #include <fstream>
 #include <optional>
@@ -389,17 +390,10 @@ static vector<std::filesystem::path> GetTableFolderRoots()
 #else
    const string &folders = g_settingsService.GetAppSettings().GetFrontend_TableFolders();
 #endif
-   size_t start = 0;
-   while (start <= folders.size())
-   {
-      const size_t end = folders.find(';', start);
-      const string folder = folders.substr(start, end == string::npos ? string::npos : end - start);
-      if (!folder.empty())
-         roots.emplace_back(folder);
-      if (end == string::npos)
-         break;
-      start = end + 1;
-   }
+   const VPX::TableFoldersList list = VPX::TableFoldersList::Parse(folders);
+   roots.reserve(list.Size());
+   for (const string &folder : list.GetFolders())
+      roots.emplace_back(PathFromUTF8OrString(folder));
    return roots;
 }
 

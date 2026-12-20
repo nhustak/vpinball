@@ -72,6 +72,7 @@
     <ClCompile Include="../../tests/core/test-uikeyboardnav.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="../../tests/core/test-tablefolders.cpp" />
     <ClCompile Include="../../tests/input/test-buttonmapping.cpp" />
     <ClCompile Include="../../tests/input/test-inputaction.cpp" />
     <ClCompile Include="../../tests/input/test-plunger-kalman.cpp" />

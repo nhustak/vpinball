@@ -10,6 +10,7 @@
 #include "core/VPApp.h"
 #include "renderer/Window.h"
 #include "ui/live/LiveUI.h"
+#include "utils/TableFoldersList.h"
 
 namespace VPX::InGameUI
 {
@@ -131,13 +132,15 @@ void FrontendSettingsPage::BuildPage()
    }
 
    AddItem(std::make_unique<InGameUIItem>(InGameUIItem::LabelType::Header, "Table folders"s));
-   AddItem(std::make_unique<InGameUIItem>(
-      VPX::Properties::StringPropertyDef("Frontend"s, "TableFolders"s, "Table Folders"s, "Semicolon separated list of root folders which are recursively scanned for tables"s, false, ""s,
-         VPX::Properties::StringPropertyDef::PathType::Folder),
-      [this]() { return g_settingsService.GetActiveSettings().GetFrontend_TableFolders(); },
-      [](const Settings& settings) { return settings.GetString(Settings::m_propFrontend_TableFolders); }, [this](const string&, const string& v)
-      { g_settingsService.GetActiveSettings().SetFrontend_TableFolders(v, false); }, [](Settings& settings) { settings.Reset(Settings::m_propFrontend_TableFolders); },
-      [](const string& v, Settings& settings, bool isTableOverride) { settings.Set(Settings::m_propFrontend_TableFolders, v, isTableOverride); }));
+   {
+      const VPX::TableFoldersList tableFolders = VPX::TableFoldersList::Parse(g_settingsService.GetAppSettings().GetFrontend_TableFolders());
+      const string label = tableFolders.Empty()
+         ? "Manage Table Folders (none configured)"s
+         : std::format("Manage Table Folders ({} configured)", tableFolders.Size());
+      AddItem(std::make_unique<InGameUIItem>(label,
+         "Open the Multi-Folder Table Library Manager to add, remove, reorder, and check local or network (UNC) table directories."s,
+         "settings/table_folders"s));
+   }
 
    AddItem(std::make_unique<InGameUIItem>(InGameUIItem::LabelType::Header, "Theme"s));
    AddItem(std::make_unique<InGameUIItem>(InGameUIItem::LabelType::Info, "Themes bundled with the application (in its 'assets/frontend' folder) are always available."s));
