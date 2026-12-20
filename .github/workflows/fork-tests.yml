@@ -1,0 +1,161 @@
+name: Fork Tests
+
+on:
+  pull_request:
+    branches:
+      - master
+  push:
+    branches:
+      - master
+  workflow_dispatch:
+
+concurrency:
+  group: fork-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows-bgfx-tests:
+    name: Windows x64 BGFX Unit Tests
+    runs-on: windows-2025-vs2026
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v3
+
+      - name: Install MSYS2 build tools
+        shell: bash
+        run: |
+          /c/msys64/usr/bin/bash.exe -l -c "pacman -S --noconfirm make diffutils nasm bison git autoconf automake libtool"
+          /c/msys64/usr/bin/bash.exe -l -c "pacman -S --noconfirm mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-zlib mingw-w64-ucrt-x86_64-libwinpthread mingw-w64-ucrt-x86_64-libiconv mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-tools"
+
+      - name: Calculate external cache hash
+        shell: bash
+        run: |
+          echo "EXT_HASH=$(cat platforms/config.sh platforms/windows-x64/external.sh | sha256sum | cut -c1-12)" >> "$GITHUB_ENV"
+
+      - name: Restore external third-party cache
+        id: cache
+        uses: actions/cache/restore@v5
+        with:
+          path: external
+          key: windows-x64-Release-external-${{ env.EXT_HASH }}
+          restore-keys: |
+            windows-x64-Release-external-
+
+      - name: Build and stage external third-party libraries
+        shell: bash
+        run: |
+          BUILD_TYPE=Release ./platforms/windows-x64/external.sh
+
+      - name: Clean external cache
+        if: steps.cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          find external -type d -name ".git" -exec rm -rf {} + 2>/dev/null || true
+          find external -name "*.tar.gz" -delete 2>/dev/null || true
+          find external \( -name "*.o" -o -name "*.obj" \) -delete 2>/dev/null || true
+
+      - name: Save external third-party cache
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: external
+          key: windows-x64-Release-external-${{ env.EXT_HASH }}
+
+      - name: Configure and build vpx-test
+        shell: bash
+        run: |
+          cmake -DRENDERER=BGFX -DPLATFORM=windows -DARCH=x64 -G "Visual Studio 18 2026" -A x64 -B build
+          cmake --build build --config Release --target vpx-test --parallel
+
+      - name: Run headless tests
+        working-directory: build/Release
+        shell: pwsh
+        run: |
+          $resultsPath = 'test-assets/test_results.txt'
+          if (Test-Path -LiteralPath $resultsPath) {
+            Remove-Item -LiteralPath $resultsPath -Force
+          }
+
+          $proc = Start-Process -FilePath '.\VPXTest_BGFX64.exe' -ArgumentList '--test-case-exclude="*[render]*"' -Wait -PassThru
+          $status = $proc.ExitCode
+
+          $results = ''
+          if (Test-Path -LiteralPath $resultsPath) {
+            $results = Get-Content -LiteralPath $resultsPath -Raw
+            if (-not [string]::IsNullOrWhiteSpace($results)) {
+              Write-Output $results
+            }
+          }
+
+          $hasDoctestSummary = (-not [string]::IsNullOrWhiteSpace($results)) -and ($results -match '\[doctest\]')
+          if ($status -ne 0 -or -not $hasDoctestSummary) {
+            $hex = [BitConverter]::ToUInt32([BitConverter]::GetBytes([int]$status), 0)
+            if (-not $hasDoctestSummary) {
+              Write-Host ("VPXTest_BGFX64.exe exited with {0} (0x{1:X8}) without producing [doctest] summary output in {2}" -f $status, $hex, $resultsPath)
+            }
+            else {
+              Write-Host ("VPXTest_BGFX64.exe failed with exit code {0} (0x{1:X8})" -f $status, $hex)
+            }
+            if ([string]::IsNullOrWhiteSpace($results)) {
+              Write-Host "DLLs in ${PWD}:"
+              Get-ChildItem -Filter '*.dll' | Sort-Object Name | ForEach-Object { Write-Host "  $($_.Name)" }
+              $dumpbinPath = $null
+              $dumpbinCmd = Get-Command dumpbin.exe -ErrorAction SilentlyContinue
+              if ($dumpbinCmd) {
+                $dumpbinPath = $dumpbinCmd.Source
+              }
+              else {
+                $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+                if (Test-Path -LiteralPath $vswhere) {
+                  $vsPath = & $vswhere -latest -prerelease -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+                  if ($vsPath) {
+                    $found = Get-ChildItem -Path (Join-Path $vsPath 'VC\Tools\MSVC') -Filter 'dumpbin.exe' -Recurse -ErrorAction SilentlyContinue |
+                      Where-Object { $_.FullName -match 'Hostx64\\x64\\dumpbin\.exe$' } |
+                      Select-Object -First 1
+                    if ($found) { $dumpbinPath = $found.FullName }
+                  }
+                }
+              }
+              if ($dumpbinPath) {
+                Write-Host "PE dependents (dumpbin /dependents):"
+                & $dumpbinPath /nologo /dependents .\VPXTest_BGFX64.exe
+              }
+            }
+            if ($status -eq 0) {
+              exit 1
+            }
+          }
+          exit $status
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: vpx-test-windows-x64-BGFX-Release-results
+          path: build/Release/test-assets/test_results.txt
+          if-no-files-found: warn
+
+  packaging-pester:
+    name: Packaging Script Tests (Pester)
+    runs-on: windows-2025-vs2026
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Run Pester packaging tests
+        shell: pwsh
+        run: |
+          $pester = Get-Module -ListAvailable -Name Pester |
+            Where-Object { $_.Version -ge [version]'5.0.0' } |
+            Sort-Object Version -Descending |
+            Select-Object -First 1
+          if (-not $pester) {
+            Install-Module -Name Pester -MinimumVersion 5.0.0 -Force -SkipPublisherCheck -Scope CurrentUser
+          }
+          Import-Module Pester -MinimumVersion 5.0.0 -Force
+          Invoke-Pester -Path 'tests/packaging/*.Tests.ps1' -CI

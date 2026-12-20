@@ -30,6 +30,7 @@ set(VPX_TEST_SOURCES
    tests/core/test-startupwizard.cpp
    tests/core/test-tablecatalog.cpp
    tests/core/test-tabledb.cpp
+   tests/core/test-unattended.cpp
    tests/input/test-buttonmapping.cpp
    tests/input/test-inputaction.cpp
    tests/input/test-plunger-kalman.cpp
@@ -112,9 +113,11 @@ set(VPX_TEST_SOURCES
    tests/ui/test-frontendnavview.cpp
    tests/ui/test-frontendtheme.cpp
    tests/ui/test-imguihelpers.cpp
+   tests/ui/test-quickfilter.cpp
    tests/ui/test-referenceimage.cpp
    tests/ui/test-scriptanalysis.cpp
    tests/ui/test-wallcircle.cpp
+   tests/utils/test-logger-errors.cpp
    tests/vpx-test.cpp
    tests/vpx-test.h
 )
@@ -293,6 +296,8 @@ if(PLATFORM STREQUAL "windows")
    )
 
    add_custom_command(TARGET vpx-test POST_BUILD
+      COMMAND "${CMAKE_COMMAND}" -E copy_directory "${CMAKE_SOURCE_DIR}/src/assets" "$<TARGET_FILE_DIR:vpx-test>/assets"
+      COMMAND "${CMAKE_COMMAND}" -E copy_directory "${CMAKE_SOURCE_DIR}/src/scripts" "$<TARGET_FILE_DIR:vpx-test>/scripts"
       COMMAND "${CMAKE_COMMAND}" -E copy_directory "${CMAKE_SOURCE_DIR}/tests/assets" "$<TARGET_FILE_DIR:vpx-test>/test-assets"
       # The TBN shader contract test reads the live shader sources from test-assets/shaders-src
       COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:vpx-test>/test-assets/shaders-src"
@@ -307,6 +312,7 @@ if(PLATFORM STREQUAL "windows")
          COMMAND "${CMAKE_COMMAND}" -E copy "${RUNTIME_LIBS_DIR}/$<IF:$<STREQUAL:${ARCH},x64>,freeimage64.dll,freeimage.dll>" "$<TARGET_FILE_DIR:vpx-test>"
          COMMAND "${CMAKE_COMMAND}" -E copy "${RUNTIME_LIBS_DIR}/$<IF:$<STREQUAL:${ARCH},x64>,SciLexerVP64.dll,SciLexerVP.dll>" "$<TARGET_FILE_DIR:vpx-test>"
          COMMAND "${CMAKE_COMMAND}" -E copy "${RUNTIME_LIBS_DIR}/$<IF:$<STREQUAL:${ARCH},x64>,SDL364.dll,SDL3.dll>" "$<TARGET_FILE_DIR:vpx-test>"
+         COMMAND "${CMAKE_COMMAND}" -E copy "${RUNTIME_LIBS_DIR}/$<IF:$<STREQUAL:${ARCH},x64>,SDL3_ttf64.dll,SDL3_ttf.dll>" "$<TARGET_FILE_DIR:vpx-test>"
       )
       # FFmpeg runtime libraries, lazily loaded by the core media decoding module
       if (ARCH STREQUAL "x64")
@@ -448,6 +454,8 @@ elseif(PLATFORM STREQUAL "windows-mingw")
    )
 
    add_custom_command(TARGET vpx-test POST_BUILD
+      COMMAND "${CMAKE_COMMAND}" -E copy_directory "${CMAKE_SOURCE_DIR}/src/assets" "$<TARGET_FILE_DIR:vpx-test>/assets"
+      COMMAND "${CMAKE_COMMAND}" -E copy_directory "${CMAKE_SOURCE_DIR}/src/scripts" "$<TARGET_FILE_DIR:vpx-test>/scripts"
       COMMAND "${CMAKE_COMMAND}" -E copy_directory "${CMAKE_SOURCE_DIR}/tests/assets" "$<TARGET_FILE_DIR:vpx-test>/test-assets"
       # The TBN shader contract test reads the live shader sources from test-assets/shaders-src
       COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:vpx-test>/test-assets/shaders-src"
@@ -579,6 +587,8 @@ elseif(PLATFORM STREQUAL "macos")
    )
 
    add_custom_command(TARGET vpx-test POST_BUILD
+      COMMAND "${CMAKE_COMMAND}" -E copy_directory "${CMAKE_SOURCE_DIR}/src/assets" "$<TARGET_FILE_DIR:vpx-test>/assets"
+      COMMAND "${CMAKE_COMMAND}" -E copy_directory "${CMAKE_SOURCE_DIR}/src/scripts" "$<TARGET_FILE_DIR:vpx-test>/scripts"
       COMMAND "${CMAKE_COMMAND}" -E copy_directory "${CMAKE_SOURCE_DIR}/tests/assets" "$<TARGET_FILE_DIR:vpx-test>/test-assets"
       # The TBN shader contract test reads the live shader sources from test-assets/shaders-src
       COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:vpx-test>/test-assets/shaders-src"
@@ -692,6 +702,8 @@ elseif(PLATFORM STREQUAL "linux")
    )
 
    add_custom_command(TARGET vpx-test POST_BUILD
+      COMMAND "${CMAKE_COMMAND}" -E copy_directory "${CMAKE_SOURCE_DIR}/src/assets" "$<TARGET_FILE_DIR:vpx-test>/assets"
+      COMMAND "${CMAKE_COMMAND}" -E copy_directory "${CMAKE_SOURCE_DIR}/src/scripts" "$<TARGET_FILE_DIR:vpx-test>/scripts"
       COMMAND "${CMAKE_COMMAND}" -E copy_directory "${CMAKE_SOURCE_DIR}/tests/assets" "$<TARGET_FILE_DIR:vpx-test>/test-assets"
       # The TBN shader contract test reads the live shader sources from test-assets/shaders-src
       COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:vpx-test>/test-assets/shaders-src"

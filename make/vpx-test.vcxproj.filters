@@ -28,6 +28,9 @@
     <Filter Include="ui">
       <UniqueIdentifier>{8F2B5C1D-4E7A-4F3B-9C2E-6D1A5B8E4F7C}</UniqueIdentifier>
     </Filter>
+    <Filter Include="utils">
+      <UniqueIdentifier>{C4A9D2E1-6F3B-4A8D-9E5C-1B7F3A2D8E64}</UniqueIdentifier>
+    </Filter>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="../gen/vpinball_i.c" />
@@ -87,6 +90,9 @@
       <Filter>core</Filter>
     </ClCompile>
     <ClCompile Include="../../tests/core/test-tabledb.cpp">
+      <Filter>core</Filter>
+    </ClCompile>
+    <ClCompile Include="../../tests/core/test-unattended.cpp">
       <Filter>core</Filter>
     </ClCompile>
     <ClCompile Include="../../tests/input/test-buttonmapping.cpp">
@@ -335,11 +341,17 @@
     <ClCompile Include="../../tests/ui/test-imguihelpers.cpp">
       <Filter>ui</Filter>
     </ClCompile>
+    <ClCompile Include="../../tests/ui/test-quickfilter.cpp">
+      <Filter>ui</Filter>
+    </ClCompile>
     <ClCompile Include="../../tests/ui/test-referenceimage.cpp">
       <Filter>ui</Filter>
     </ClCompile>
     <ClCompile Include="../../tests/ui/test-wallcircle.cpp">
       <Filter>ui</Filter>
+    </ClCompile>
+    <ClCompile Include="../../tests/utils/test-logger-errors.cpp">
+      <Filter>utils</Filter>
     </ClCompile>
   </ItemGroup>
   <ItemGroup>
