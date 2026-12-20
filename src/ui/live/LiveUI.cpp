@@ -1229,6 +1229,7 @@ void LiveUI::BuildMainUI(const int width, const int height)
 
 void LiveUI::UpdateAutoUpdaterUI()
 {
+   m_updatePromptOpen = false;
    if (m_player->m_isLoading || IsUnattendedMode())
       return;
 
@@ -1268,6 +1269,8 @@ void LiveUI::UpdateAutoUpdaterUI()
    if (IsEditorUIOpened() || IsInGameUIOpened())
       return;
 
+   m_updatePromptOpen = true;
+
    const ImVec2 displaySize = ImGui::GetIO().DisplaySize;
    const float margin = 16.f * m_uiScale;
    ImGui::SetNextWindowPos(ImVec2(displaySize.x - margin, margin), ImGuiCond_Always, ImVec2(1.f, 0.f));
@@ -1277,13 +1280,46 @@ void LiveUI::UpdateAutoUpdaterUI()
 
    if (ImGui::Begin("Update Available##VPXUpdaterPrompt", nullptr, flags))
    {
+      constexpr int kPromptButtonCount = 4;
+      const ImGuiIO& io = ImGui::GetIO();
+      if (!ImGui::IsAnyItemActive())
+      {
+         if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow) || (ImGui::IsKeyPressed(ImGuiKey_Tab) && io.KeyShift))
+            m_updatePromptFocusIndex = (m_updatePromptFocusIndex + kPromptButtonCount - 1) % kPromptButtonCount;
+         else if (ImGui::IsKeyPressed(ImGuiKey_RightArrow) || (ImGui::IsKeyPressed(ImGuiKey_Tab) && !io.KeyShift))
+            m_updatePromptFocusIndex = (m_updatePromptFocusIndex + 1) % kPromptButtonCount;
+         else if (ImGui::IsKeyPressed(ImGuiKey_Escape))
+         {
+            updater.DismissStartupPrompt();
+            m_updatePromptFocusIndex = 0;
+         }
+      }
+      const bool activateFocused = !ImGui::IsAnyItemActive()
+         && (ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter) || ImGui::IsKeyPressed(ImGuiKey_Space));
+
       ImGui::TextUnformatted(std::format("Visual Pinball X {} is available", tag).c_str());
       ImGui::TextDisabled("%s", std::format("Current version: {}", VP_FORK_RELEASE_TAG).c_str());
       ImGui::Spacing();
 
-      if (ImGui::Button("Install Update"))
+      const auto promptButton = [this, activateFocused](const char* label, int index)
+      {
+         const bool focused = (m_updatePromptFocusIndex == index);
+         if (focused)
+            ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonHovered));
+         const bool clicked = ImGui::Button(label);
+         if (focused)
+         {
+            ImGui::PopStyleColor();
+            ImGui::GetWindowDrawList()->AddRect(
+               ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), IM_COL32(110, 180, 255, 255), ImGui::GetStyle().FrameRounding, 0, 2.f * m_uiScale);
+         }
+         return clicked || (focused && activateFocused);
+      };
+
+      if (promptButton("Install Update", 0))
       {
          updater.DismissStartupPrompt();
+         m_updatePromptFocusIndex = 0;
          OpenInGameUI("settings/updates"s);
          const int mode = appSettings.GetGlobal_UpdateInstallMode();
          if (mode == static_cast<int>(VPX::GitHubUpdater::InstallMode::SilentRelaunch))
@@ -1294,23 +1330,26 @@ void LiveUI::UpdateAutoUpdaterUI()
             m_inGameUI.OpenUpdateInstallModePrompt(tag);
       }
       ImGui::SameLine();
-      if (ImGui::Button("Details"))
+      if (promptButton("Details", 1))
       {
          updater.DismissStartupPrompt();
+         m_updatePromptFocusIndex = 0;
          OpenInGameUI("settings/updates"s);
       }
       ImGui::SameLine();
-      if (ImGui::Button("Skip This Version"))
+      if (promptButton("Skip This Version", 2))
       {
          appSettings.SetGlobal_SkippedUpdateVersion(tag, false);
          appSettings.Save();
          updater.DismissStartupPrompt();
+         m_updatePromptFocusIndex = 0;
          PushNotification(std::format("Skipped update {}", tag), 3000, 0, false);
       }
       ImGui::SameLine();
-      if (ImGui::Button("Later"))
+      if (promptButton("Later", 3))
       {
          updater.DismissStartupPrompt();
+         m_updatePromptFocusIndex = 0;
       }
    }
    ImGui::End();
@@ -1760,7 +1799,7 @@ void LiveUI::SetupImGuiStyle(const bool isEditor) const
    style.Colors[ImGuiCol_TableRowBgAlt] = ImVec4(1.0f, 1.0f, 1.0f, 0.060f * 1.0f);
    style.Colors[ImGuiCol_TextSelectedBg] = ImVec4(0.0f, 0.467f, 0.784f, 1.0f);
    style.Colors[ImGuiCol_DragDropTarget] = ImVec4(0.145f, 0.145f, 0.149f, 1.0f);
-   style.Colors[ImGuiCol_NavHighlight] = ImVec4(0.145f, 0.145f, 0.149f, 1.0f);
+   style.Colors[ImGuiCol_NavHighlight] = ImVec4(0.431f, 0.706f, 1.0f, 1.0f);
    style.Colors[ImGuiCol_NavWindowingHighlight] = ImVec4(1.0f, 1.0f, 1.0f, 0.700f);
    style.Colors[ImGuiCol_NavWindowingDimBg] = ImVec4(0.800f, 0.800f, 0.800f, 0.20f);
    style.Colors[ImGuiCol_ModalWindowDimBg] = ImVec4(0.145f, 0.145f, 0.149f, 0.35f);

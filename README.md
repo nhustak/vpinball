@@ -13,6 +13,7 @@
 
 ## Fork Features & Improvements
 
+- **Full Keyboard Navigation for Setup & Settings:** 100% mouse-free cabinet configuration using Arrow keys, `Tab`/`Shift+Tab`, `Enter`/`Space`, and `Escape`/`Backspace` across the Startup Wizard, Frontend, and all Settings pages — with automatic initial focus, high-contrast focus rings, horizontal tab/footer button stepping, and non-trapping Quick Filter search (`/` or `Ctrl+F`, exit via `Down`, `Enter`, or `Escape`).
 - **Drag-and-Drop Multi-Monitor Window Positioning & Persistence:** Drag playfield, backglass, and DMD windows freely across monitors and automatically remember each window's monitor, position, and size across launches, plus an interactive drag-and-drop display layout preview and configurable **Frontend Display** setting under **Settings → Frontend Settings**.
 - **Streamlined Input Settings:** Cleaner mapping rows without repetitive filler subtitles, tighter horizontal spacing with alternating row striping on wide/ultrawide/8K displays, and a **Quick Filter** search bar for actions and inputs.
 - **Dedicated Error Log & Recent Failures Viewer:** Rolling `errors.log` with `[Table: <name>]` context, mirrored notification errors, and an in-app **Recent Failures** viewer under **Settings → Logging Settings**.

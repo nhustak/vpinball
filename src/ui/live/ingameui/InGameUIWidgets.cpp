@@ -7,6 +7,7 @@
 #include <cctype>
 
 #include "InGameUIPage.h"
+#include "UIKeyboardNav.h"
 
 #include "core/VPApp.h"
 #include "ui/live/IconsLucide.h"
@@ -352,7 +353,7 @@ bool ContainsCaseInsensitive(const string& haystack, const string& needle)
    }).begin() != haystack.end();
 }
 
-bool RenderQuickFilterBar(Player* player, const ImVec4& rect, const char* id, const char* hint, string& filter)
+bool RenderQuickFilterBar(Player* player, const ImVec4& rect, const char* id, const char* hint, string& filter, bool* focusRequested, bool* exitedToList)
 {
    const ImGuiStyle& style = ImGui::GetStyle();
    const float dpi = player->m_liveUI->GetDPI();
@@ -362,13 +363,58 @@ bool RenderQuickFilterBar(Player* player, const ImVec4& rect, const char* id, co
    ImGui::SetCursorScreenPos(ImVec2(rect.x, rect.y));
    const float clearW = !filter.empty() ? IconButtonInkSize(ICON_LC_X).x + style.ItemSpacing.x : 0.f;
    ImGui::SetNextItemWidth(std::max(0.f, barW - clearW));
-   bool changed = ImGui::InputTextWithHint(id, hint, &filter);
-   if (ImGui::IsItemDeactivated() && ImGui::IsKeyPressed(ImGuiKey_Escape))
+   if (focusRequested != nullptr && *focusRequested)
    {
-      if (!filter.empty())
+      ImGui::SetKeyboardFocusHere();
+      *focusRequested = false;
+   }
+   bool changed = ImGui::InputTextWithHint(id, hint, &filter);
+   const bool active = ImGui::IsItemActive();
+   if (active)
+   {
+      const ImVec2 rMin = ImGui::GetItemRectMin();
+      const ImVec2 rMax = ImGui::GetItemRectMax();
+      ImGui::GetWindowDrawList()->AddRect(rMin, rMax, ImGui::GetColorU32(IM_COL32(110, 180, 255, 255)), style.FrameRounding, 0, 2.f * dpi);
+
+      KeyboardNav::NavKey pressedKey = KeyboardNav::NavKey::Other;
+      if (ImGui::IsKeyPressed(ImGuiKey_DownArrow))
+         pressedKey = KeyboardNav::NavKey::Down;
+      else if (ImGui::IsKeyPressed(ImGuiKey_Tab))
+         pressedKey = KeyboardNav::NavKey::Tab;
+      else if (ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter))
+         pressedKey = KeyboardNav::NavKey::Enter;
+      else if (ImGui::IsKeyPressed(ImGuiKey_Escape))
+         pressedKey = KeyboardNav::NavKey::Escape;
+
+      const KeyboardNav::TextInputKeyResult keyRes = KeyboardNav::EvaluateTextInputKey(pressedKey, !filter.empty());
+      if (keyRes.exitTextInput)
       {
-         filter.clear();
-         changed = true;
+         if (keyRes.clearFilter)
+         {
+            filter.clear();
+            changed = true;
+         }
+         ImGui::ClearActiveID();
+         if (exitedToList != nullptr && keyRes.focusFirstListItem)
+            *exitedToList = true;
+      }
+   }
+   else if (ImGui::IsItemDeactivated())
+   {
+      if (ImGui::IsKeyPressed(ImGuiKey_Escape))
+      {
+         if (!filter.empty())
+         {
+            filter.clear();
+            changed = true;
+         }
+         if (exitedToList != nullptr)
+            *exitedToList = true;
+      }
+      else if (ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter))
+      {
+         if (exitedToList != nullptr)
+            *exitedToList = true;
       }
    }
    if (!filter.empty())
