@@ -267,7 +267,7 @@ void InputDevicePage::AddElementComboItem(const ElementMapping& element, const v
    for (const InputAction* action : actions)
       actionNames.push_back(action->GetLabel());
 
-   string tooltip = "Select the action triggered by this input element."s;
+   string tooltip;
    // The actions this element also participates in, besides the one owning the
    // direct mapping shown in the dropdown: chord owners name the other
    // button(s) to press together ("with X and Y"), additional direct bindings
@@ -315,10 +315,10 @@ void InputDevicePage::AddElementComboItem(const ElementMapping& element, const v
       // else: the action owning the dropdown's direct mapping, not an "also"
    }
    if (alsoTriggers.size() == 1)
-      tooltip += "\nAlso triggers "s + alsoTriggers.front();
+      tooltip = "Also triggers "s + alsoTriggers.front();
    else if (!alsoTriggers.empty())
    {
-      tooltip += "\nAlso triggers:"s;
+      tooltip = "Also triggers:"s;
       for (const string& also : alsoTriggers)
          tooltip += "\n- "s + also;
    }
