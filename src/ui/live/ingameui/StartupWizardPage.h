@@ -6,6 +6,7 @@
 #include "DisplayLayoutPreview.h"
 #include "InGameUIPage.h"
 #include "StartupWizardModel.h"
+#include "TableFoldersPage.h"
 #include "renderer/XRHMDMonitor.h"
 
 namespace VPX::InGameUI
@@ -68,6 +69,7 @@ private:
    std::unique_ptr<StartupWizardModel> m_model;
    CabinetRender m_cabinetRender;
    LayoutPreviewState m_layoutPreviewState;
+   TableFoldersManagerWidget m_tableFoldersManager;
    int m_step = 0;
    vector<int> m_footerItems;
    bool m_cancelPrompt = false; // Cancelling an auto opened wizard asks whether to open it again on the next launch

@@ -16,6 +16,7 @@
 #include "core/VPXPluginAPIImpl.h"
 #include "ui/live/LiveUI.h"
 
+#include "utils/TableTelemetry.h"
 #include "utils/ushock_output.h"
 
 #include "parts/ball.h"
@@ -782,6 +783,8 @@ void PhysicsEngine::PhysicsSimulateCycle(float dtime) // move physics forward to
 #ifdef DEBUGPHYSICS
             c_collisioncnt++;
 #endif
+            if (m_telemetryRecorder != nullptr && pho->m_editable != nullptr)
+               RecordTelemetryCollision(pball, pho);
             pho->Collide(pball->m_coll);                 //!!!!! 3) collision on active ball
             pball->m_coll.m_obj = nullptr;               // remove trial hit object pointer
 
@@ -1001,4 +1004,95 @@ void PhysicsEngine::PlayPlungerLaunchRumble(const float amplitude) const
 {
    if (g_pplayer)
       g_pplayer->m_pininput.PlayPlungerLaunchRumble(amplitude);
+}
+
+void PhysicsEngine::RecordTelemetryCollision(const HitBall* pball, const HitObject* pho)
+{
+   if (m_telemetryRecorder == nullptr || pball == nullptr || pho == nullptr || pho->m_editable == nullptr)
+      return;
+
+   const IEditable* const editable = pho->m_editable;
+   const ItemTypeEnum itemType = editable->GetItemType();
+   const char* kind = nullptr;
+   bool isVolumeObject = false;
+   bool debounceSurface = false;
+
+   switch (itemType)
+   {
+   case eItemBumper: kind = "bumper"; break;
+   case eItemFlipper: kind = "flipper"; break;
+   case eItemTrigger:
+      kind = "trigger";
+      isVolumeObject = true;
+      break;
+   case eItemKicker:
+      kind = "kicker";
+      isVolumeObject = true;
+      break;
+   case eItemSpinner:
+      kind = "spinner";
+      isVolumeObject = true;
+      break;
+   case eItemHitTarget: kind = "target"; break;
+   case eItemSurface:
+      kind = "wall";
+      debounceSurface = true;
+      break;
+   case eItemGate:
+      kind = "gate";
+      isVolumeObject = true;
+      break;
+   case eItemRamp:
+      kind = "ramp";
+      debounceSurface = true;
+      break;
+   case eItemRubber:
+      kind = "rubber";
+      debounceSurface = true;
+      break;
+   case eItemPrimitive:
+      kind = "primitive";
+      debounceSurface = true;
+      break;
+   case eItemPlunger:
+      kind = "plunger";
+      debounceSurface = true;
+      break;
+   default:
+      return;
+   }
+
+   if (itemType == eItemTrigger || itemType == eItemKicker)
+   {
+      if (pball->m_coll.m_hitflag)
+         return; // Ignore unhit/exit events
+   }
+   else if (!isVolumeObject && pball->m_coll.m_isContact)
+   {
+      return; // Ignore resting/rolling contacts
+   }
+
+   const uint32_t ballId = pball->m_pBall ? static_cast<uint32_t>(pball->m_pBall->GetID()) : 0u;
+   if (debounceSurface)
+   {
+      const uint64_t key = (static_cast<uint64_t>(ballId) << 32) ^ (static_cast<uint64_t>(reinterpret_cast<uintptr_t>(editable)) & 0xFFFFFFFFull);
+      auto it = m_lastTelemetryHitMs.find(key);
+      if (it != m_lastTelemetryHitMs.end() && m_time_msec >= it->second && (m_time_msec - it->second) < 40u)
+         return;
+      m_lastTelemetryHitMs[key] = m_time_msec;
+   }
+
+   const float impactSpeed = (pball->m_coll.m_hitnormal.LengthSquared() > 1e-6f)
+      ? fabsf(pball->m_d.m_vel.Dot(pball->m_coll.m_hitnormal))
+      : pball->m_d.m_vel.Length();
+
+   m_telemetryRecorder->RecordHit(
+      m_time_msec,
+      editable->GetName(),
+      kind,
+      ballId,
+      pball->m_d.m_pos.x,
+      pball->m_d.m_pos.y,
+      pball->m_d.m_pos.z,
+      impactSpeed);
 }

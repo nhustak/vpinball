@@ -20,8 +20,10 @@
 #include "ui/live/ImGuiHelpers.h"
 #include "ui/live/ingameui/InGameUIWidgets.h"
 #include "ui/live/ingameui/LoadingPage.h"
+#include "ui/live/ingameui/UIKeyboardNav.h"
 #include "ui/live/LiveUI.h"
 #include "ui/VPXFileFeedback.h"
+#include "utils/TableFoldersList.h"
 
 #include <fstream>
 #include <optional>
@@ -388,17 +390,10 @@ static vector<std::filesystem::path> GetTableFolderRoots()
 #else
    const string &folders = g_settingsService.GetAppSettings().GetFrontend_TableFolders();
 #endif
-   size_t start = 0;
-   while (start <= folders.size())
-   {
-      const size_t end = folders.find(';', start);
-      const string folder = folders.substr(start, end == string::npos ? string::npos : end - start);
-      if (!folder.empty())
-         roots.emplace_back(folder);
-      if (end == string::npos)
-         break;
-      start = end + 1;
-   }
+   const VPX::TableFoldersList list = VPX::TableFoldersList::Parse(folders);
+   roots.reserve(list.Size());
+   for (const string &folder : list.GetFolders())
+      roots.emplace_back(PathFromUTF8OrString(folder));
    return roots;
 }
 
@@ -1069,25 +1064,46 @@ void FrontendUI::ApplyWheelDrag(const float deltaX, const float pxPerCell)
 
 void FrontendUI::HandleInput()
 {
-   // The in-game UI chrome owns the input while it is open over the wheel, and the loading
-   // screen suspends it while a table file is being parsed
-   if (m_liveUI.IsInGameUIOpened() || m_tableLoad || IsJukeboxInputSuppressed())
+   // Strict input isolation: whenever Settings, Startup Wizard, Editor, Auto-Updater prompt,
+   // or any modal/text-input owns input, suppress all Frontend navigation and table launch triggers
+   // and keep edge latches held (true) so keys pressed/held when closing an overlay never leak through.
+   const VPX::InGameUI::KeyboardNav::FrontendInputGate inputGate {
+      m_liveUI.IsInGameUIOpened(),
+      m_liveUI.IsEditorUIOpened(),
+      m_liveUI.IsUpdatePromptOpen(),
+      ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId),
+      ImGui::IsAnyItemActive(),
+      m_tableLoad != nullptr,
+      IsJukeboxInputSuppressed(),
+   };
+   if (!VPX::InGameUI::KeyboardNav::ShouldFrontendHandleInput(inputGate))
    {
       m_wheelNavDir = m_wheelNavSince = 0;
-      m_confirmWasPressed = m_launchWasPressed = m_stagedLaunchWasPressed = false;
+      m_wheelNavResync = true;
+      m_confirmWasPressed = m_launchWasPressed = m_stagedLaunchWasPressed = true;
       m_bothFlippersWasPressed = true; // Require releasing the chord after closing the menu/modal
-      m_leftMagnaWasPressed = m_rightMagnaWasPressed = false;
+      m_leftMagnaWasPressed = m_rightMagnaWasPressed = true;
       return;
    }
    InputManager &input = m_player->m_pininput;
    const int count = ViewCount();
-   const auto unmappedKeyDown = [&input](const ImGuiKey key, const SDL_Scancode scancode)
+   const auto fallbackKeyDown = [&input](const ImGuiKey key, const SDL_Scancode scancode)
    {
       if (!ImGui::IsKeyDown(key))
          return false;
       const uint16_t keyboardDevice = input.GetKeyboardDeviceId();
       const uint16_t buttonId = static_cast<uint16_t>(scancode);
-      return !std::ranges::any_of(input.GetInputActions(), [keyboardDevice, buttonId](const auto &action) { return action->IsMappedToElement(keyboardDevice, buttonId); });
+      const auto isFrontendActiveAction = [&input](unsigned int id)
+      {
+         return id == input.GetUIUpActionId() || id == input.GetUIDownActionId() || id == input.GetUILeftActionId() || id == input.GetUIRightActionId()
+            || id == input.GetLeftFlipperActionId() || id == input.GetRightFlipperActionId() || id == input.GetLeftMagnaActionId() || id == input.GetRightMagnaActionId()
+            || id == input.GetStartActionId() || id == input.GetLaunchBallActionId() || id == input.GetExitGameActionId() || id == input.GetOpenInGameUIActionId();
+      };
+      return !std::ranges::any_of(input.GetInputActions(),
+         [keyboardDevice, buttonId, &isFrontendActiveAction](const auto &action)
+         {
+            return isFrontendActiveAction(action->GetActionId()) && action->IsMappedToElement(keyboardDevice, buttonId);
+         });
    };
 
    // Holding both main flippers together on the frontend table select screen opens Settings / Frontend Home
@@ -1106,13 +1122,15 @@ void FrontendUI::HandleInput()
    }
    m_bothFlippersWasPressed = bothFlippersPressed;
 
-   // Navigation: keyboard arrows, cabinet flippers and UI nav actions. A press steps the
+   // Navigation: keyboard arrows, Tab/Shift+Tab, cabinet flippers and UI nav actions. A press steps the
    // selection one entry; held past a short delay the wheel scrolls continuously, its speed
    // ramping up with the hold duration (integrated by AdvanceWheel)
+   const bool tabHeld = fallbackKeyDown(ImGuiKey_Tab, SDL_SCANCODE_TAB);
+   const bool shiftHeld = ImGui::GetIO().KeyShift;
    const bool prevHeld = input.IsPressed(input.GetUILeftActionId()) || input.IsPressed(input.GetUIUpActionId()) || leftFlipperHeld
-      || unmappedKeyDown(ImGuiKey_LeftArrow, SDL_SCANCODE_LEFT) || unmappedKeyDown(ImGuiKey_UpArrow, SDL_SCANCODE_UP);
+      || fallbackKeyDown(ImGuiKey_LeftArrow, SDL_SCANCODE_LEFT) || fallbackKeyDown(ImGuiKey_UpArrow, SDL_SCANCODE_UP) || (tabHeld && shiftHeld);
    const bool nextHeld = input.IsPressed(input.GetUIRightActionId()) || input.IsPressed(input.GetUIDownActionId()) || rightFlipperHeld
-      || unmappedKeyDown(ImGuiKey_RightArrow, SDL_SCANCODE_RIGHT) || unmappedKeyDown(ImGuiKey_DownArrow, SDL_SCANCODE_DOWN);
+      || fallbackKeyDown(ImGuiKey_RightArrow, SDL_SCANCODE_RIGHT) || fallbackKeyDown(ImGuiKey_DownArrow, SDL_SCANCODE_DOWN) || (tabHeld && !shiftHeld);
    const int navDir = (nextHeld ? 1 : 0) - (prevHeld ? 1 : 0);
    if (m_wheelNavResync)
    {
@@ -1160,9 +1178,9 @@ void FrontendUI::HandleInput()
 
    // Start (or Space) opens the table actions view; Launch Ball (Enter), dedicated Staged Flippers
    // (Flippers 3 & 4), and optionally MagnaSave start the selected table directly
-   const bool tablePressed = input.IsPressed(input.GetStartActionId()) || unmappedKeyDown(ImGuiKey_Space, SDL_SCANCODE_SPACE);
-   const bool launchPressed = input.IsPressed(input.GetLaunchBallActionId()) || unmappedKeyDown(ImGuiKey_Enter, SDL_SCANCODE_RETURN)
-      || unmappedKeyDown(ImGuiKey_KeypadEnter, SDL_SCANCODE_KP_ENTER);
+   const bool tablePressed = input.IsPressed(input.GetStartActionId()) || fallbackKeyDown(ImGuiKey_Space, SDL_SCANCODE_SPACE);
+   const bool launchPressed = input.IsPressed(input.GetLaunchBallActionId()) || fallbackKeyDown(ImGuiKey_Enter, SDL_SCANCODE_RETURN)
+      || fallbackKeyDown(ImGuiKey_KeypadEnter, SDL_SCANCODE_KP_ENTER);
    const bool stagedLaunchPressed = hasIndependentStagedPress(input.GetStagedLeftFlipperActionId(), input.GetLeftFlipperActionId())
       || hasIndependentStagedPress(input.GetStagedRightFlipperActionId(), input.GetRightFlipperActionId());
    const bool magnaPrevPressed = input.IsPressed(input.GetLeftMagnaActionId());

@@ -47,6 +47,9 @@
     <ClCompile Include="../../tests/core/test-appcommands.cpp">
       <Filter>core</Filter>
     </ClCompile>
+    <ClCompile Include="../../tests/core/test-tabletelemetry.cpp">
+      <Filter>core</Filter>
+    </ClCompile>
     <ClCompile Include="../../tests/core/test-capturespec.cpp">
       <Filter>core</Filter>
     </ClCompile>
@@ -90,6 +93,12 @@
       <Filter>core</Filter>
     </ClCompile>
     <ClCompile Include="../../tests/core/test-tabledb.cpp">
+      <Filter>core</Filter>
+    </ClCompile>
+    <ClCompile Include="../../tests/core/test-uikeyboardnav.cpp">
+      <Filter>core</Filter>
+    </ClCompile>
+    <ClCompile Include="../../tests/core/test-tablefolders.cpp">
       <Filter>core</Filter>
     </ClCompile>
     <ClCompile Include="../../tests/input/test-buttonmapping.cpp">
