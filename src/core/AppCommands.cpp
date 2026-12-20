@@ -23,6 +23,7 @@
 
 #include "pole/pole.h"
 
+#include <cmath>
 #include <iostream>
 #include <fstream>
 #include <nlohmann/json.hpp>
@@ -76,13 +77,15 @@ TableBasedCommand::TableBasedCommand(const std::filesystem::path& tableFilename)
 {
 }
 
-CComObject<PinTable>* TableBasedCommand::LoadTable()
+CComObject<PinTable>* TableBasedCommand::LoadTable(HRESULT* outHr)
 {
    CComObject<PinTable>* table;
    CComObject<PinTable>::CreateInstance(&table);
    table->AddRef();
    VPXFileFeedback feedback;
-   table->LoadGameFromFilename(m_tableFilename, feedback);
+   const HRESULT hr = table->LoadGameFromFilename(m_tableFilename, feedback);
+   if (outHr != nullptr)
+      *outHr = hr;
    if (!m_tableIniFileName.empty() && FileExists(m_tableIniFileName))
       table->SetSettingsFileName(m_tableIniFileName);
    return table;
@@ -93,7 +96,7 @@ CComObject<PinTable>* TableBasedCommand::LoadTable()
 // through Player::SetTable with a table of a different base table (each switch ends the session and
 // restarts a new player on the requested table). The given reference on the table is adopted and
 // released by this function.
-static void RunPlayerSessions(PinTable* table, Player::PlayMode playMode, const std::function<void(Player*)>& onSessionStart = nullptr)
+static void RunPlayerSessions(PinTable* table, Player::PlayMode playMode, const std::function<void(Player*)>& onSessionStart = nullptr, const std::function<void(Player*)>& onSessionEnd = nullptr)
 {
    Player::SessionSwitch sessionSwitch;
    sessionSwitch.table = table;
@@ -111,13 +114,15 @@ static void RunPlayerSessions(PinTable* table, Player::PlayMode playMode, const 
          auto player = std::make_unique<Player>(table, sessionMode, loadProgress, sessionVR);
          player->AdoptSuspendedSessions(std::move(suspended));
          {
-            ScopedUserMessageSink msgSink(player->m_liveUI);
+            ScopedUserMessageSink msgSink(IsUnattendedMode() ? nullptr : player->m_liveUI);
             if (openEditor)
                player->m_liveUI->OpenEditorUI();
             if (onSessionStart)
                onSessionStart(player.get());
             player->GameLoop();
          }
+         if (onSessionEnd)
+            onSessionEnd(player.get());
          player->TakeTableSwitch(sessionSwitch);
       }
       table->Release();
@@ -214,10 +219,53 @@ PlayTableCommand::PlayTableCommand(const std::filesystem::path& tableFilename)
 
 void PlayTableCommand::Execute()
 {
-   PinTable* table = LoadTable();
+   const bool isSmokeTest = m_smokeTestSeconds > 0.f;
+   const bool checkErrors = isSmokeTest || IsUnattendedMode();
+   const uint64_t startErrorCount = Logger::GetErrorCount();
+
+   Logger::SetActiveTable(m_tableFilename);
+   HRESULT loadHr = S_OK;
+   PinTable* table = LoadTable(&loadHr);
+   if (checkErrors && FAILED(loadHr))
+   {
+      PLOGE << "Failed to load table '" << PathToUTF8(m_tableFilename) << "' (HRESULT=0x" << std::hex << static_cast<unsigned long>(loadHr) << std::dec << ')';
+      table->Release();
+      Logger::SetActiveTable({});
+      m_exitCode = 1;
+      return;
+   }
+
    PinTable* liveTable = table->CopyForPlay();
    table->Release(); // The live copy keeps the startup table alive
-   RunPlayerSessions(liveTable, Player::PlayMode::Play, [this](Player* player) { player->m_disablePauseMenu = m_disablePauseMenu; });
+
+   bool sessionHadError = false;
+   RunPlayerSessions(
+      liveTable, Player::PlayMode::Play,
+      [this](Player* player)
+      {
+         player->m_disablePauseMenu = m_disablePauseMenu || (m_smokeTestSeconds > 0.f);
+         player->m_smokeTestDurationSec = m_smokeTestSeconds;
+         player->m_screenshotPath = m_screenshotPath;
+      },
+      [&sessionHadError](Player* player)
+      {
+         if (player->m_hasScriptError || player->m_screenshotFailed)
+            sessionHadError = true;
+      });
+
+   if (checkErrors)
+   {
+      const uint64_t newErrors = Logger::GetErrorCount() - startErrorCount;
+      if (sessionHadError || newErrors > 0)
+      {
+         PLOGI << "Unattended session finished with errors (logged errors: " << newErrors << ", exit code: 1)";
+         m_exitCode = 1;
+      }
+      else if (isSmokeTest)
+      {
+         PLOGI << "Smoke test passed with 0 errors (exit code: 0)";
+      }
+   }
 }
 
 
@@ -712,6 +760,10 @@ enum option_names
    OPTION_CUSTOM9,
    OPTION_PREFPATH,
    OPTION_LESSCPUTHREADS,
+   OPTION_UNATTENDED,
+   OPTION_NODIALOGS,
+   OPTION_SMOKETEST,
+   OPTION_SCREENSHOT,
    OPTION_INVALID,
 };
 struct CommandLineOption
@@ -760,6 +812,10 @@ static const CommandLineOption options[] = {
    { OPTION_CUSTOM9, "c9"s, "Custom value 9"s },
    { OPTION_PREFPATH, "PrefPath"s, "[path]  Use a custom preferences path instead of default"s },
    { OPTION_LESSCPUTHREADS, "LessCPUthreads"s, "Limit the amount of parallel execution"s },
+   { OPTION_UNATTENDED, "Unattended"s, "Suppress all modal dialogs, route errors to log files, and exit non-zero on error"s },
+   { OPTION_NODIALOGS, "NoDialogs"s, "Alias for -Unattended"s },
+   { OPTION_SMOKETEST, "SmokeTest"s, "[seconds]  Run table in unattended mode for <seconds> (1-300), then exit 0 on success or 1 on error"s },
+   { OPTION_SCREENSHOT, "Screenshot"s, "[path.png]  Capture a rendered playfield PNG screenshot (works with -SmokeTest and -Play)"s },
 };
 
 std::filesystem::path CommandLineProcessor::GetPathFromArg(const string& arg)
@@ -792,7 +848,52 @@ string CommandLineProcessor::GetCommandLineHelp()
    return ss.str();
 }
 
-void CommandLineProcessor::OnCommandLineError(const string& title, const string& message) { ShowMessage(MsgSeverity::Error, message, title); }
+void CommandLineProcessor::OnCommandLineError(const string& title, const string& message)
+{
+   if (IsUnattendedMode())
+      std::cerr << (title.empty() ? "Error"s : title) << ": " << message << std::endl;
+   ShowMessage(MsgSeverity::Error, message, title);
+}
+
+CommandLineProcessor::EarlyOptions CommandLineProcessor::PreParseEarlyOptions()
+{
+#ifndef __STANDALONE__
+   int nArgs;
+   const string commandLine = MakeString(GetCommandLineW()); // UTF-8 like all strings (the narrow command line is in the ANSI code page)
+   const char** szArglist = CommandLineToArgvA(commandLine.c_str(), &nArgs);
+   const EarlyOptions opts = PreParseEarlyOptions(nArgs, szArglist);
+   free(szArglist);
+   return opts;
+#else
+   return PreParseEarlyOptions(g_argc, g_argv);
+#endif
+}
+
+CommandLineProcessor::EarlyOptions CommandLineProcessor::PreParseEarlyOptions(int nArgs, const char* szArglist[])
+{
+   EarlyOptions opts;
+   for (int i = 1; i < nArgs; ++i)
+   {
+      const char* const arg = szArglist[i];
+      if (StrCompareNoCase(arg, "-Unattended"s) || StrCompareNoCase(arg, "/Unattended"s)
+         || StrCompareNoCase(arg, "-NoDialogs"s) || StrCompareNoCase(arg, "/NoDialogs"s)
+         || StrCompareNoCase(arg, "-SmokeTest"s) || StrCompareNoCase(arg, "/SmokeTest"s))
+      {
+         opts.unattended = true;
+      }
+      else if (StrCompareNoCase(arg, "-PrefPath"s) || StrCompareNoCase(arg, "/PrefPath"s))
+      {
+         if (i + 1 < nArgs)
+         {
+            opts.prefPath = GetPathFromArg(szArglist[i + 1]);
+            ++i;
+         }
+      }
+   }
+   if (opts.unattended)
+      SetUnattendedMode(true);
+   return opts;
+}
 
 void CommandLineProcessor::ProcessCommandLine()
 {
@@ -809,17 +910,21 @@ void CommandLineProcessor::ProcessCommandLine()
 
 void CommandLineProcessor::ProcessCommandLine(int nArgs, const char* szArglist[])
 {
+   PreParseEarlyOptions(nArgs, szArglist);
    g_app->SetCommandLineCustomSettingsFileName(""s);
 
    const auto findOption = [](const char* arg)
    {
       for (size_t i2 = 0; i2 < std::size(options); ++i2)
          if (StrCompareNoCase(arg, '-' + options[i2].arg) || StrCompareNoCase(arg, '/' + options[i2].arg))
-            return static_cast<option_names>(i2);
+            return options[i2].name;
       return option_names::OPTION_INVALID;
    };
 
    std::filesystem::path tableIniFileName;
+   std::filesystem::path screenshotPath;
+   string bareTableArg;
+   float smokeTestSeconds = 0.f;
    bool disablePauseMenu = false;
    std::vector<std::unique_ptr<AppCommand>> commands;
    for (int i = 1; i < nArgs; ++i) // skip szArglist[0], contains executable name
@@ -848,9 +953,14 @@ void CommandLineProcessor::ProcessCommandLine(int nArgs, const char* szArglist[]
             i++;
             break;
          }
-         // ignore stuff (directories) that is passed in via frontends (not considered as invalid)
-         if ((szArglist[i][0] != '-') && (szArglist[i][0] != '/'))
+         // ignore stuff (directories) that is passed in via frontends (not considered as invalid),
+         // but keep the first positional argument so '-SmokeTest 5 <table>' works without '-Play'
+         if ((szArglist[i][0] != '-') && (szArglist[i][0] != '/' || FileExists(GetPathFromArg(szArglist[i]))))
+         {
+            if (bareTableArg.empty())
+               bareTableArg = szArglist[i];
             break;
+         }
          // Really an invalid parameter, show help and exit
          OnCommandLineError("Visual Pinball Usage"s, "Invalid Parameter "s + szArglist[i] + "\n\nValid Parameters are:\n\n" + GetCommandLineHelp());
          exit(1);
@@ -1153,15 +1263,82 @@ void CommandLineProcessor::ProcessCommandLine(int nArgs, const char* szArglist[]
          i++;
          break;
 
+      case OPTION_UNATTENDED:
+      case OPTION_NODIALOGS:
+         SetUnattendedMode(true);
+         break;
+
+      case OPTION_SMOKETEST:
+      {
+         if (i + 1 >= nArgs)
+         {
+            OnCommandLineError("Command Line Error"s, "Option '"s + szArglist[i] + "' must be followed by a positive duration in seconds (e.g. -SmokeTest 5)");
+            exit(1);
+         }
+         float seconds = 0.f;
+         if (!try_parse_float(szArglist[i + 1], seconds) || !std::isfinite(seconds) || seconds <= 0.f)
+         {
+            OnCommandLineError("Command Line Error"s, "Invalid duration '"s + szArglist[i + 1] + "' for option '" + szArglist[i] + "': expected a positive number of seconds");
+            exit(1);
+         }
+         if (seconds < 1.f)
+         {
+            PLOGW << "SmokeTest duration " << seconds << "s clamped to minimum 1.0s";
+            seconds = 1.f;
+         }
+         else if (seconds > 300.f)
+         {
+            PLOGW << "SmokeTest duration " << seconds << "s clamped to maximum 300.0s";
+            seconds = 300.f;
+         }
+         smokeTestSeconds = seconds;
+         disablePauseMenu = true;
+         SetUnattendedMode(true);
+         i++;
+         break;
+      }
+
+      case OPTION_SCREENSHOT:
+         if (i + 1 >= nArgs)
+         {
+            OnCommandLineError("Command Line Error"s, "Option '"s + szArglist[i] + "' must be followed by an output PNG file path");
+            exit(1);
+         }
+         screenshotPath = GetPathFromArg(szArglist[i + 1]);
+         i++;
+         break;
+
       default:
          assert(false);
          break;
       }
    }
 
+   // Support positional table path alongside -SmokeTest, -Screenshot, or -Unattended (e.g. -SmokeTest 5 table.vpx)
+   if (commands.empty() && !bareTableArg.empty() && (smokeTestSeconds > 0.f || !screenshotPath.empty() || IsUnattendedMode()))
+   {
+      const std::filesystem::path filename = GetPathFromArg(bareTableArg);
+      if (!std::filesystem::exists(filename))
+      {
+         OnCommandLineError("Command Line Error"s, "Table file '" + PathToUTF8(filename) + "' was not found");
+         exit(1);
+      }
+      if (!IsTableFile(filename))
+      {
+         OnCommandLineError("Command Line Error"s, '\'' + PathToUTF8(filename) + "' is not a Visual Pinball table (.vpx/.vpz)");
+         exit(1);
+      }
+      commands.push_back(std::make_unique<PlayTableCommand>(filename));
+   }
+
    if (commands.size() > 1)
    {
       OnCommandLineError("Command Line Error"s, "Multiple command options specified. Please specify only one");
+      exit(1);
+   }
+   if (commands.empty() && smokeTestSeconds > 0.f)
+   {
+      OnCommandLineError("Command Line Error"s, "Option '-SmokeTest' requires a table file (e.g. -SmokeTest 5 -Play <table.vpx>)"s);
       exit(1);
    }
    // Without an explicit command, start the frontend
@@ -1172,6 +1349,29 @@ void CommandLineProcessor::ProcessCommandLine(int nArgs, const char* szArglist[]
    if (disablePauseMenu)
       if (auto playCmd = dynamic_cast<PlayTableCommand*>(m_command.get()); playCmd)
          playCmd->m_disablePauseMenu = true;
+
+   if (smokeTestSeconds > 0.f)
+   {
+      auto playCmd = dynamic_cast<PlayTableCommand*>(m_command.get());
+      if (playCmd == nullptr)
+      {
+         OnCommandLineError("Command Line Error"s, "Option '-SmokeTest' can only be used when playing a table"s);
+         exit(1);
+      }
+      playCmd->m_smokeTestSeconds = smokeTestSeconds;
+      playCmd->m_disablePauseMenu = true;
+   }
+
+   if (!screenshotPath.empty())
+   {
+      auto playCmd = dynamic_cast<PlayTableCommand*>(m_command.get());
+      if (playCmd == nullptr)
+      {
+         OnCommandLineError("Command Line Error"s, "Option '-Screenshot' can only be used with -Play or -SmokeTest"s);
+         exit(1);
+      }
+      playCmd->m_screenshotPath = screenshotPath;
+   }
 
    if (!tableIniFileName.empty())
    {

@@ -31,7 +31,7 @@ public:
 
 protected:
    explicit TableBasedCommand(const std::filesystem::path& tableFilename);
-   CComObject<PinTable>* LoadTable();
+   CComObject<PinTable>* LoadTable(HRESULT* outHr = nullptr);
 
    std::filesystem::path m_tableIniFileName;
    std::filesystem::path m_tableFilename;
@@ -59,8 +59,14 @@ public:
    explicit PlayTableCommand(const std::filesystem::path& tableFilename);
    ~PlayTableCommand() override = default;
    void Execute() override;
+   int GetExitCode() const override { return m_exitCode; }
 
    bool m_disablePauseMenu = false; // Legacy -Minimized: disables the debugger (escape always exits)
+   float m_smokeTestSeconds = 0.f;  // > 0 when -SmokeTest <seconds> is active
+   std::filesystem::path m_screenshotPath; // Optional -Screenshot <out.png>
+
+private:
+   int m_exitCode = 0;
 };
 
 class AuditTableCommand : public TableBasedCommand
@@ -153,7 +159,17 @@ private:
 class CommandLineProcessor
 {
 public:
+   struct EarlyOptions
+   {
+      bool unattended = false;
+      std::filesystem::path prefPath;
+   };
+
    CommandLineProcessor() = default;
+
+   // Pre-scan command line for -Unattended/-NoDialogs/-SmokeTest and -PrefPath before UI sinks or logs are initialized
+   static EarlyOptions PreParseEarlyOptions();
+   static EarlyOptions PreParseEarlyOptions(int nArgs, const char* szArglist[]);
 
    // Apply command line parameters to the app, and prepare the command to execute (if any)
    void ProcessCommandLine();

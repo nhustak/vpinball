@@ -1498,6 +1498,7 @@ HRESULT PinTable::LoadGameFromFilename(const std::filesystem::path &filename, VP
    PLOGI << "LoadGameFromFilename " + PathToUTF8(filename); // For profiling
 
    m_filename = filename;
+   Logger::SetActiveTable(filename);
 
    // Load user custom settings before actually loading the table for settings applying during load
    if (const std::filesystem::path iniPath = GetSettingsFileName(); !iniPath.empty())
@@ -2064,13 +2065,13 @@ void PinTable::FinalizeLoadedParts(vector<IEditable *> &parts)
    for (size_t i = 0; i < m_vsound.size(); i++)
       if (m_vsound[i] == nullptr)
       {
-         PLOGE << "Failed to load table sound at index" << i;
+         PLOGE << "Failed to load table sound at index " << i;
       }
    std::erase(m_vsound, nullptr);
    for (size_t i = 0; i < m_vimage.size(); i++)
       if (m_vimage[i] == nullptr)
       {
-         PLOGE << "Failed to load table image at index" << i;
+         PLOGE << "Failed to load table image at index " << i;
       }
    std::erase(m_vimage, nullptr);
    if (!m_vsound.empty())

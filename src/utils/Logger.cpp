@@ -137,6 +137,23 @@ public:
          ss << PLOG_NSTR('[') << record.getTid() << PLOG_NSTR("] ");
       #endif
       ss << PLOG_NSTR('[') << record.getFunc() << PLOG_NSTR('@') << record.getLine() << PLOG_NSTR("] ");
+      if (record.getSeverity() == plog::fatal || record.getSeverity() == plog::error || record.getSeverity() == plog::warning)
+      {
+         const std::string tableName = Logger::GetActiveTable();
+         if (!tableName.empty())
+         {
+            const std::string raw = record.getMessage() ? record.getMessage() : "";
+            const std::string tablePrefix = "[Table: " + tableName + "] ";
+            const std::string bracketPrefix = '[' + tableName + "] ";
+            if (raw.starts_with(tablePrefix))
+               ss << raw << PLOG_NSTR('\n');
+            else if (raw.starts_with(bracketPrefix))
+               ss << tablePrefix << raw.substr(bracketPrefix.size()) << PLOG_NSTR('\n');
+            else
+               ss << tablePrefix << raw << PLOG_NSTR('\n');
+            return ss.str();
+         }
+      }
       ss << record.getMessage() << PLOG_NSTR('\n');
 
       return ss.str();
@@ -154,6 +171,7 @@ constexpr size_t kRecentDedupCapacity = 8;
 constexpr auto kRecentDedupWindow = std::chrono::milliseconds(500);
 
 std::atomic<bool> s_enableGeneralLog { false };
+std::atomic<uint64_t> s_sessionErrorCount { 0 };
 std::mutex s_activeTableMutex;
 std::string s_activeTable;
 std::filesystem::path s_errorLogPath;
@@ -190,6 +208,9 @@ std::string StripRedundantTablePrefix(const std::string& message, const std::str
 {
    if (tableName.empty())
       return message;
+   const std::string tablePrefix = "[Table: " + tableName + "] ";
+   if (message.starts_with(tablePrefix))
+      return message.substr(tablePrefix.size());
    const std::string prefix = '[' + tableName + "] ";
    if (message.starts_with(prefix))
       return message.substr(prefix.size());
@@ -270,6 +291,7 @@ public:
       if (severity != plog::error && severity != plog::fatal)
          return;
 
+      s_sessionErrorCount.fetch_add(1, std::memory_order_relaxed);
       m_fileAppender.write(record);
 
       tm t;
@@ -515,6 +537,10 @@ void Logger::SetupLogger(const bool enable)
 
 void Logger::Init()
 {
+   static bool initialized = false;
+   if (initialized)
+      return;
+   initialized = true;
    plog::init<PLOG_DEFAULT_INSTANCE_ID>();
    plog::init<PLOG_NO_DBG_OUT_INSTANCE_ID>(); // Logger that does not show in the debug window to avoid duplicated messages
 }
@@ -557,6 +583,11 @@ std::vector<Logger::ErrorEntry> Logger::GetRecentErrors()
 size_t Logger::GetRecentErrorCount()
 {
    return s_errorLogAppender ? s_errorLogAppender->GetEntryCount() : 0;
+}
+
+uint64_t Logger::GetErrorCount()
+{
+   return s_sessionErrorCount.load(std::memory_order_relaxed);
 }
 
 uint64_t Logger::GetErrorLogRevision()

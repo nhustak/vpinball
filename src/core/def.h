@@ -285,6 +285,11 @@ private:
 void ShowMessage(MsgSeverity severity, const string& message, const string& title = string());
 void ShowFatalError(const string& message);
 
+// Unattended mode (-Unattended / -NoDialogs / -SmokeTest): suppresses all blocking modal dialogs,
+// routing messages to the log only and answering confirmation prompts with their fallback value.
+void SetUnattendedMode(bool enabled);
+bool IsUnattendedMode();
+
 // Asks the user a yes/no question through the installed message sink, returning 'fallback'
 // when no sink is installed (tests, command line tools, early initialization).
 bool AskUser(const string& question, const string& title = "Visual Pinball"s, bool fallback = false);

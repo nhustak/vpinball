@@ -146,4 +146,73 @@ TEST_CASE("AppCommands")
       REQUIRE(cmdLine.m_command != nullptr);
       CHECK(dynamic_cast<CaptureAttractCommand*>(cmdLine.m_command.get()) != nullptr);
    }
+
+   SUBCASE("unattended and nodialogs flags enable unattended mode")
+   {
+      SetUnattendedMode(false);
+      const char* args[] = { "vpx", "-Unattended" };
+      const auto early = CommandLineProcessor::PreParseEarlyOptions(2, args);
+      CHECK(early.unattended);
+      CHECK(IsUnattendedMode());
+
+      SetUnattendedMode(false);
+      const char* argsAlias[] = { "vpx", "-NoDialogs" };
+      const auto earlyAlias = CommandLineProcessor::PreParseEarlyOptions(2, argsAlias);
+      CHECK(earlyAlias.unattended);
+      CHECK(IsUnattendedMode());
+      SetUnattendedMode(false);
+   }
+
+   SUBCASE("smoketest with play and screenshot")
+   {
+      SetUnattendedMode(false);
+      const string tablePath = PathToUTF8(GetAssetPath() / "test000-default-table.vpx");
+      const string shotPath = PathToUTF8(GetTestTmpDir() / "smoke" / "playfield.png");
+      CommandLineProcessor cmdLine;
+      const char* args[] = { "vpx", "-SmokeTest", "5", "-Screenshot", shotPath.c_str(), "-Play", tablePath.c_str() };
+      cmdLine.ProcessCommandLine(7, args);
+      const auto* play = dynamic_cast<PlayTableCommand*>(cmdLine.m_command.get());
+      REQUIRE(play != nullptr);
+      CHECK(play->m_disablePauseMenu);
+      CHECK(play->m_smokeTestSeconds == doctest::Approx(5.f));
+      CHECK(play->m_screenshotPath == std::filesystem::weakly_canonical(std::filesystem::absolute(PathFromUTF8(shotPath))));
+      CHECK(IsUnattendedMode());
+      SetUnattendedMode(false);
+   }
+
+   SUBCASE("smoketest with positional table and duration clamping")
+   {
+      SetUnattendedMode(false);
+      const string tablePath = PathToUTF8(GetAssetPath() / "test000-default-table.vpx");
+      CommandLineProcessor cmdLineLow;
+      const char* argsLow[] = { "vpx", "-SmokeTest", "0.2", tablePath.c_str() };
+      cmdLineLow.ProcessCommandLine(4, argsLow);
+      const auto* playLow = dynamic_cast<PlayTableCommand*>(cmdLineLow.m_command.get());
+      REQUIRE(playLow != nullptr);
+      CHECK(playLow->m_smokeTestSeconds == doctest::Approx(1.f));
+      CHECK(playLow->m_disablePauseMenu);
+
+      CommandLineProcessor cmdLineHigh;
+      const char* argsHigh[] = { "vpx", tablePath.c_str(), "-SmokeTest", "999" };
+      cmdLineHigh.ProcessCommandLine(4, argsHigh);
+      const auto* playHigh = dynamic_cast<PlayTableCommand*>(cmdLineHigh.m_command.get());
+      REQUIRE(playHigh != nullptr);
+      CHECK(playHigh->m_smokeTestSeconds == doctest::Approx(300.f));
+      SetUnattendedMode(false);
+   }
+
+   SUBCASE("screenshot works with play without smoketest")
+   {
+      SetUnattendedMode(false);
+      const string tablePath = PathToUTF8(GetAssetPath() / "test000-default-table.vpx");
+      const string shotPath = PathToUTF8(GetTestTmpDir() / "play-shot.png");
+      CommandLineProcessor cmdLine;
+      const char* args[] = { "vpx", "-Play", tablePath.c_str(), "-Screenshot", shotPath.c_str() };
+      cmdLine.ProcessCommandLine(5, args);
+      const auto* play = dynamic_cast<PlayTableCommand*>(cmdLine.m_command.get());
+      REQUIRE(play != nullptr);
+      CHECK(play->m_smokeTestSeconds == doctest::Approx(0.f));
+      CHECK(play->m_screenshotPath == std::filesystem::weakly_canonical(std::filesystem::absolute(PathFromUTF8(shotPath))));
+      CHECK_FALSE(IsUnattendedMode());
+   }
 }

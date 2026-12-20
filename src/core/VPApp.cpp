@@ -347,7 +347,7 @@ void VPApp::InitInstance(bool isPlay)
    libwinevbs_init(&callbacks);
 #endif
 
-   Logger::SetupLogger(g_settingsService.GetAppSettings().GetGlobal_EnableLog());
+   Logger::SetupLogger(g_settingsService.GetAppSettings().GetGlobal_EnableLog() || IsUnattendedMode());
    if (isPlay && g_settingsService.GetAppSettings().GetGlobal_ResetLogOnPlay())
       Logger::Truncate();
 

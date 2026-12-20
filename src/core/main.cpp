@@ -245,14 +245,18 @@ extern "C" int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, 
 
    Logger::Init();
 
+   const CommandLineProcessor::EarlyOptions earlyOpts = CommandLineProcessor::PreParseEarlyOptions();
+
 #ifndef __STANDALONE__
    // Default message sink for the whole application lifetime: report user messages through
    // plain Win32 message boxes. UI contexts (Win32 editor, player) install their own sinks.
+   // In unattended mode (-Unattended / -NoDialogs / -SmokeTest), keep the sink uninstalled so
+   // no blocking Win32 MessageBox can ever appear.
    Win32DialogSink win32DialogSink;
-   ScopedUserMessageSink scopedMessageSink(&win32DialogSink);
+   ScopedUserMessageSink scopedMessageSink(earlyOpts.unattended ? nullptr : &win32DialogSink);
 #endif
 
-   const auto run = []() -> int
+   const auto run = [&earlyOpts]() -> int
    {
       #if defined(ENABLE_OPENGL) && !defined(__STANDALONE__)
       s_OriginalNVidiaThreadOptimization = GetNVIDIAThreadOptimization();
@@ -264,6 +268,19 @@ extern "C" int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, 
       #endif
 
       VPApp theApp;
+      if (!earlyOpts.prefPath.empty())
+      {
+         if (!DirExists(earlyOpts.prefPath))
+         {
+            std::error_code ec;
+            std::filesystem::create_directories(earlyOpts.prefPath, ec);
+         }
+         if (DirExists(earlyOpts.prefPath))
+            theApp.m_fileLocator.SetPrefPath(earlyOpts.prefPath);
+      }
+      if (earlyOpts.unattended)
+         Logger::SetupLogger(true);
+
       CommandLineProcessor cmdLine;
       cmdLine.ProcessCommandLine();
       theApp.InitInstance(dynamic_cast<PlayTableCommand*>(cmdLine.m_command.get()) != nullptr || dynamic_cast<FrontendCommand*>(cmdLine.m_command.get()) != nullptr);

@@ -531,8 +531,13 @@ bool IsOnWine()
 }
 
 static std::atomic<UserMessageSink*> s_userMessageSink = nullptr;
+static std::atomic<bool> s_unattendedMode = false;
 
 UserMessageSink* SetUserMessageSink(UserMessageSink* const sink) { return s_userMessageSink.exchange(sink); }
+
+void SetUnattendedMode(const bool enabled) { s_unattendedMode.store(enabled, std::memory_order_relaxed); }
+
+bool IsUnattendedMode() { return s_unattendedMode.load(std::memory_order_relaxed); }
 
 void ShowMessage(const MsgSeverity severity, const string& message, const string& title)
 {
@@ -543,6 +548,8 @@ void ShowMessage(const MsgSeverity severity, const string& message, const string
    case MsgSeverity::Error:
    case MsgSeverity::Fatal: PLOGE << message; break;
    }
+   if (IsUnattendedMode())
+      return;
    UserMessageSink* const sink = s_userMessageSink.load();
    if (sink)
       sink->Notify(severity, title.empty() ? ((severity == MsgSeverity::Error || severity == MsgSeverity::Fatal) ? "Visual Pinball Error"s : "Visual Pinball"s) : title, message);
@@ -554,6 +561,11 @@ void ShowFatalError(const string& message) { ShowMessage(MsgSeverity::Fatal, mes
 
 bool AskUser(const string& question, const string& title, const bool fallback)
 {
+   if (IsUnattendedMode())
+   {
+      PLOGI << "User question '" << question << "' answered with fallback (" << (fallback ? "yes" : "no") << ") in unattended mode";
+      return fallback;
+   }
    UserMessageSink* const sink = s_userMessageSink.load();
    if (sink == nullptr)
    {
