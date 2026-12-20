@@ -588,8 +588,9 @@ void InGameUI::HandlePageInput()
 
    InputManager &input = m_player->m_pininput;
 
-   // Standard keyboard navigation works alongside flipper/cabinet controls whenever the key is not
-   // already bound to a UI-active action (gameplay-only bindings like Space -> CenterNudge do not block it)
+   // Standard keyboard navigation works alongside flipper/cabinet controls.
+   // Arrow keys and modifier tab-switching chords (Shift+Left/Right, Ctrl+Tab, Ctrl+Shift+Tab)
+   // are ALWAYS read directly from ImGui so default UIUp/UIDown/UILeft/UIRight bindings never block them.
    const auto fallbackKeyDown = [this](const ImGuiKey key, const SDL_Scancode scancode)
    {
       if (!ImGui::IsKeyDown(key))
@@ -601,11 +602,11 @@ void InGameUI::HandlePageInput()
    InGameUIPage *const activePage = GetActivePage();
    const KeyboardNav::NavContext navCtx { false, false, activePage != nullptr && activePage->HasQuickFilter() };
 
-   const bool upArrowDown = fallbackKeyDown(ImGuiKey_UpArrow, SDL_SCANCODE_UP);
-   const bool downArrowDown = fallbackKeyDown(ImGuiKey_DownArrow, SDL_SCANCODE_DOWN);
-   const bool leftArrowDown = fallbackKeyDown(ImGuiKey_LeftArrow, SDL_SCANCODE_LEFT);
-   const bool rightArrowDown = fallbackKeyDown(ImGuiKey_RightArrow, SDL_SCANCODE_RIGHT);
-   const bool tabDown = fallbackKeyDown(ImGuiKey_Tab, SDL_SCANCODE_TAB);
+   const bool upArrowDown = ImGui::IsKeyDown(ImGuiKey_UpArrow) && KeyboardNav::ShouldUseDirectKeyboardNavKey(KeyboardNav::NavKey::Up, mods, false);
+   const bool downArrowDown = ImGui::IsKeyDown(ImGuiKey_DownArrow) && KeyboardNav::ShouldUseDirectKeyboardNavKey(KeyboardNav::NavKey::Down, mods, false);
+   const bool leftArrowDown = ImGui::IsKeyDown(ImGuiKey_LeftArrow) && KeyboardNav::ShouldUseDirectKeyboardNavKey(KeyboardNav::NavKey::Left, mods, false);
+   const bool rightArrowDown = ImGui::IsKeyDown(ImGuiKey_RightArrow) && KeyboardNav::ShouldUseDirectKeyboardNavKey(KeyboardNav::NavKey::Right, mods, false);
+   const bool tabDown = ImGui::IsKeyDown(ImGuiKey_Tab) && KeyboardNav::ShouldUseDirectKeyboardNavKey(KeyboardNav::NavKey::Tab, mods, IsKeyBoundToUIActiveAction(SDL_SCANCODE_TAB));
    const bool enterDown = ImGui::IsKeyDown(ImGuiKey_Enter) || ImGui::IsKeyDown(ImGuiKey_KeypadEnter);
    const bool spaceDown = fallbackKeyDown(ImGuiKey_Space, SDL_SCANCODE_SPACE);
    const bool escapeDown = fallbackKeyDown(ImGuiKey_Escape, SDL_SCANCODE_ESCAPE);
@@ -694,10 +695,31 @@ void InGameUI::HandlePageInput()
       m_useFlipperNav |= page->IsFlipperNavNeeded();
 
    // Handle continuous press navigation
+   const auto isNonArrowActionPressed = [&input](unsigned int actionId)
+   {
+      const auto &actions = input.GetInputActions();
+      if (actionId >= actions.size() || !actions[actionId]->IsPressed())
+         return false;
+      const uint16_t kbDev = input.GetKeyboardDeviceId();
+      return std::ranges::any_of(actions[actionId]->GetBindings(),
+         [kbDev](const InputAction::Binding &b)
+         {
+            if (b.suppressed || b.buttons.empty() || !std::ranges::all_of(b.buttons, [](const ButtonMapping &m) { return m.IsPressed(); }))
+               return false;
+            if (b.buttons.size() == 1 && b.buttons[0].GetDeviceId() == kbDev)
+            {
+               const uint16_t key = b.buttons[0].GetAxisOrButtonId();
+               if (key == static_cast<uint16_t>(SDL_SCANCODE_UP) || key == static_cast<uint16_t>(SDL_SCANCODE_DOWN)
+                  || key == static_cast<uint16_t>(SDL_SCANCODE_LEFT) || key == static_cast<uint16_t>(SDL_SCANCODE_RIGHT))
+                  return false;
+            }
+            return true;
+         });
+   };
    const uint32_t flipperNavRepeat = KeyboardNav::GetRepeatDelayMs(m_flipperNavRepeatCount);
-   const bool cabinetPrev = input.IsPressed(input.GetUIUpActionId())
+   const bool cabinetPrev = isNonArrowActionPressed(input.GetUIUpActionId())
       || (input.IsPressed(input.GetLeftMagnaActionId()) && (!m_leftMagnaModGuard.active || m_leftMagnaModGuard.IsContinuousHoldActive()));
-   const bool cabinetNext = input.IsPressed(input.GetUIDownActionId())
+   const bool cabinetNext = isNonArrowActionPressed(input.GetUIDownActionId())
       || (input.IsPressed(input.GetRightMagnaActionId()) && (!m_rightMagnaModGuard.active || m_rightMagnaModGuard.IsContinuousHoldActive()));
    const bool prevPressed = cabinetPrev || (upArrowDown && !mods.shift && !mods.ctrl && !mods.alt);
    const bool nextPressed = cabinetNext || (downArrowDown && !mods.shift && !mods.ctrl && !mods.alt);
@@ -718,9 +740,9 @@ void InGameUI::HandlePageInput()
 
    // Handle continuous press item adjustment, applying remaining adjustment on release.
    // Never fire continuous adjust on the same frame as an initial keyboard press, or on discrete controls / modifier chords.
-   const bool cabinetLeft = input.IsPressed(input.GetUILeftActionId())
+   const bool cabinetLeft = isNonArrowActionPressed(input.GetUILeftActionId())
       || (input.IsPressed(input.GetLeftFlipperActionId()) && (!m_leftFlipperModGuard.active || m_leftFlipperModGuard.IsContinuousHoldActive()));
-   const bool cabinetRight = input.IsPressed(input.GetUIRightActionId())
+   const bool cabinetRight = isNonArrowActionPressed(input.GetUIRightActionId())
       || (input.IsPressed(input.GetRightFlipperActionId()) && (!m_rightFlipperModGuard.active || m_rightFlipperModGuard.IsContinuousHoldActive()));
    if (!leftArrowDown && !rightArrowDown)
       m_keyboardContinuousAdjustAllowed = false;

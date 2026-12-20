@@ -238,12 +238,19 @@ struct ArrowAdjustPolicy
    bool allowInitialAdjust = false;
    bool allowContinuousAdjust = false;
    bool stepHorizontalFooter = false;
+   bool moveToSideRail = false;
 };
 
 // Defines what keyboard Left/Right Arrow may do on a focused PageItems control.
 // Runnable items (e.g. "Play" on FrontendTablePage) NEVER execute on Left/Right Arrow,
-// and discrete controls never run continuous-hold adjustment.
+// non-adjustable items move focus to the left SideRail on Left Arrow, and discrete controls
+// never run continuous-hold adjustment.
 ArrowAdjustPolicy EvaluateKeyboardArrowOnPageItem(PageItemKind kind, int direction);
+
+// Returns whether a keyboard key should route directly through InGameUI's unified keyboard navigation.
+// Standard arrow keys and modifier tab-switching chords are NEVER suppressed by UIUp/UIDown/UILeft/UIRight
+// bindings because InGameUI handles them directly with unified 3-pane spatial navigation.
+bool ShouldUseDirectKeyboardNavKey(NavKey key, KeyModifiers mods, bool isBoundToNonArrowUIAction);
 
 // Focus stack preserving each page/modal's navigation state across push/pop transitions.
 struct FocusFrame

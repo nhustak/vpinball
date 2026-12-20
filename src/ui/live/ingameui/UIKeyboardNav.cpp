@@ -72,6 +72,17 @@ TextInputKeyResult EvaluateTextInputKey(NavKey key, bool hasText)
 
 bool ShouldSuppressFallbackKey(bool isBoundToUIActiveAction) { return isBoundToUIActiveAction; }
 
+bool ShouldUseDirectKeyboardNavKey(NavKey key, KeyModifiers mods, bool isBoundToNonArrowUIAction)
+{
+   // Modifier tab-switching chords (Shift+Left/Right, Ctrl+Tab, Ctrl+Shift+Tab) and all 4 arrow keys
+   // ALWAYS route through InGameUI's unified keyboard navigation regardless of UIUp/UIDown/UILeft/UIRight bindings.
+   if (key == NavKey::Up || key == NavKey::Down || key == NavKey::Left || key == NavKey::Right)
+      return true;
+   if (key == NavKey::Tab && (mods.ctrl || mods.shift))
+      return true;
+   return !isBoundToNonArrowUIAction;
+}
+
 uint32_t GetRepeatDelayMs(int repeatCount)
 {
    if (repeatCount <= 0)
@@ -582,17 +593,17 @@ ArrowAdjustPolicy EvaluateKeyboardArrowOnPageItem(PageItemKind kind, int directi
    switch (kind)
    {
    case PageItemKind::PropertySlider:
-   case PageItemKind::Markdown: return { true, true, false };
+   case PageItemKind::Markdown: return { true, true, false, false };
    case PageItemKind::PropertyEnum:
-   case PageItemKind::PropertyBool: return { true, false, false };
-   case PageItemKind::Navigation: return { direction > 0, false, false };
-   case PageItemKind::FooterAction: return { false, false, true };
+   case PageItemKind::PropertyBool: return { true, false, false, false };
+   case PageItemKind::Navigation: return { direction > 0, false, false, direction < 0 };
+   case PageItemKind::FooterAction: return { false, false, true, false };
    case PageItemKind::Runnable:
    case PageItemKind::ActionInputMapping:
    case PageItemKind::PropertyString:
    case PageItemKind::Label:
    case PageItemKind::Back:
-   default: return { false, false, false };
+   default: return { false, false, false, direction < 0 };
    }
 }
 

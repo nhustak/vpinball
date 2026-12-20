@@ -679,16 +679,16 @@ void InGameUIDesktopRenderer::RenderPages(const vector<InGameUIPage*>& pages, fl
          }
          else if (m_navLevel == NavLevel::SideRail)
          {
-            hints.push_back({ "Up/Down/Tab"s, navVerb });
-            hints.push_back({ "Enter/Right"s, selVerb });
+            hints.push_back({ "Up/Down"s, navVerb });
+            hints.push_back({ "Right/Enter"s, "Controls" });
             if (categoryCount >= 2)
                hints.push_back({ "Ctrl+Tab / Shift+L/R"s, "Tabs", true });
-            hints.push_back({ "Esc/Left"s, "Top Bar" });
+            hints.push_back({ "Up/Esc"s, "Top Bar" });
          }
          else
          {
-            hints.push_back({ "Up/Down/Tab"s, navVerb });
-            hints.push_back({ "Left/Right"s, "Adjust / Buttons" });
+            hints.push_back({ "Up/Down"s, navVerb });
+            hints.push_back({ "Left/Right"s, m_navRailRows.empty() ? "Adjust / Buttons" : "Sidebar / Adjust" });
             hints.push_back({ "Enter/Space"s, "Activate" });
             if (categoryCount >= 2)
                hints.push_back({ "Ctrl+Tab / Shift+L/R"s, "Tabs", true });
@@ -850,6 +850,21 @@ void InGameUIDesktopRenderer::ActivateFocusedTab()
       }
 }
 
+void InGameUIDesktopRenderer::SelectFocusedTabPreview()
+{
+   if (m_navTabIndex < 0 || m_navTabIndex >= (int)m_navTabs.size())
+      return;
+   const TabNav& tab = m_navTabs[m_navTabIndex];
+   // Only switch category tabs live on Left/Right; BACK and QUIT stay highlighted until Enter/Space
+   if (!tab.isCategory || tab.group == m_selectedGroup || !tab.activate)
+      return;
+   tab.activate();
+   const auto& history = m_inGameUI.GetNavigationHistory();
+   m_lastNavPath = history.empty() ? ""s : history.back();
+   m_navRailIndex = -1;
+   m_navLevel = NavLevel::TopTabs;
+}
+
 void InGameUIDesktopRenderer::ActivateFocusedRailRow()
 {
    if (m_navRailIndex < 0 || m_navRailIndex >= (int)m_navRailRows.size())
@@ -870,6 +885,22 @@ void InGameUIDesktopRenderer::ActivateFocusedRailRow()
       active->SelectItem(-1);
       EnsureNavSelection(*active, 1);
    }
+}
+
+void InGameUIDesktopRenderer::SelectFocusedRailPreview()
+{
+   if (m_navRailIndex < 0 || m_navRailIndex >= (int)m_navRailRows.size())
+      return;
+   const RailNav row = m_navRailRows[m_navRailIndex];
+   if (row.isBack)
+      return;
+   if (row.activate)
+      row.activate();
+   else if (!row.path.empty())
+      m_inGameUI.NavigateTo(row.path);
+   const auto& history = m_inGameUI.GetNavigationHistory();
+   m_lastNavPath = history.empty() ? ""s : history.back();
+   m_navLevel = NavLevel::SideRail;
 }
 
 // Whether the page has at least one item taking part in the flipper-nav item
@@ -937,12 +968,18 @@ bool InGameUIDesktopRenderer::NavStep(InGameUIPage* page, int direction)
       {
          const int nextTab = KeyboardNav::StepActivatableTabIndex(BuildActivatableTabMask(), m_navTabIndex, direction, true);
          if (nextTab >= 0)
+         {
             m_navTabIndex = nextTab;
+            SelectFocusedTabPreview();
+         }
       }
       break;
    case NavLevel::SideRail:
       if (!m_navRailRows.empty())
+      {
          m_navRailIndex = (m_navRailIndex + direction + (int)m_navRailRows.size()) % (int)m_navRailRows.size();
+         SelectFocusedRailPreview();
+      }
       break;
    case NavLevel::PageItems:
       if (page != nullptr)
@@ -1184,7 +1221,10 @@ bool InGameUIDesktopRenderer::OnUIKeyboardAdjust(InGameUIPage* page, float direc
          {
             const int nextTab = KeyboardNav::StepActivatableTabIndex(BuildActivatableTabMask(), m_navTabIndex, direction < 0.f ? -1 : 1, true);
             if (nextTab >= 0)
+            {
                m_navTabIndex = nextTab;
+               SelectFocusedTabPreview();
+            }
          }
          break;
       case NavLevel::SideRail:
@@ -1220,6 +1260,14 @@ bool InGameUIDesktopRenderer::OnUIKeyboardAdjust(InGameUIPage* page, float direc
                const int nextIdx = KeyboardNav::StepHorizontalGroupIndex(descs, sel, direction < 0.f ? -1 : 1, false);
                if (nextIdx >= 0 && nextIdx != sel)
                   page->SelectItem(nextIdx);
+            }
+            else if (policy.moveToSideRail)
+            {
+               if (!m_navRailRows.empty())
+               {
+                  m_navLevel = NavLevel::SideRail;
+                  m_navRailIndex = -1;
+               }
             }
             else if (policy.allowInitialAdjust)
             {

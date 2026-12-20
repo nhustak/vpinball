@@ -998,7 +998,7 @@ void InputManager::CreateInputActions()
       return key == static_cast<uint16_t>(SDL_SCANCODE_LSHIFT) || key == static_cast<uint16_t>(SDL_SCANCODE_RSHIFT)
          || key == static_cast<uint16_t>(SDL_SCANCODE_LCTRL) || key == static_cast<uint16_t>(SDL_SCANCODE_RCTRL);
    };
-   const auto isPressedOnlyByKeyboardModifier = [&isBareKeyboardModifier](const InputAction& action)
+   const auto isPressedOnlyByKeyboardModifier = [isBareKeyboardModifier](const InputAction& action)
    {
       bool sawModifier = false;
       for (const InputAction::Binding& b : action.GetBindings())
@@ -1012,10 +1012,32 @@ void InputManager::CreateInputActions()
       return sawModifier;
    };
 
-   auto addKeyAction = [this, keyMapping, isPressedOnlyByKeyboardModifier](const string& settingId, const string& label, const SDL_Scancode sdlScancode)
+   const auto isBareKeyboardArrow = [this](const InputAction::Binding& b)
+   {
+      if (b.buttons.size() != 1 || b.buttons[0].GetDeviceId() != m_keyboardDeviceId)
+         return false;
+      const uint16_t key = b.buttons[0].GetAxisOrButtonId();
+      return key == static_cast<uint16_t>(SDL_SCANCODE_UP) || key == static_cast<uint16_t>(SDL_SCANCODE_DOWN)
+         || key == static_cast<uint16_t>(SDL_SCANCODE_LEFT) || key == static_cast<uint16_t>(SDL_SCANCODE_RIGHT);
+   };
+   const auto isPressedOnlyByKeyboardArrow = [isBareKeyboardArrow](const InputAction& action)
+   {
+      bool sawArrow = false;
+      for (const InputAction::Binding& b : action.GetBindings())
+      {
+         if (b.suppressed || b.buttons.empty() || !std::ranges::all_of(b.buttons, [](const ButtonMapping& m) { return m.IsPressed(); }))
+            continue;
+         if (!isBareKeyboardArrow(b))
+            return false;
+         sawArrow = true;
+      }
+      return sawArrow;
+   };
+
+   auto addKeyAction = [this, keyMapping, isPressedOnlyByKeyboardModifier, isPressedOnlyByKeyboardArrow](const string& settingId, const string& label, const SDL_Scancode sdlScancode)
    {
       auto newAction = AddAction(std::make_unique<InputAction>(this, settingId, label, sdlScancode == SDL_SCANCODE_UNKNOWN ? ""s : keyMapping(sdlScancode),
-         [this, isPressedOnlyByKeyboardModifier](const InputAction& action, bool, bool isPressed)
+         [this, isPressedOnlyByKeyboardModifier, isPressedOnlyByKeyboardArrow](const InputAction& action, bool, bool isPressed)
          {
             if (m_player->m_liveUI->IsInGameUIOpened())
             {
@@ -1042,14 +1064,28 @@ void InputManager::CreateInputActions()
                }
                if (isPressed)
                {
+                  // Keyboard arrow keys are handled directly by InGameUI::HandlePageInput() so they always
+                  // get unified 3-pane spatial nav, Shift+Left/Right tab switching, and Runnable safety.
                   if (actionId == m_uiUpActionId)
-                     m_player->m_liveUI->m_inGameUI.OnUIUpAction();
+                  {
+                     if (!isPressedOnlyByKeyboardArrow(action))
+                        m_player->m_liveUI->m_inGameUI.OnUIUpAction();
+                  }
                   else if (actionId == m_uiDownActionId)
-                     m_player->m_liveUI->m_inGameUI.OnUIDownAction();
+                  {
+                     if (!isPressedOnlyByKeyboardArrow(action))
+                        m_player->m_liveUI->m_inGameUI.OnUIDownAction();
+                  }
                   else if (actionId == m_uiLeftActionId)
-                     m_player->m_liveUI->m_inGameUI.OnUILeftAction();
+                  {
+                     if (!isPressedOnlyByKeyboardArrow(action))
+                        m_player->m_liveUI->m_inGameUI.OnUILeftAction();
+                  }
                   else if (actionId == m_uiRightActionId)
-                     m_player->m_liveUI->m_inGameUI.OnUIRightAction();
+                  {
+                     if (!isPressedOnlyByKeyboardArrow(action))
+                        m_player->m_liveUI->m_inGameUI.OnUIRightAction();
+                  }
                   else if (actionId == m_launchBallActionId)
                   {
                      // Keyboard Enter activates the focused Settings item (handled in InGameUI::HandlePageInput);

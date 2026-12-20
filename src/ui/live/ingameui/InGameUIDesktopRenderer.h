@@ -98,7 +98,9 @@ private:
    vector<bool> BuildCategoryTabMask() const;
    int FindFirstFocusableItemIndex(const InGameUIPage& page) const;
    void ActivateFocusedTab();
+   void SelectFocusedTabPreview();
    void ActivateFocusedRailRow();
+   void SelectFocusedRailPreview();
    void RenderContentPage(InGameUIPage& page, const vector<InGameUIPane>& panes, bool isNavSource, const string& pagePath);
    void RenderFooterActions(InGameUIPage& page);
    void RenderItems(InGameUIPage& page, const vector<InGameUIPane>& panes, bool isNavSource);

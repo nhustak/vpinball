@@ -639,3 +639,133 @@ TEST_CASE("UIKeyboardNav strict Frontend input isolation prevents keystroke leak
    CHECK_FALSE(ShouldFrontendHandleInput({ .tableLoading = true }));
    CHECK_FALSE(ShouldFrontendHandleInput({ .jukeboxInputSuppressed = true }));
 }
+
+TEST_CASE("UIKeyboardNav default Windows UIUp/UIDown/UILeft/UIRight arrow bindings never block keyboard nav")
+{
+   SUBCASE("All four arrow keys and Shift+Left/Right bypass UIUp/Down/Left/Right suppression")
+   {
+      // Simulate default Windows VPX install where Up/Down/Left/Right are bound to UIUp/UIDown/UILeft/UIRight
+      constexpr bool boundToArrowUIAction = true;
+      CHECK(ShouldUseDirectKeyboardNavKey(NavKey::Up, {}, boundToArrowUIAction));
+      CHECK(ShouldUseDirectKeyboardNavKey(NavKey::Down, {}, boundToArrowUIAction));
+      CHECK(ShouldUseDirectKeyboardNavKey(NavKey::Left, {}, boundToArrowUIAction));
+      CHECK(ShouldUseDirectKeyboardNavKey(NavKey::Right, {}, boundToArrowUIAction));
+      CHECK(ShouldUseDirectKeyboardNavKey(NavKey::Left, { .shift = true }, boundToArrowUIAction));
+      CHECK(ShouldUseDirectKeyboardNavKey(NavKey::Right, { .shift = true }, boundToArrowUIAction));
+
+      // Verify Shift+Left / Shift+Right still map to TabPrev / TabNext
+      CHECK(MapKeyToNavAction(NavKey::Left, { .shift = true }, {}) == NavAction::TabPrev);
+      CHECK(MapKeyToNavAction(NavKey::Right, { .shift = true }, {}) == NavAction::TabNext);
+   }
+
+   SUBCASE("Ctrl+Tab and Ctrl+Shift+Tab always bypass non-arrow UI bindings")
+   {
+      CHECK(ShouldUseDirectKeyboardNavKey(NavKey::Tab, { .ctrl = true }, true));
+      CHECK(ShouldUseDirectKeyboardNavKey(NavKey::Tab, { .shift = true, .ctrl = true }, true));
+      CHECK(ShouldUseDirectKeyboardNavKey(NavKey::Tab, { .shift = true }, true));
+      // Unmodified Tab respects custom non-arrow UI bindings
+      CHECK_FALSE(ShouldUseDirectKeyboardNavKey(NavKey::Tab, {}, true));
+      CHECK(ShouldUseDirectKeyboardNavKey(NavKey::Tab, {}, false));
+
+      CHECK(MapKeyToNavAction(NavKey::Tab, { .ctrl = true }, {}) == NavAction::TabNext);
+      CHECK(MapKeyToNavAction(NavKey::Tab, { .shift = true, .ctrl = true }, {}) == NavAction::TabPrev);
+   }
+}
+
+TEST_CASE("UIKeyboardNav 3-pane spatial Left-to-SideRail and Runnable Right-Arrow protection")
+{
+   SUBCASE("Left Arrow on non-adjustable PageItems moves focus into LeftRail")
+   {
+      for (const PageItemKind kind : {
+              PageItemKind::Runnable,
+              PageItemKind::Navigation,
+              PageItemKind::ActionInputMapping,
+              PageItemKind::PropertyString,
+              PageItemKind::Label,
+              PageItemKind::Back })
+      {
+         const ArrowAdjustPolicy leftPolicy = EvaluateKeyboardArrowOnPageItem(kind, -1);
+         CHECK(leftPolicy.moveToSideRail);
+         CHECK_FALSE(leftPolicy.allowInitialAdjust);
+         CHECK_FALSE(leftPolicy.allowContinuousAdjust);
+         CHECK_FALSE(leftPolicy.stepHorizontalFooter);
+      }
+   }
+
+   SUBCASE("Right Arrow on Runnable (e.g. Play) NEVER executes and NEVER moves to SideRail")
+   {
+      const ArrowAdjustPolicy rightRunnable = EvaluateKeyboardArrowOnPageItem(PageItemKind::Runnable, 1);
+      CHECK_FALSE(rightRunnable.allowInitialAdjust);
+      CHECK_FALSE(rightRunnable.allowContinuousAdjust);
+      CHECK_FALSE(rightRunnable.stepHorizontalFooter);
+      CHECK_FALSE(rightRunnable.moveToSideRail);
+   }
+
+   SUBCASE("Left Arrow on adjustable controls (Slider, Enum, Bool) and FooterAction stays in PageItems")
+   {
+      for (const PageItemKind kind : { PageItemKind::PropertySlider, PageItemKind::PropertyEnum, PageItemKind::PropertyBool })
+      {
+         const ArrowAdjustPolicy leftPolicy = EvaluateKeyboardArrowOnPageItem(kind, -1);
+         CHECK(leftPolicy.allowInitialAdjust);
+         CHECK_FALSE(leftPolicy.moveToSideRail);
+      }
+
+      const ArrowAdjustPolicy leftFooter = EvaluateKeyboardArrowOnPageItem(PageItemKind::FooterAction, -1);
+      CHECK(leftFooter.stepHorizontalFooter);
+      CHECK_FALSE(leftFooter.moveToSideRail);
+   }
+
+   SUBCASE("Desktop UI 3-pane flow: TopTabs <-> SideRail <-> PageItems")
+   {
+      // Matches the exact Desktop UI screenshot:
+      // Top tabs: BACK (0), TABLE (1), SETTINGS (2), PLUGINS (3)
+      // Side rail: Table Actions (0), Table Info (1), Manage Media (2), Table Navigation (3)
+      // Page items: Play (0), Edit in live editor (1), Capture media (2), Rescan tables (3)
+      ChromeNavLayout layout;
+      layout.activatableTabs = { true, true, true, true };
+      layout.categoryTabs = { false, true, true, true };
+      layout.railCount = 4;
+      layout.items = {
+         { .selectable = true, .isInteractive = true, .isFooterAction = false, .isEnabled = true },
+         { .selectable = true, .isInteractive = true, .isFooterAction = false, .isEnabled = true },
+         { .selectable = true, .isInteractive = true, .isFooterAction = false, .isEnabled = true },
+         { .selectable = true, .isInteractive = true, .isFooterAction = false, .isEnabled = true },
+      };
+
+      // Start on PageItems[0] ("Play") under TABLE (tab 1)
+      ChromeNavState state { .level = ChromeNavLevel::PageItems, .tabIndex = 1, .railIndex = 0, .itemIndex = 0 };
+
+      // 1. Press Up from first item -> climbs onto TopTabs
+      CHECK(ApplyChromeNavAction(state, NavAction::MovePrev, layout) == ChromeNavOutcome::FocusMoved);
+      CHECK(state.level == ChromeNavLevel::TopTabs);
+      CHECK(state.tabIndex == 1);
+
+      // 2. Press Right on TopTabs -> moves from TABLE (1) to SETTINGS (2)
+      CHECK(ApplyChromeNavAction(state, NavAction::AdjustInc, layout) == ChromeNavOutcome::FocusMoved);
+      CHECK(state.level == ChromeNavLevel::TopTabs);
+      CHECK(state.tabIndex == 2);
+
+      // 3. Press Right again -> PLUGINS (3), Left -> back to SETTINGS (2)
+      CHECK(ApplyChromeNavAction(state, NavAction::AdjustInc, layout) == ChromeNavOutcome::FocusMoved);
+      CHECK(state.tabIndex == 3);
+      CHECK(ApplyChromeNavAction(state, NavAction::AdjustDec, layout) == ChromeNavOutcome::FocusMoved);
+      CHECK(state.tabIndex == 2);
+
+      // 4. From SideRail row 0 -> Down moves to row 1, Right activates row 1 into PageItems
+      state.level = ChromeNavLevel::SideRail;
+      state.railIndex = 0;
+      CHECK(ApplyChromeNavAction(state, NavAction::MoveNext, layout) == ChromeNavOutcome::FocusMoved);
+      CHECK(state.railIndex == 1);
+      CHECK(ApplyChromeNavAction(state, NavAction::AdjustInc, layout) == ChromeNavOutcome::ActivateRail);
+      CHECK(state.railIndex == 1);
+
+      // 5. Direct Ctrl+Tab / Shift+Right from PageItems cycles TABLE -> SETTINGS -> PLUGINS
+      state = { .level = ChromeNavLevel::PageItems, .tabIndex = 1, .railIndex = 0, .itemIndex = 0 };
+      CHECK(ApplyChromeNavAction(state, NavAction::TabNext, layout) == ChromeNavOutcome::SwitchCategoryTab);
+      CHECK(state.tabIndex == 2);
+      CHECK(ApplyChromeNavAction(state, NavAction::TabNext, layout) == ChromeNavOutcome::SwitchCategoryTab);
+      CHECK(state.tabIndex == 3);
+      CHECK(ApplyChromeNavAction(state, NavAction::TabPrev, layout) == ChromeNavOutcome::SwitchCategoryTab);
+      CHECK(state.tabIndex == 2);
+   }
+}
