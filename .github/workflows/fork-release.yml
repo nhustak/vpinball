@@ -1,0 +1,234 @@
+name: Fork Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release tag/version (e.g. v10.9.0-nh.1)'
+        required: true
+        type: string
+      prerelease:
+        description: 'Mark GitHub Release as a pre-release'
+        required: false
+        default: false
+        type: boolean
+      create_release:
+        description: 'Create/update GitHub Release (uncheck for a dry-run artifact build)'
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  VERSION_START_SHA: ea558e7417f6f06fe567d34f0e33792a141b8e64
+
+jobs:
+  release-windows-bgfx:
+    name: Build & Release Windows x64 (BGFX)
+    runs-on: windows-2025-vs2026
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Resolve release metadata
+        id: meta
+        shell: pwsh
+        run: |
+          if ("${{ github.event_name }}" -eq "push") {
+            $tag = "${{ github.ref_name }}".Trim()
+            $createRelease = "true"
+            $prerelease = if ($tag -match '-(alpha|beta|rc)([.\d]|$)') { "true" } else { "false" }
+          }
+          else {
+            $raw = "${{ inputs.version }}".Trim()
+            if ([string]::IsNullOrWhiteSpace($raw)) {
+              throw "The 'version' input is required for workflow_dispatch."
+            }
+            $tag = if ($raw.StartsWith('v') -or $raw.StartsWith('V')) { "v$($raw.Substring(1))" } else { "v$raw" }
+            $createRelease = if ("${{ inputs.create_release }}" -eq "true") { "true" } else { "false" }
+            $prerelease = if ("${{ inputs.prerelease }}" -eq "true") { "true" } else { "false" }
+          }
+
+          $version = $tag.Substring(1)
+          if ($version -notmatch '^[0-9A-Za-z][0-9A-Za-z._-]*$') {
+            throw "Invalid version/tag '$tag'. Use only letters, digits, '.', '-', and '_'."
+          }
+
+          $revision = (git rev-list "${{ env.VERSION_START_SHA }}..HEAD" --count).Trim()
+          $shaShort = (git rev-parse --short HEAD).Trim()
+
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "create_release=$createRelease" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "prerelease=$prerelease" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "revision=$revision" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "sha_short=$shaShort" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+
+          Write-Host "Release tag:     $tag"
+          Write-Host "Version:         $version"
+          Write-Host "Revision / SHA:  $revision ($shaShort)"
+          Write-Host "Create release:  $createRelease"
+          Write-Host "Pre-release:     $prerelease"
+
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v3
+
+      - name: Install MSYS2 build tools
+        shell: bash
+        run: |
+          /c/msys64/usr/bin/bash.exe -l -c "pacman -S --noconfirm make diffutils nasm bison git autoconf automake libtool"
+          /c/msys64/usr/bin/bash.exe -l -c "pacman -S --noconfirm mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-zlib mingw-w64-ucrt-x86_64-libwinpthread mingw-w64-ucrt-x86_64-libiconv mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-tools"
+
+      - name: Calculate external cache hash
+        shell: bash
+        run: |
+          echo "EXT_HASH=$(cat platforms/config.sh platforms/windows-x64/external.sh | sha256sum | cut -c1-12)" >> "$GITHUB_ENV"
+
+      - name: Restore external third-party cache
+        id: cache
+        uses: actions/cache/restore@v5
+        with:
+          path: external
+          key: windows-x64-Release-external-${{ env.EXT_HASH }}
+          restore-keys: |
+            windows-x64-Release-external-
+
+      - name: Build and stage external third-party libraries
+        shell: bash
+        run: |
+          BUILD_TYPE=Release ./platforms/windows-x64/external.sh
+
+      - name: Clean external cache
+        if: steps.cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          find external -type d -name ".git" -exec rm -rf {} + 2>/dev/null || true
+          find external -name "*.tar.gz" -delete 2>/dev/null || true
+          find external \( -name "*.o" -o -name "*.obj" \) -delete 2>/dev/null || true
+
+      - name: Save external third-party cache
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: external
+          key: windows-x64-Release-external-${{ env.EXT_HASH }}
+
+      - name: Stamp git_version.h
+        shell: bash
+        run: |
+          perl -i -pe "s/9999/${{ steps.meta.outputs.revision }}/g" src/core/git_version.h
+          perl -i -pe "s/unknown/${{ steps.meta.outputs.sha_short }}/g" src/core/git_version.h
+
+      - name: Build Release_BGFX x64
+        shell: pwsh
+        run: |
+          .\make\build_win_bgfx.ps1 -Configuration Release_BGFX -Platform x64 -VsVersion 2026 -RegenerateSolution
+
+      - name: Ensure Inno Setup is available
+        shell: pwsh
+        run: |
+          $iscc = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+          $defaultPath = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          if (-not $iscc -and -not (Test-Path -LiteralPath $defaultPath)) {
+            Write-Host "ISCC.exe not preinstalled; installing Inno Setup via Chocolatey..."
+            choco install innosetup --no-progress -y
+          }
+          else {
+            Write-Host "Inno Setup found: $(if ($iscc) { $iscc.Source } else { $defaultPath })"
+          }
+
+      - name: Package installer, portable zip, and SHA256SUMS
+        shell: pwsh
+        run: |
+          .\make\package_win_bgfx.ps1 -Version "${{ steps.meta.outputs.version }}" -OutputDir dist
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: VPinballX-BGFX-${{ steps.meta.outputs.version }}-win-x64
+          path: dist/*
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: steps.meta.outputs.create_release == 'true'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "${{ steps.meta.outputs.tag }}"
+          $version = "${{ steps.meta.outputs.version }}"
+          $setupExe = "dist/VPinballX-BGFX-$version-win-x64-Setup.exe"
+          $portableZip = "dist/VPinballX-BGFX-$version-win-x64-portable.zip"
+          $checksums = "dist/SHA256SUMS.txt"
+          $checksumText = (Get-Content -LiteralPath $checksums -Raw).Trim()
+
+          $notesFile = Join-Path $env:RUNNER_TEMP "release-notes.md"
+          $bt = [char]96
+          $fence = "$bt$bt$bt"
+          $notesLines = @(
+            '## Downloads (Windows x64 — BGFX)',
+            '',
+            "- **Installer (recommended):** ${bt}VPinballX-BGFX-$version-win-x64-Setup.exe${bt} — installs per-user by default (no admin required) or for all users, creates Start Menu and optional Desktop shortcuts, preserves existing configs/tables on upgrade, and registers a standard Windows uninstaller.",
+            "- **Portable ZIP:** ${bt}VPinballX-BGFX-$version-win-x64-portable.zip${bt} — extract anywhere and run ${bt}VPinballX_BGFX64.exe${bt} directly.",
+            '',
+            '### SHA256 Checksums',
+            '',
+            $fence,
+            $checksumText,
+            $fence
+          )
+          ($notesLines -join "`n") | Set-Content -LiteralPath $notesFile -Encoding utf8
+
+          $releaseExists = $false
+          & gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            $releaseExists = $true
+          }
+
+          if ($releaseExists) {
+            Write-Host "Release $tag already exists; updating assets and metadata..."
+            & gh release upload $tag $setupExe $portableZip $checksums --clobber
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+            $editArgs = @(
+              'release', 'edit', $tag,
+              '--title', "Visual Pinball X (BGFX) $tag",
+              '--notes-file', $notesFile
+            )
+            if ("${{ steps.meta.outputs.prerelease }}" -eq "true") {
+              $editArgs += '--prerelease'
+            }
+            else {
+              $editArgs += '--prerelease=false'
+            }
+            & gh @editArgs
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          else {
+            Write-Host "Creating GitHub Release $tag..."
+            $createArgs = @(
+              'release', 'create', $tag,
+              $setupExe, $portableZip, $checksums,
+              '--target', "${{ github.sha }}",
+              '--title', "Visual Pinball X (BGFX) $tag",
+              '--notes-file', $notesFile,
+              '--generate-notes'
+            )
+            if ("${{ steps.meta.outputs.prerelease }}" -eq "true") {
+              $createArgs += '--prerelease'
+            }
+            & gh @createArgs
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
