@@ -120,6 +120,9 @@ public:
    bool IsPlaying() const { return (m_playMode == PlayMode::CaptureAttract) || (m_wantsToPlay && !IsEditorMode()); }
    void ShowTouchControlsHint(); // First launches with a touch screen: present the touch controls
    bool ShouldHideDesktopCursor() const; // In VR, only hide the shared OS cursor when the desktop display presents a game surface (cabinet / cabinet+ancillary scene render)
+   void RememberWindowPlacements();
+   static string ResolveFrontendDisplayId(const Settings &settings);
+   const string &GetCreatedMainDisplayId() const { return m_createdMainDisplayId; }
 
    // Runtime state of the current table session: the session scoped members of the player are reference forwarders
    // to it, keeping the relocation transparent to their callers (they must be declared after the session object)
@@ -229,8 +232,10 @@ private:
       static CreationConfig FromSettings(const Settings &settings);
    };
    CreationConfig m_creationConfig;
+   bool m_usingSeparateFrontendDisplay = false;
+   string m_createdMainDisplayId;
    bool TryRecordInPlaceRestart(PinTable *table, PlayMode playMode, VROverride vr);
-   void SetupAncillaryOutputs(const PinTable *previousTable);
+   void SetupAncillaryOutputs(const PinTable *previousTable);
 
 public:
    // Saves the used textures cache: the textures drawn by the player, uploaded at load by the next plays. Called at the end of the

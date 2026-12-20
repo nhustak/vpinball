@@ -5,8 +5,10 @@
 
 #include "core/extern.h"
 #include "core/FileLocator.h"
+#include "core/player.h"
 #include "core/SettingsService.h"
 #include "core/VPApp.h"
+#include "renderer/Window.h"
 #include "ui/live/LiveUI.h"
 
 namespace VPX::InGameUI
@@ -94,6 +96,39 @@ void FrontendSettingsPage::BuildPage()
 {
    m_builtThemeFolders = g_settingsService.GetActiveSettings().GetFrontend_ThemeFolders();
    RefreshThemes();
+
+   AddItem(std::make_unique<InGameUIItem>(InGameUIItem::LabelType::Header, "Display"s));
+   {
+      vector<string> displayValues { ""s, "ScoreView"s, "Backglass"s };
+      vector<string> displayLabels { "Same as Playfield"s, "ScoreView (Score Panel)"s, "Backglass"s };
+      const vector<VPX::Window::DisplayConfig> displays = VPX::Window::GetDisplays();
+      for (size_t i = 0; i < displays.size(); ++i)
+      {
+         const auto& d = displays[i];
+         displayValues.push_back(d.displayId);
+         displayLabels.push_back(std::format("Display {}: {} ({}x{}){}", i + 1, d.displayName, d.videomode.GetPixelWidth(), d.videomode.GetPixelHeight(), d.isPrimary ? " [Primary]" : ""));
+      }
+      const string currentDisplay = g_settingsService.GetActiveSettings().GetFrontend_Display();
+      if (!currentDisplay.empty() && std::ranges::find(displayValues, currentDisplay) == displayValues.end())
+      {
+         displayValues.push_back(currentDisplay);
+         displayLabels.push_back(std::format("{} (disconnected)", currentDisplay));
+      }
+      const auto findDisplayIndex = [displayValues](const string& value)
+      {
+         const auto it = std::ranges::find(displayValues, value);
+         return it == displayValues.end() ? 0 : static_cast<int>(std::distance(displayValues.begin(), it));
+      };
+      AddItem(std::make_unique<InGameUIItem>(
+         VPX::Properties::EnumPropertyDef(""s, ""s, "Frontend Display"s,
+            "Screen where the Frontend table select and Settings menus open. 'Same as Playfield' preserves default behavior; 'ScoreView' or 'Backglass' follows that window's display; or pick a specific monitor."s,
+            false, 0, 0, displayLabels),
+         [findDisplayIndex]() { return findDisplayIndex(g_settingsService.GetActiveSettings().GetFrontend_Display()); },
+         [findDisplayIndex](const Settings& settings) { return findDisplayIndex(settings.GetFrontend_Display()); },
+         [displayValues](int, int v) { g_settingsService.GetActiveSettings().SetFrontend_Display(displayValues[v], false); },
+         [](Settings& settings) { settings.ResetFrontend_Display(); },
+         [displayValues](int v, Settings& settings, bool isTableOverride) { settings.SetFrontend_Display(displayValues[v], isTableOverride); }));
+   }
 
    AddItem(std::make_unique<InGameUIItem>(InGameUIItem::LabelType::Header, "Table folders"s));
    AddItem(std::make_unique<InGameUIItem>(
@@ -274,6 +309,15 @@ void FrontendSettingsPage::SaveGlobally()
 {
    InGameUIPage::SaveGlobally();
    m_player->m_liveUI->m_frontendUI.Rescan();
+   if (m_player->m_playMode == Player::PlayMode::Frontend && !m_player->IsVR())
+   {
+      const Settings& appSettings = g_settingsService.GetAppSettings();
+      const string nextFrontendDisplay = Player::ResolveFrontendDisplayId(appSettings);
+      const string nextEffectiveDisplay = nextFrontendDisplay.empty() ? appSettings.GetWindow_Display(VPXWindowId::VPXWINDOW_Playfield) : nextFrontendDisplay;
+      const string nextMainDisplayId = VPX::Window::GetDisplayConfig(nextEffectiveDisplay).displayId;
+      if (!m_player->GetCreatedMainDisplayId().empty() && nextMainDisplayId != m_player->GetCreatedMainDisplayId())
+         m_player->m_liveUI->m_frontendUI.RestartFrontendSession(Player::VROverride::ForceOff);
+   }
 }
 
 }

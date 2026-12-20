@@ -326,7 +326,14 @@ Player::Player(PinTable *const table, const PlayMode playMode, LoadProgress &loa
       }
       else
       {
-         m_playfieldWnd = new VPX::Window("Visual Pinball Player"s, settings, VPXWindowId::VPXWINDOW_Playfield);
+         const string frontendDisplayOverride = (m_playMode == PlayMode::Frontend) ? ResolveFrontendDisplayId(settings) : string();
+         m_usingSeparateFrontendDisplay = !frontendDisplayOverride.empty();
+         m_playfieldWnd = new VPX::Window("Visual Pinball Player"s, settings, VPXWindowId::VPXWINDOW_Playfield, false, 0, 0, false, frontendDisplayOverride);
+         if (m_playfieldWnd->GetCore() != nullptr)
+         {
+            const string effectiveDisplay = m_usingSeparateFrontendDisplay ? frontendDisplayOverride : settings.GetWindow_Display(VPXWindowId::VPXWINDOW_Playfield);
+            m_createdMainDisplayId = VPX::Window::GetDisplayConfig(effectiveDisplay).displayId;
+         }
 
          const float pfRefreshRate = m_playfieldWnd->GetRefreshRate();
          m_maxFramerate = m_ptable->GetSettings().GetPlayer_MaxFramerate();
@@ -464,7 +471,7 @@ Player::Player(PinTable *const table, const PlayMode playMode, LoadProgress &loa
    if (!m_captureOptions.hideWindows)
    {
       m_playfieldWnd->Show();
-      if (m_playMode == PlayMode::Play)
+      if (m_playMode == PlayMode::Play || m_playMode == PlayMode::Frontend)
          m_playfieldWnd->RaiseAndFocus();
    }
 
@@ -501,6 +508,161 @@ void Player::ShowTouchControlsHint()
    m_liveUI->PushNotification("This display supports touch controls, each highlighted area shows what it does.\n"
                               "To show the areas permanently, open the Menu (top right area) and enable 'Touch Overlay' in 'Input Settings' > 'Touch'."s,
       touchHintMs);
+}
+
+string Player::ResolveFrontendDisplayId(const Settings &settings)
+{
+   const string &target = settings.GetFrontend_Display();
+   if (target.empty())
+      return string();
+
+   string requestedDisplayId;
+   if (target == "ScoreView")
+      requestedDisplayId = settings.GetWindow_Display(VPXWindowId::VPXWINDOW_ScoreView);
+   else if (target == "Backglass")
+      requestedDisplayId = settings.GetWindow_Display(VPXWindowId::VPXWINDOW_Backglass);
+   else
+      requestedDisplayId = target;
+
+   if (requestedDisplayId.empty())
+      return string();
+
+   const vector<VPX::Window::DisplayConfig> displays = VPX::Window::GetDisplays();
+   const auto it = std::ranges::find_if(displays, [&requestedDisplayId](const VPX::Window::DisplayConfig &d) { return d.displayId == requestedDisplayId; });
+   if (it == displays.end())
+   {
+      PLOGW << "Configured Frontend display \"" << target << "\" (\"" << requestedDisplayId << "\") is not connected; falling back to Playfield display.";
+      return string();
+   }
+
+   const VPX::Window::DisplayConfig playfieldDisplay = VPX::Window::GetDisplayConfig(settings.GetWindow_Display(VPXWindowId::VPXWINDOW_Playfield));
+   if (it->displayId == playfieldDisplay.displayId)
+      return string();
+
+   return it->displayId;
+}
+
+void Player::RememberWindowPlacements()
+{
+   if (m_playMode == PlayMode::CaptureAttract || g_isMobile)
+      return;
+
+   const vector<VPX::Window::DisplayConfig> displays = VPX::Window::GetDisplays();
+   if (displays.empty())
+      return;
+
+   Settings &appSettings = g_settingsService.GetAppSettings();
+   bool anyChanged = false;
+
+   const auto findDisplayForWindow = [&displays](const VPX::Window *wnd) -> const VPX::Window::DisplayConfig *
+   {
+      if (wnd == nullptr || wnd->GetCore() == nullptr)
+         return nullptr;
+      SDL_DisplayID displayId = SDL_GetDisplayForWindow(wnd->GetCore());
+      if (displayId == 0 && wnd->IsPositioningSupported())
+      {
+         SDL_Point center;
+         wnd->GetPos(center.x, center.y);
+         center.x += wnd->GetWidth() / 2;
+         center.y += wnd->GetHeight() / 2;
+         displayId = SDL_GetDisplayForPoint(&center);
+      }
+      if (displayId == 0)
+         return nullptr;
+      const auto it = std::ranges::find_if(displays, [displayId](const VPX::Window::DisplayConfig &d) { return d.display == displayId; });
+      return it != displays.end() ? &(*it) : nullptr;
+   };
+
+   const auto recordWindow = [&](const VPXWindowId wndId, const VPX::Window *wnd)
+   {
+      if (wnd == nullptr || wnd->GetCore() == nullptr || wnd->IsMinimized())
+         return;
+
+      const VPX::Window::DisplayConfig *const display = findDisplayForWindow(wnd);
+      if (display == nullptr)
+         return;
+
+      if (appSettings.GetWindow_Display(wndId) != display->displayId)
+      {
+         appSettings.SetWindow_Display(wndId, display->displayId, false);
+         anyChanged = true;
+      }
+
+      if (wnd->GetWindowMode() == VPX::Window::WindowMode::Windowed)
+      {
+         const float density = std::max(0.01f, display->videomode.pixelDensity);
+         if (wnd->IsPositioningSupported())
+         {
+            int logicalX = 0, logicalY = 0;
+            wnd->GetPos(logicalX, logicalY);
+            const int maxRelLogicalX = std::max(0, display->videomode.width - wnd->GetWidth());
+            const int maxRelLogicalY = std::max(0, display->videomode.height - wnd->GetHeight());
+            const int relLogicalX = std::clamp(logicalX - display->left, 0, maxRelLogicalX);
+            const int relLogicalY = std::clamp(logicalY - display->top, 0, maxRelLogicalY);
+            const int relX = std::clamp(static_cast<int>(std::round(static_cast<float>(relLogicalX) * density)), 0, 16384);
+            const int relY = std::clamp(static_cast<int>(std::round(static_cast<float>(relLogicalY) * density)), 0, 16384);
+
+            if (appSettings.GetWindow_WndX(wndId) != relX)
+            {
+               appSettings.SetWindow_WndX(wndId, relX, false);
+               anyChanged = true;
+            }
+            if (appSettings.GetWindow_WndY(wndId) != relY)
+            {
+               appSettings.SetWindow_WndY(wndId, relY, false);
+               anyChanged = true;
+            }
+         }
+
+         if (wnd->GetPixelWidth() > 0 && wnd->GetPixelHeight() > 0)
+         {
+            const int pixelW = std::clamp(wnd->GetPixelWidth(), 1, 16384);
+            const int pixelH = std::clamp(wnd->GetPixelHeight(), 1, 16384);
+            if (appSettings.GetWindow_Width(wndId) != pixelW)
+            {
+               appSettings.SetWindow_Width(wndId, pixelW, false);
+               anyChanged = true;
+            }
+            if (appSettings.GetWindow_Height(wndId) != pixelH)
+            {
+               appSettings.SetWindow_Height(wndId, pixelH, false);
+               anyChanged = true;
+            }
+         }
+      }
+   };
+
+   // Playfield / Frontend main window
+   if (!IsVR() && m_playfieldWnd != nullptr && m_playfieldWnd->GetCore() != nullptr && !m_playfieldWnd->IsMinimized())
+   {
+      if (m_playMode == PlayMode::Frontend && m_usingSeparateFrontendDisplay)
+      {
+         // Preserve PlayfieldDisplay while Frontend is hosted on a dedicated display;
+         // only update Frontend.Display if the user dragged the Frontend window to another monitor.
+         if (const VPX::Window::DisplayConfig *const display = findDisplayForWindow(m_playfieldWnd);
+            display != nullptr && display->displayId != m_createdMainDisplayId && appSettings.GetFrontend_Display() != display->displayId)
+         {
+            appSettings.SetFrontend_Display(display->displayId, false);
+            m_createdMainDisplayId = display->displayId;
+            anyChanged = true;
+         }
+      }
+      else
+      {
+         recordWindow(VPXWindowId::VPXWINDOW_Playfield, m_playfieldWnd);
+      }
+   }
+
+   // Floating (non-embedded) ancillary windows
+   if (m_backglassOutput.GetMode() == VPX::RenderOutput::OM_WINDOW)
+      recordWindow(VPXWindowId::VPXWINDOW_Backglass, m_backglassOutput.GetWindow());
+   if (m_scoreViewOutput.GetMode() == VPX::RenderOutput::OM_WINDOW)
+      recordWindow(VPXWindowId::VPXWINDOW_ScoreView, m_scoreViewOutput.GetWindow());
+   if (m_topperOutput.GetMode() == VPX::RenderOutput::OM_WINDOW)
+      recordWindow(VPXWindowId::VPXWINDOW_Topper, m_topperOutput.GetWindow());
+
+   if (anyChanged)
+      appSettings.Save();
 }
 
 void Player::LockRenderThread()
@@ -666,6 +828,20 @@ bool Player::CanSwitchTableInPlace(PinTable *const table, const PlayMode playMod
    {
       PLOGI << "In-place table switch refused: VR state mismatch (session " << IsVR() << ", detection mode " << vrDetectionMode << ")";
       return false;
+   }
+
+   // Main window display cannot change in-place (swapchain resolution, refresh rate, HDR and DPI are bound to the window's display)
+   if (!IsVR() && !m_createdMainDisplayId.empty())
+   {
+      const Settings &appSettings = g_settingsService.GetAppSettings();
+      const string nextFrontendDisplay = (playMode == PlayMode::Frontend) ? ResolveFrontendDisplayId(appSettings) : string();
+      const string nextEffectiveDisplay = nextFrontendDisplay.empty() ? appSettings.GetWindow_Display(VPXWindowId::VPXWINDOW_Playfield) : nextFrontendDisplay;
+      const string nextMainDisplayId = VPX::Window::GetDisplayConfig(nextEffectiveDisplay).displayId;
+      if (nextMainDisplayId != m_createdMainDisplayId)
+      {
+         PLOGI << "In-place table switch refused: main display mismatch (\"" << nextMainDisplayId << "\" vs \"" << m_createdMainDisplayId << "\")";
+         return false;
+      }
    }
 
    const CreationConfig &current = m_creationConfig;
@@ -968,7 +1144,16 @@ void Player::SetupAncillaryOutputs(const PinTable *const previousTable)
          && AncillaryOutputSettingsDiffer(wndId, previousTable->GetSettings(), settings))
          output.SetMode(settings, VPX::RenderOutput::OM_DISABLED);
 
-      output.SetMode(settings, static_cast<VPX::RenderOutput::OutputMode>(settings.GetWindow_Mode(wndId)));
+      VPX::RenderOutput::OutputMode targetMode = static_cast<VPX::RenderOutput::OutputMode>(settings.GetWindow_Mode(wndId));
+      // When the frontend is placed on a dedicated screen (e.g. ScoreView or Backglass), keep any ancillary
+      // window configured for that same display disabled during Frontend mode so it does not cover the frontend UI.
+      if (m_playMode == PlayMode::Frontend && m_usingSeparateFrontendDisplay && targetMode == VPX::RenderOutput::OM_WINDOW && !m_createdMainDisplayId.empty())
+      {
+         const string ancDisplayId = VPX::Window::GetDisplayConfig(settings.GetWindow_Display(wndId)).displayId;
+         if (ancDisplayId == m_createdMainDisplayId)
+            targetMode = VPX::RenderOutput::OM_DISABLED;
+      }
+      output.SetMode(settings, targetMode);
 
 #if defined(ENABLE_BGFX)
       // Keep the render device window registration in sync with the output windows (created hidden, only shown when rendering them)
@@ -1129,6 +1314,9 @@ void Player::ApplyTableTransition(PinTable *const newTable, const bool stackTabl
 Player::~Player()
 {
    assert(g_pplayer == this && g_pplayer->m_closing != CS_CLOSED);
+
+   // Persist current monitor, position, and size of live OS windows before teardown
+   RememberWindowPlacements();
 
    // A cancelled media capture may have screenshots in flight (render thread, worker pool): they would write files after the capture
    // cleanup and call back into the capture and its progress screen while destroyed
@@ -1622,7 +1810,12 @@ void Player::ProcessOSMessages(const bool isInitialized)
          if (!isPFWnd)
          {
             if (e.type == SDL_EVENT_MOUSE_BUTTON_UP)
+            {
+               const bool finishedDrag = (dragging > 1);
                dragging = 0;
+               if (finishedDrag)
+                  RememberWindowPlacements();
+            }
             else if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && dragging == 0)
                dragging = 1;
          }
@@ -1662,15 +1855,12 @@ void Player::ProcessOSMessages(const bool isInitialized)
                {
                   SDL_Point point;
                   wnd->GetPos(point.x, point.y);
-                  SDL_DisplayID display = SDL_GetDisplayForPoint(&point);
                   Vertex2D click((float)point.x + e.motion.x, (float)point.y + e.motion.y);
                   point.x = static_cast<int>(static_cast<float>(point.x) + click.x - dragStart.x);
                   point.y = static_cast<int>(static_cast<float>(point.y) + click.y - dragStart.y);
-                  if (display)
+                  if (const SDL_Rect bounds = VPX::Window::GetVirtualDesktopBounds(); bounds.w > 0 && bounds.h > 0)
                   {
-                     SDL_Rect bounds;
-                     SDL_GetDisplayBounds(display, &bounds);
-                     // A window larger than the display stays aligned to its top left corner
+                     // Clamp against combined virtual desktop bounds so windows can be dragged across monitors
                      point.x = clamp(point.x, bounds.x, max(bounds.x, bounds.x + bounds.w - wnd->GetWidth()));
                      point.y = clamp(point.y, bounds.y, max(bounds.y, bounds.y + bounds.h - wnd->GetHeight()));
                   }

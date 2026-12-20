@@ -49,6 +49,12 @@ TEST_CASE("Settings")
       CHECK(settings.GetFrontend_NavSort() == 0);
       CHECK(settings.GetFrontend_NavSortAscending() == true);
 
+      CHECK(settings.GetFrontend_Display().empty());
+      settings.SetFrontend_Display("ScoreView"s, false);
+      CHECK(settings.GetFrontend_Display() == "ScoreView");
+      settings.ResetFrontend_Display();
+      CHECK(settings.GetFrontend_Display().empty());
+
       const int askToTurnOn = Settings::GetPlayerVR_AskToTurnOn_Default() == 0 ? 1 : 0;
       settings.SetPlayerVR_AskToTurnOn(askToTurnOn, false);
       CHECK(settings.GetPlayerVR_AskToTurnOn() == askToTurnOn);
