@@ -113,6 +113,8 @@ void HomePage::BuildPage()
 
    AddItem(std::make_unique<InGameUIItem>("Logging Settings"s, ""s, "settings/logging"s));
 
+   AddItem(std::make_unique<InGameUIItem>("Updates"s, "Check for and install nhustak/vpinball releases from GitHub"s, "settings/updates"s));
+
 #ifndef __EMSCRIPTEN__
    if (m_player->m_liveUI->m_inGameUI.UsesDesktopRenderer() && !m_player->IsVR())
       AddItem(std::make_unique<InGameUIItem>("Startup Wizard"s, "Configure this machine for Visual Pinball"s, "settings/startup_wizard"s));

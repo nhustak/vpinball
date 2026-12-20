@@ -32,6 +32,7 @@
 #include "TableMiscPage.h"
 #include "TableOptionsPage.h"
 #include "TableRulesPage.h"
+#include "UpdateSettingsPage.h"
 #include "VRSettingsPage.h"
 #include "SystemInfoPage.h"
 #include "parts/ball.h"
@@ -60,6 +61,7 @@ InGameUI::InGameUI(LiveUI &liveUI)
    AddPage("settings/graphics"s, []() { return std::make_unique<GraphicSettingsPage>(); });
    AddPage("settings/input"s, []() { return std::make_unique<InputSettingsPage>(); });
    AddPage("settings/logging"s, []() { return std::make_unique<LoggingSettingsPage>(); });
+   AddPage("settings/updates"s, []() { return std::make_unique<UpdateSettingsPage>(); });
    AddPage("settings/misc"s, []() { return std::make_unique<MiscSettingsPage>(); });
    AddPage("settings/nudge"s, []() { return std::make_unique<NudgeSettingsPage>(); });
    AddPage("settings/plunger"s, []() { return std::make_unique<PlungerSettingsPage>(); });
@@ -456,6 +458,15 @@ bool InGameUI::ProposeInputLayout(const string& deviceName, const std::function<
    m_pages["popup/new_input_profile"s] = [deviceName, handler]() { return std::make_unique<InputProfilePage>(deviceName, handler); };
    Open("popup/new_input_profile"s);
    return true;
+}
+
+void InGameUI::OpenUpdateInstallModePrompt(const string& releaseTag)
+{
+   m_pages["popup/update_install_mode"s] = [releaseTag]() { return std::make_unique<UpdateInstallModePage>(releaseTag); };
+   if (IsOpened())
+      Navigate("popup/update_install_mode"s);
+   else
+      Open("popup/update_install_mode"s);
 }
 
 }

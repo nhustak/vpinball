@@ -74,7 +74,7 @@
   </Target>
   <ItemDefinitionGroup>
     <Link>
-      <AdditionalDependencies>opusfile.lib;opus.lib;ogg.lib;spatialaudio.lib;mysofa.lib;zlibstatic.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>opusfile.lib;opus.lib;ogg.lib;spatialaudio.lib;mysofa.lib;zlibstatic.lib;winhttp.lib;bcrypt.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup>
@@ -1056,6 +1056,7 @@
     <ClCompile Include="$(SolutionDir)/../../src/ui/live/ingameui/InputSettingsPage.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/ui/live/ingameui/LoadingPage.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/ui/live/ingameui/LoggingSettingsPage.cpp" />
+    <ClCompile Include="$(SolutionDir)/../../src/ui/live/ingameui/UpdateSettingsPage.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/ui/live/ingameui/MiscSettingsPage.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/ui/live/ingameui/NudgeSensorSettingsPage.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/ui/live/ingameui/NudgeSettingsPage.cpp" />
@@ -1188,6 +1189,7 @@
     <ClCompile Include="$(SolutionDir)/../../src/core/CaptureSpec.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/core/def.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/utils/fileio.cpp" />
+    <ClCompile Include="$(SolutionDir)/../../src/utils/GitHubUpdater.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/utils/JSONSerializer.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/utils/Logger.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/utils/lzwreader.cpp" />
@@ -2104,6 +2106,7 @@
     <ClInclude Include="$(SolutionDir)/../../src/ui/live/ingameui/InputSettingsPage.h" />
     <ClInclude Include="$(SolutionDir)/../../src/ui/live/ingameui/LoadingPage.h" />
     <ClInclude Include="$(SolutionDir)/../../src/ui/live/ingameui/LoggingSettingsPage.h" />
+    <ClInclude Include="$(SolutionDir)/../../src/ui/live/ingameui/UpdateSettingsPage.h" />
     <ClInclude Include="$(SolutionDir)/../../src/ui/live/ingameui/MiscSettingsPage.h" />
     <ClInclude Include="$(SolutionDir)/../../src/ui/live/ingameui/NudgeSensorSettingsPage.h" />
     <ClInclude Include="$(SolutionDir)/../../src/ui/live/ingameui/NudgeSettingsPage.h" />
@@ -2238,6 +2241,7 @@
     <ClInclude Include="$(SolutionDir)/../../src/utils/denormals.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/eventproxy.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/fileio.h" />
+    <ClInclude Include="$(SolutionDir)/../../src/utils/GitHubUpdater.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/hash.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/JSONSerializer.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/Logger.h" />

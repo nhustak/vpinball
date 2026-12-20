@@ -130,6 +130,7 @@ jobs:
         run: |
           perl -i -pe "s/9999/${{ steps.meta.outputs.revision }}/g" src/core/git_version.h
           perl -i -pe "s/unknown/${{ steps.meta.outputs.sha_short }}/g" src/core/git_version.h
+          perl -i -pe 's/#define VP_FORK_RELEASE_TAG "dev"/#define VP_FORK_RELEASE_TAG "${{ steps.meta.outputs.tag }}"/' src/core/git_version.h
 
       - name: Build Release_BGFX x64
         shell: pwsh

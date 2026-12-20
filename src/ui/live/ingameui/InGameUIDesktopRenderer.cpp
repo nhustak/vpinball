@@ -48,6 +48,8 @@ namespace
          return ICON_LC_GAMEPAD_2;
       if (path == "settings/logging")
          return ICON_LC_FILE;
+      if (path == "settings/updates")
+         return ICON_LC_DOWNLOAD;
       if (path == "settings/misc")
          return ICON_LC_LIST_FILTER;
       if (path == "settings/nudge")
