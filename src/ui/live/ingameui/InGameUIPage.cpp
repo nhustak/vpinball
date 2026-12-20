@@ -9,6 +9,7 @@
 #include "ui/live/LiveUI.h"
 #include "ui/live/FileDialog.h"
 #include "ui/live/ingameui/SensorSetupPage.h"
+#include "ui/live/ingameui/UIKeyboardNav.h"
 
 #include "imgui/imgui_internal.h"
 #include "imgui/imgui_stdlib.h"
@@ -33,7 +34,8 @@ void InGameUIPage::Open(bool isBackwardAnimation)
    if (m_openAnimPos == -1.f || m_openAnimPos == 1.f)
       m_openAnimPos = isBackwardAnimation ? -1.f : 1.f;
    m_openAnimStart = m_openAnimPos;
-   m_selectedItem = 0;
+   m_selectedItem = -1;
+   m_focusTextInputItem = -1;
    m_pressedItemLabel.clear();
    RequestRebuild();
 }
@@ -379,8 +381,13 @@ void InGameUIPage::AdjustItem(float direction, bool isInitialPress)
       switch (item->m_property->m_type)
       {
       case VPX::Properties::PropertyDef::Type::String:
-         if (isInitialPress && dynamic_cast<VPX::Properties::StringPropertyDef*>(item->m_property.get())->m_pathType != VPX::Properties::StringPropertyDef::PathType::None)
-            BrowseForPath(*item);
+         if (isInitialPress)
+         {
+            if (dynamic_cast<VPX::Properties::StringPropertyDef*>(item->m_property.get())->m_pathType != VPX::Properties::StringPropertyDef::PathType::None)
+               BrowseForPath(*item);
+            else
+               RequestTextInputFocus(m_selectedItem);
+         }
          break;
 
       case VPX::Properties::PropertyDef::Type::Enum:
@@ -435,6 +442,11 @@ void InGameUIPage::AdjustItem(float direction, bool isInitialPress)
 
    default: break;
    }
+}
+
+void InGameUIPage::ActivateItem()
+{
+   AdjustItem(1.f, true);
 }
 
 void InGameUIPage::ReleaseAdjustedItem()
@@ -519,6 +531,18 @@ void InGameUIPage::Update(float elapsedS)
    // As we may have changed the number of selectable items, ensure m_selectedItem is still valid and pointing to a selectable item
    if (!HasSelectableItem())
       m_selectedItem = -1; // Nothing to select (AdjustItem checks the range)
+   else if (m_selectedItem < 0)
+   {
+      vector<KeyboardNav::NavItemDesc> descs;
+      descs.reserve(m_items.size());
+      for (const auto& item : m_items)
+      {
+         const bool selectable = item->IsSelectable();
+         const bool isInteractive = selectable && item->m_type != InGameUIItem::Type::Label && item->m_type != InGameUIItem::Type::Back;
+         descs.push_back({ selectable, isInteractive, false, true });
+      }
+      m_selectedItem = KeyboardNav::FindInitialFocusIndex(descs);
+   }
    else
    {
       m_selectedItem = clamp(m_selectedItem, 0, static_cast<int>(m_items.size()) - 1);

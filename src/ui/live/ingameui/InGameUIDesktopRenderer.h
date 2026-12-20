@@ -40,6 +40,8 @@ public:
    bool OnUINavigatePrev(InGameUIPage* page) override;
    bool OnUINavigateNext(InGameUIPage* page) override;
    bool OnUIAdjust(InGameUIPage* page, float direction, bool isInitialPress) override;
+   bool OnUIKeyboardAdjust(InGameUIPage* page, float direction, bool isInitialPress) override;
+   bool OnUIActivate(InGameUIPage* page) override;
    bool OnUIReleaseAdjust(InGameUIPage* page) override;
    bool OnUINavigateBack(InGameUIPage* page) override;
 
@@ -85,8 +87,12 @@ private:
    void EngageNav(InGameUIPage* page, int direction);
    bool IsNavSource(const InGameUIPage& page) const;
    bool IsItemNavFocusable(const InGameUIPage& page, int index) const;
+   bool IsItemFooterAction(const InGameUIPage& page, int index) const;
    bool HasNavFocusableItem(const InGameUIPage& page) const;
    void EnsureNavSelection(InGameUIPage& page, int direction);
+   vector<bool> BuildActivatableTabMask() const;
+   void ActivateFocusedTab();
+   void ActivateFocusedRailRow();
    void RenderContentPage(InGameUIPage& page, const vector<InGameUIPane>& panes, bool isNavSource, const string& pagePath);
    void RenderFooterActions(InGameUIPage& page);
    void RenderItems(InGameUIPage& page, const vector<InGameUIPane>& panes, bool isNavSource);
@@ -114,6 +120,7 @@ private:
    int m_navRailIndex = -1; // Focused rail row (-1: sync to the selected entry at next render)
    bool m_navWasActive = false; // Flipper-nav engagement as of the last rendered frame
    bool m_modalActive = false; // A modal pane replaced the whole UI on the last rendered frame (the page owns its input)
+   bool m_isSubPageOrPopup = false; // Active page is a popup or sub-page below the rail level
    bool m_stackedItemRows = false; // Portrait frame: item controls are stacked under their label instead of right-aligned
    bool m_railDeployed = false; // Narrow frame: the icon-folded rail is deployed over the item pane (hovered or focused navigation level)
    float m_railDeployAnim = 0.f; // Fold-to-deployed width animation (0: folded icon column, 1: fully deployed over the item pane)

@@ -204,6 +204,7 @@ private:
    // Notifications
    NotificationOverlay m_notificationOverlay;
    bool m_updateToastShown = false;
+   int m_updatePromptFocusIndex = 0;
 
    // MarkDown support
    ImGuiID markdown_start_id;

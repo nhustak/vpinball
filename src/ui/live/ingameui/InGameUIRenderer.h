@@ -30,6 +30,8 @@ public:
    virtual bool OnUINavigatePrev(InGameUIPage* page) { return false; }
    virtual bool OnUINavigateNext(InGameUIPage* page) { return false; }
    virtual bool OnUIAdjust(InGameUIPage* page, float direction, bool isInitialPress) { return false; }
+   virtual bool OnUIKeyboardAdjust(InGameUIPage* page, float direction, bool isInitialPress) { return OnUIAdjust(page, direction, isInitialPress); }
+   virtual bool OnUIActivate(InGameUIPage* page) { return OnUIAdjust(page, 1.f, true); }
    virtual bool OnUIReleaseAdjust(InGameUIPage* page) { return false; }
    virtual bool OnUINavigateBack(InGameUIPage* page) { return false; }
 

@@ -1,0 +1,214 @@
+// license:GPLv3+
+
+#pragma once
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace VPX::InGameUI::KeyboardNav
+{
+
+enum class NavKey
+{
+   Up,
+   Down,
+   Left,
+   Right,
+   Tab,
+   Enter,
+   Space,
+   Escape,
+   Backspace,
+   Slash,
+   LetterF,
+   Other
+};
+
+enum class NavAction
+{
+   None,
+   MovePrev,
+   MoveNext,
+   AdjustDec,
+   AdjustInc,
+   Activate,
+   Back,
+   FocusFilter
+};
+
+struct KeyModifiers
+{
+   bool shift = false;
+   bool ctrl = false;
+   bool alt = false;
+};
+
+struct NavContext
+{
+   bool textInputActive = false;
+   bool buttonCaptureActive = false;
+   bool hasQuickFilter = false;
+};
+
+// Maps a keyboard key press to a high-level UI navigation action.
+// Returns NavAction::None when a text input or button-capture modal owns keyboard input.
+NavAction MapKeyToNavAction(NavKey key, KeyModifiers mods, const NavContext& ctx);
+
+struct TextInputKeyResult
+{
+   bool exitTextInput = false;
+   bool clearFilter = false;
+   bool focusFirstListItem = false;
+};
+
+// Evaluates a key press while a single-line text input (such as the Quick Filter search bar) is active.
+// Typing and editing keys stay inside the text input; Down, Tab, Enter, and Escape exit cleanly to list navigation.
+TextInputKeyResult EvaluateTextInputKey(NavKey key, bool hasText);
+
+// Returns whether a fallback keyboard key should be suppressed because it is already bound to an
+// action that fires while the UI is open. Keys bound only to gameplay actions (e.g. Space -> CenterNudge)
+// are NOT suppressed so standard keyboard navigation always works.
+bool ShouldSuppressFallbackKey(bool isBoundToUIActiveAction);
+
+// Key repeat delay in milliseconds for held navigation keys (0 -> 500ms, 1 -> 250ms, 2+ -> 125ms).
+uint32_t GetRepeatDelayMs(int repeatCount);
+
+// Edge-detection helper for keyboard navigation keys with suppression support when modals or
+// text inputs own focus (prevents key-bleed on the frame a modal or text input closes).
+struct KeyEdgeLatch
+{
+   bool wasDown = false;
+
+   // Updates the latch and returns true only on a fresh rising edge (not down -> down).
+   bool Update(bool isDown);
+
+   // Marks the key as already consumed so holding it across a modal/text-input close will not re-fire.
+   void Suppress();
+
+   void Reset();
+};
+
+struct NavItemDesc
+{
+   bool selectable = false;
+   bool isInteractive = false;
+   bool isFooterAction = false;
+   bool isEnabled = true;
+};
+
+// Selects a sensible default focus index when a page, wizard step, or modal opens:
+// prefers the first enabled interactive control, falling back to the first enabled selectable item
+// (e.g. scrollable Markdown on read-only pages). Returns -1 if no item is selectable.
+int FindInitialFocusIndex(const std::vector<NavItemDesc>& items);
+
+// Moves focus vertically (direction < 0 = previous, direction > 0 = next) across enabled selectable items.
+// Supports wrapping or clamping at the ends. Returns -1 if no selectable item exists.
+int StepFocusIndex(const std::vector<NavItemDesc>& items, int currentIndex, int direction, bool wrap = true);
+
+// Moves focus horizontally across enabled footer actions (e.g. Previous / Next / Finish, or Reset / Undo / Save).
+// Returns -1 if currentIndex is not an enabled footer action; otherwise returns the new footer index.
+int StepHorizontalGroupIndex(const std::vector<NavItemDesc>& items, int currentIndex, int direction, bool wrap = true);
+
+// Moves focus across top-bar tabs, skipping non-activatable entries (such as title-only tabs).
+// Returns -1 if no tab is activatable.
+int StepActivatableTabIndex(const std::vector<bool>& activatableTabs, int currentIndex, int direction, bool wrap = true);
+
+// Finds the first activatable tab index (preferring preferredIndex if activatable), or -1 if none.
+int FindValidTabIndex(const std::vector<bool>& activatableTabs, int preferredIndex);
+
+// Steps an enum index in [0, count - 1] with wrap-around. Returns 0 when count <= 0.
+int StepEnumIndex(int currentIndex, int count, int direction);
+
+// Steps an integer slider value clamped to [minVal, maxVal].
+int StepIntValue(int currentValue, int minVal, int maxVal, int step, int direction);
+
+// Steps a floating-point slider value snapped to the step grid and clamped to [minVal, maxVal].
+float StepFloatValue(float currentValue, float minVal, float maxVal, float step, float direction);
+
+enum class ChromeNavLevel
+{
+   TopTabs,
+   SideRail,
+   PageItems
+};
+
+struct ChromeNavState
+{
+   ChromeNavLevel level = ChromeNavLevel::PageItems;
+   int tabIndex = -1;
+   int railIndex = -1;
+   int itemIndex = -1;
+};
+
+struct ChromeNavLayout
+{
+   std::vector<bool> activatableTabs;
+   int railCount = 0;
+   std::vector<NavItemDesc> items;
+   bool isSubPageOrPopup = false;
+   bool hasChrome = true;
+};
+
+enum class ChromeNavOutcome
+{
+   None,
+   FocusMoved,
+   ActivateTab,
+   ActivateRail,
+   ActivateItem,
+   AdjustItemDec,
+   AdjustItemInc,
+   NavigateBackPage,
+   CloseUI
+};
+
+// Pure state-machine transition for keyboard navigation inside the multi-level desktop chrome.
+ChromeNavOutcome ApplyChromeNavAction(ChromeNavState& state, NavAction action, const ChromeNavLayout& layout);
+
+// Focus stack preserving each page/modal's navigation state across push/pop transitions.
+struct FocusFrame
+{
+   std::string pageId;
+   ChromeNavLevel level = ChromeNavLevel::PageItems;
+   int selectedItem = -1;
+   int railIndex = -1;
+   int tabIndex = -1;
+};
+
+class FocusStack
+{
+public:
+   void Clear();
+   bool Empty() const { return m_frames.empty(); }
+   size_t Size() const { return m_frames.size(); }
+
+   void Push(const FocusFrame& frame);
+   bool Pop(FocusFrame& outRestored);
+   FocusFrame* Top();
+   const FocusFrame* Top() const;
+
+   // Updates the current top frame's selected item index (no-op if empty).
+   void UpdateTopSelection(int selectedItem, ChromeNavLevel level);
+
+private:
+   std::vector<FocusFrame> m_frames;
+};
+
+// Maps a 2D physical screen coordinate (x, y) to rotated UI space matching LiveUI::AddMousePosEvent
+// (rotate: 0 = 0 deg, 1 = 90 deg, 2 = 180 deg, 3 = 270 deg).
+// Keyboard arrow directions in rotated UI space are invariant (Up/Down/Left/Right always match
+// visual reading order because ImGui's layout space is already rotated).
+struct Vec2f
+{
+   float x = 0.f;
+   float y = 0.f;
+};
+
+Vec2f TransformPhysicalPointToUI(Vec2f physicalPt, Vec2f uiDisplaySize, int uiRotateQuarterTurns);
+
+// Maps a physical direction to visual UI direction. Because VPX rotates the UI layout itself by
+// m_rotate * 90 deg so text is upright for the viewer, keyboard arrows always map 1:1 to visual UI directions.
+NavKey MapKeyboardDirectionForRotation(NavKey key, int uiRotateQuarterTurns);
+
+}

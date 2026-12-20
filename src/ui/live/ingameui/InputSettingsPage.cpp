@@ -105,7 +105,13 @@ void InputMappingsPage::CollectPanes(vector<InGameUIPane>& panes)
    filterPane.measure = [](float availW, float) { return ImVec2(availW, ImGui::GetFrameHeight()); };
    filterPane.render = [this](const ImVec4& rect)
    {
-      RenderQuickFilterBar(m_player, rect, "##InputMappingsFilter", "Filter actions or inputs...", m_filter);
+      bool exitedToList = false;
+      RenderQuickFilterBar(m_player, rect, "##InputMappingsFilter", "Filter actions or inputs... (/ or Ctrl+F)", m_filter, &m_focusFilterRequested, &exitedToList);
+      if (exitedToList)
+      {
+         SelectItem(-1);
+         m_player->m_liveUI->m_inGameUI.EngageKeyboardNav();
+      }
    };
    panes.push_back(std::move(filterPane));
 }

@@ -178,6 +178,7 @@ void StartupWizardPage::GoToStep(int step)
    if (m_cancelPrompt)
    {
       m_cancelPrompt = false;
+      SelectItem(-1);
       RequestRebuild();
    }
    step = clamp(step, 0, GetStepCount() - 1);
@@ -185,6 +186,7 @@ void StartupWizardPage::GoToStep(int step)
       return;
    m_step = step;
    m_layoutPreviewState.Reset();
+   SelectItem(-1);
    RequestRebuild();
 }
 
@@ -203,6 +205,7 @@ void StartupWizardPage::BackOrCancel()
    if (m_cancelPrompt)
    {
       m_cancelPrompt = false; // Back to the wizard
+      SelectItem(-1);
       RequestRebuild();
    }
    else if (m_step == 0)
@@ -217,6 +220,7 @@ void StartupWizardPage::Cancel()
    if (!m_model->IsFinished() && StartupWizardModel::ShouldAutoOpen(g_settingsService.GetAppSettings()))
    {
       m_cancelPrompt = true;
+      SelectItem(-1);
       RequestRebuild();
       return;
    }
@@ -270,7 +274,10 @@ void StartupWizardPage::Finish()
    if (m_player->m_playMode == Player::PlayMode::Frontend)
       m_player->m_liveUI->m_frontendUI.Rescan();
    if (m_model->IsRestartRequired())
+   {
+      SelectItem(-1);
       RequestRebuild();
+   }
    else
       CloseOrBack();
 }

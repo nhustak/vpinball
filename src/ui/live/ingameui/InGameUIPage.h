@@ -51,11 +51,25 @@ public:
    virtual void SelectNextItem();
    virtual void SelectPrevItem();
    virtual void AdjustItem(float direction, bool isInitialPress);
+   virtual void ActivateItem();
    virtual void ReleaseAdjustedItem();
    bool IsAdjustable() const;
    virtual bool IsDefaults() const;
    virtual bool IsModified() const;
    virtual bool IsFlipperNavNeeded() const { return false; }
+   virtual bool HasQuickFilter() const { return false; }
+   virtual void RequestQuickFilterFocus() { }
+
+   bool ConsumeTextInputFocusRequest(int itemIndex)
+   {
+      if (m_focusTextInputItem == itemIndex)
+      {
+         m_focusTextInputItem = -1;
+         return true;
+      }
+      return false;
+   }
+   void RequestTextInputFocus(int itemIndex) { m_focusTextInputItem = itemIndex; }
 
    InGameUIItem* GetItem(const string& label) const;
 
@@ -168,6 +182,7 @@ private:
 
    bool m_defineActionPopup = false;
    InGameUIItem* m_defineActionItem = nullptr;
+   int m_focusTextInputItem = -1;
 
    // Folder/file selection dialogs are asynchronous: their result is applied to the targeted item on the next frame
    std::shared_ptr<string> m_pathSelectResult;

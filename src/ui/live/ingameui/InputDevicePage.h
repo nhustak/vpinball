@@ -21,6 +21,8 @@ public:
 
    void Update(float elapsedS) override;
    void CollectPanes(vector<InGameUIPane>& panes) override;
+   bool HasQuickFilter() const override { return true; }
+   void RequestQuickFilterFocus() override { m_focusFilterRequested = true; }
 
 private:
    // One bound device element (a button, or an axis qualified by its direction
@@ -71,6 +73,7 @@ private:
    size_t m_clickVariant = 0;
    string m_filter;
    string m_appliedFilter;
+   bool m_focusFilterRequested = false;
 };
 
 }
