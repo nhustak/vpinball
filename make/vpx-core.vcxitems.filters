@@ -3167,6 +3167,9 @@
     <ClInclude Include="$(SolutionDir)/../../src/input/SensorMapping.h">
       <Filter>input</Filter>
     </ClInclude>
+    <ClInclude Include="$(SolutionDir)/../../src/input/WindowsKeyHookPolicy.h">
+      <Filter>input</Filter>
+    </ClInclude>
     <ClInclude Include="$(SolutionDir)/../../src/input/SDLInputHandler.h">
       <Filter>input</Filter>
     </ClInclude>
