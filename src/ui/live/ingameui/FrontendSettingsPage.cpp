@@ -132,6 +132,12 @@ void FrontendSettingsPage::BuildPage()
       { g_settingsService.GetActiveSettings().SetFrontend_ThemeFolders(v, false); }, [](Settings& settings) { settings.Reset(Settings::m_propFrontend_ThemeFolders); },
       [](const string& v, Settings& settings, bool isTableOverride) { settings.Set(Settings::m_propFrontend_ThemeFolders, v, isTableOverride); }));
 
+   AddItem(std::make_unique<InGameUIItem>(InGameUIItem::LabelType::Header, "Controls"s));
+   AddItem(std::make_unique<InGameUIItem>( //
+      Settings::m_propFrontend_MagnaSaveAction, //
+      []() { return g_settingsService.GetActiveSettings().GetFrontend_MagnaSaveAction(); }, //
+      [](int, int v) { g_settingsService.GetActiveSettings().SetFrontend_MagnaSaveAction(v, false); }));
+
    AddItem(std::make_unique<InGameUIItem>(InGameUIItem::LabelType::Header, "Jukebox mode"s));
    AddItem(MakeJukeboxSecondsItem(Settings::m_propFrontend_JukeboxIdleDelay, "Idle delay"s, "Delay without meaningful input before the frontend enters jukebox mode."s,
       vector<std::pair<int, string>> { { 0, "Never"s }, { 600, "10 minutes"s }, { 300, "5 minutes"s }, { 180, "3 minutes"s }, { 120, "2 minutes"s }, { 60, "1 minute"s },

@@ -725,16 +725,27 @@ void InputManager::PushButtonEvent(uint16_t deviceId, uint16_t buttonId, uint64_
 
    if (m_buttonCaptureState == 1)
    {
-      const bool wasCaptured = std::ranges::find_if(m_buttonCapture,
-                                  [deviceId, buttonId](const ButtonMapping& bm) { return bm.GetDeviceId() == deviceId && bm.GetAxisOrButtonId() == buttonId; })
-         != m_buttonCapture.end();
-      if (!wasCaptured && isPressed)
+      if (deviceId == m_keyboardDeviceId && buttonId == static_cast<uint16_t>(SDL_SCANCODE_ESCAPE))
       {
-         m_buttonCapture.emplace_back(nullptr, nullptr, deviceId, buttonId);
+         if (isPressed)
+         {
+            m_buttonCapture.clear();
+            m_buttonCaptureState = 3; // Cancelled
+         }
       }
-      else if (wasCaptured)
+      else
       {
-         m_buttonCaptureState = 2;
+         const bool wasCaptured = std::ranges::find_if(m_buttonCapture,
+                                     [deviceId, buttonId](const ButtonMapping& bm) { return bm.GetDeviceId() == deviceId && bm.GetAxisOrButtonId() == buttonId; })
+            != m_buttonCapture.end();
+         if (!wasCaptured && isPressed)
+         {
+            m_buttonCapture.emplace_back(nullptr, nullptr, deviceId, buttonId);
+         }
+         else if (wasCaptured)
+         {
+            m_buttonCaptureState = 2;
+         }
       }
    }
 }
@@ -1000,7 +1011,20 @@ void InputManager::CreateInputActions()
                   else if (actionId == m_uiRightActionId)
                      m_player->m_liveUI->m_inGameUI.OnUIRightAction();
                   else if (actionId == m_launchBallActionId)
-                     m_player->m_liveUI->m_inGameUI.OnUIResetToDefaults();
+                  {
+                     // Keyboard Enter activates the focused Settings item (handled in InGameUI::HandlePageInput);
+                     // only non-Enter bindings (e.g. cabinet Launch Ball button) trigger Reset to Defaults.
+                     const bool nonReturnPressed = std::ranges::any_of(action.GetBindings(),
+                        [this](const InputAction::Binding& b)
+                        {
+                           if (b.suppressed || b.buttons.empty() || !std::ranges::all_of(b.buttons, [](const ButtonMapping& m) { return m.IsPressed(); }))
+                              return false;
+                           return b.buttons.size() != 1 || b.buttons[0].GetDeviceId() != m_keyboardDeviceId
+                              || b.buttons[0].GetAxisOrButtonId() != static_cast<uint16_t>(SDL_SCANCODE_RETURN);
+                        });
+                     if (nonReturnPressed)
+                        m_player->m_liveUI->m_inGameUI.OnUIResetToDefaults();
+                  }
                   else if (std::ranges::find(m_addCreditActionId, actionId) != std::end(m_addCreditActionId))
                      m_player->m_liveUI->m_inGameUI.OnUICancelChanges();
                   else if (actionId == m_startActionId)
@@ -1533,6 +1557,12 @@ void InputManager::UnregisterOnUpdate(InputAction* action)
 void InputManager::StartButtonCapture()
 {
    assert(m_buttonCaptureState != 1);
+   m_buttonCaptureState = 1;
+   m_buttonCapture.clear();
+}
+
+void InputManager::RestartButtonCapture()
+{
    m_buttonCaptureState = 1;
    m_buttonCapture.clear();
 }

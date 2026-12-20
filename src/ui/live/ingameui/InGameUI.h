@@ -60,6 +60,11 @@ private:
    ImVec2 m_prevMousePos;
    bool m_useFlipperNav = false;
    bool m_itemAdjustWasPressed = false;
+   bool m_upArrowWasPressed = false;
+   bool m_downArrowWasPressed = false;
+   bool m_leftArrowWasPressed = false;
+   bool m_rightArrowWasPressed = false;
+   bool m_enterWasPressed = false;
    int m_flipperNavRepeatCount = 0;
    uint64_t m_flipperNavStart = 0;
    ankerl::unordered_dense::map<string, std::function<std::unique_ptr<InGameUIPage>()>> m_pages;

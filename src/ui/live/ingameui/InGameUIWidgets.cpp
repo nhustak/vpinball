@@ -6,6 +6,7 @@
 #include "InGameUIPage.h"
 
 #include "core/VPApp.h"
+#include "ui/live/IconsLucide.h"
 #include "ui/live/LiveUI.h"
 #include "ui/live/ImGuiHelpers.h"
 
@@ -102,7 +103,6 @@ void RenderInputActionPopup(Player* player, InGameUIPage& page)
    if (item && page.IsInputActionPopupPending() && !ImGui::IsPopupOpen((item->m_label + " input binding").c_str()))
    {
       ImGui::OpenPopup((item->m_label + " input binding").c_str());
-      ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NoMouse;
       ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NoKeyboard;
       player->m_pininput.StartButtonCapture();
    }
@@ -113,11 +113,47 @@ void RenderInputActionPopup(Player* player, InGameUIPage& page)
       ImGui::Separator();
       ImGui::Spacing();
       ImGui::Text("New mapping: %s", player->m_pininput.GetMappingLabel(player->m_pininput.GetButtonCapture()).c_str());
+      if (const size_t bindingCount = item->m_inputAction->GetBindings().size(); bindingCount > 0)
+      {
+         ImGui::Spacing();
+         ImGui::Separator();
+         ImGui::Spacing();
+         ImGui::TextDisabled("Current bindings:");
+         size_t removeIndex = bindingCount;
+         for (size_t b = 0; b < bindingCount; ++b)
+         {
+            const bool clicked = IconButtonInk(ICON_LC_X, std::format("##RemovePopupBinding{}", b).c_str()) || ImGui::IsItemClicked(ImGuiMouseButton_Left);
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
+               ImGui::SetTooltip("Remove this binding");
+            if (clicked)
+               removeIndex = b;
+            ImGui::SameLine();
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(item->m_inputAction->GetBindingLabel(b).c_str());
+         }
+         if (removeIndex < bindingCount)
+         {
+            item->m_inputAction->RemoveMapping(removeIndex);
+            // Discard the mouse click that pressed the remove button so it is not captured as a binding
+            player->m_pininput.RestartButtonCapture();
+         }
+      }
       ImGui::Spacing();
       ImGui::Separator();
-      if (player->m_pininput.IsButtonCaptureDone())
+      ImGui::Spacing();
+      const bool cancelClicked = ImGui::Button("Cancel") || ImGui::IsItemClicked(ImGuiMouseButton_Left);
+      ImGui::SameLine();
+      ImGui::AlignTextToFramePadding();
+      ImGui::TextDisabled("or press Esc to cancel");
+      if (cancelClicked || player->m_pininput.IsButtonCaptureCancelled())
       {
-         ImGui::GetIO().ConfigFlags &= ~ImGuiConfigFlags_NoMouse;
+         ImGui::GetIO().ConfigFlags &= ~ImGuiConfigFlags_NoKeyboard;
+         player->m_pininput.EndButtonCapture();
+         ImGui::CloseCurrentPopup();
+         page.CloseInputActionPopup();
+      }
+      else if (player->m_pininput.IsButtonCaptureDone())
+      {
          ImGui::GetIO().ConfigFlags &= ~ImGuiConfigFlags_NoKeyboard;
          item->m_inputAction->AddMapping(player->m_pininput.GetButtonCapture());
          player->m_pininput.EndButtonCapture();

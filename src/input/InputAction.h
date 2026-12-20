@@ -36,6 +36,7 @@ public:
    void SaveMapping(Settings& settings) const;
    void SetMapping(const string& mappingString);
    void AddMapping(const vector<ButtonMapping>& mapping);
+   void RemoveMapping(size_t index);
    void UnmapDevice(uint16_t deviceId);
    void UnmapElement(uint16_t deviceId, uint16_t axisOrButtonId, float axisThreshold, bool axisReversed, bool directOnly = false, bool byElementIdOnly = false);
    bool IsMappedToDevice(uint16_t deviceId) const;
@@ -46,6 +47,7 @@ public:
    string GetMappingString() const;
    string GetStoredMappingString(const Settings& settings) const;
    string GetMappingLabel() const;
+   string GetBindingLabel(size_t index) const;
    using MappingBindings = vector<vector<ButtonMapping>>;
    static MappingBindings ParseMappingString(const string& mappingString, EventManager* eventManager);
    static bool IsSameMapping(const vector<ButtonMapping>& mappingA, const vector<ButtonMapping>& mappingB);

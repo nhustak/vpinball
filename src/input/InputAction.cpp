@@ -100,6 +100,14 @@ void InputAction::AddMapping(const vector<ButtonMapping>& mapping)
    m_inputBindings.push_back(std::move(newBinding));
 }
 
+void InputAction::RemoveMapping(size_t index)
+{
+   if (index >= m_inputBindings.size())
+      return;
+   m_inputBindings.erase(m_inputBindings.begin() + static_cast<ptrdiff_t>(index));
+   OnInputChanged(nullptr);
+}
+
 void InputAction::UnmapDevice(uint16_t deviceId)
 {
    for (auto it = m_inputBindings.begin(); it < m_inputBindings.end();)
@@ -237,6 +245,13 @@ string InputAction::GetMappingLabel() const
       firstOr = false;
    }
    return result.str();
+}
+
+string InputAction::GetBindingLabel(size_t index) const
+{
+   if (index >= m_inputBindings.size())
+      return ""s;
+   return m_eventManager->GetMappingLabel(m_inputBindings[index].buttons);
 }
 
 int InputAction::NewDirectStateSlot()
