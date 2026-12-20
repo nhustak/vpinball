@@ -30,6 +30,7 @@ set(VPX_TEST_SOURCES
    tests/core/test-startupwizard.cpp
    tests/core/test-tablecatalog.cpp
    tests/core/test-tabledb.cpp
+   tests/core/test-unattended.cpp
    tests/input/test-buttonmapping.cpp
    tests/input/test-inputaction.cpp
    tests/input/test-plunger-kalman.cpp
@@ -112,9 +113,11 @@ set(VPX_TEST_SOURCES
    tests/ui/test-frontendnavview.cpp
    tests/ui/test-frontendtheme.cpp
    tests/ui/test-imguihelpers.cpp
+   tests/ui/test-quickfilter.cpp
    tests/ui/test-referenceimage.cpp
    tests/ui/test-scriptanalysis.cpp
    tests/ui/test-wallcircle.cpp
+   tests/utils/test-logger-errors.cpp
    tests/vpx-test.cpp
    tests/vpx-test.h
 )

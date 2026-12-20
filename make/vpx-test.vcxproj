@@ -66,6 +66,7 @@
     <ClCompile Include="../../tests/core/test-startupwizard.cpp" />
     <ClCompile Include="../../tests/core/test-tablecatalog.cpp" />
     <ClCompile Include="../../tests/core/test-tabledb.cpp" />
+    <ClCompile Include="../../tests/core/test-unattended.cpp" />
     <ClCompile Include="../../tests/input/test-buttonmapping.cpp" />
     <ClCompile Include="../../tests/input/test-inputaction.cpp" />
     <ClCompile Include="../../tests/input/test-plunger-kalman.cpp" />
@@ -157,9 +158,11 @@
     <ClCompile Include="../../tests/ui/test-frontendnavview.cpp" />
     <ClCompile Include="../../tests/ui/test-frontendtheme.cpp" />
     <ClCompile Include="../../tests/ui/test-imguihelpers.cpp" />
+    <ClCompile Include="../../tests/ui/test-quickfilter.cpp" />
     <ClCompile Include="../../tests/ui/test-referenceimage.cpp" />
     <ClCompile Include="../../tests/ui/test-scriptanalysis.cpp" />
     <ClCompile Include="../../tests/ui/test-wallcircle.cpp" />
+    <ClCompile Include="../../tests/utils/test-logger-errors.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="../../tests/physics/physics-harness.h" />

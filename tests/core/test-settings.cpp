@@ -181,4 +181,160 @@ TEST_CASE("Settings")
       CHECK(settings.GetPlayer_PlayfieldWidth() == 1024);
       CHECK(settings.GetPlayer_BallTrailStrength() == doctest::Approx(0.9f));
    }
+
+   SUBCASE("frontend display and window placement ini round-trip")
+   {
+      const std::filesystem::path iniPath = GetTestTmpDir() / "window-placement-settings.ini";
+      std::error_code ec;
+      std::filesystem::remove(iniPath, ec);
+
+      {
+         Settings settings;
+         settings.SetIniPath(iniPath);
+         settings.SetFrontend_Display("Backglass"s, false);
+
+         settings.SetWindow_Display(VPXWindowId::VPXWINDOW_Playfield, "DISPLAY1"s, false);
+         settings.SetWindow_WndX(VPXWindowId::VPXWINDOW_Playfield, 120, false);
+         settings.SetWindow_WndY(VPXWindowId::VPXWINDOW_Playfield, 80, false);
+         settings.SetWindow_Width(VPXWindowId::VPXWINDOW_Playfield, 1920, false);
+         settings.SetWindow_Height(VPXWindowId::VPXWINDOW_Playfield, 1080, false);
+
+         settings.SetWindow_Display(VPXWindowId::VPXWINDOW_Backglass, "DISPLAY2"s, false);
+         settings.SetWindow_WndX(VPXWindowId::VPXWINDOW_Backglass, 40, false);
+         settings.SetWindow_WndY(VPXWindowId::VPXWINDOW_Backglass, 60, false);
+         settings.SetWindow_Width(VPXWindowId::VPXWINDOW_Backglass, 1280, false);
+         settings.SetWindow_Height(VPXWindowId::VPXWINDOW_Backglass, 720, false);
+
+         settings.SetWindow_Display(VPXWindowId::VPXWINDOW_ScoreView, "DISPLAY3"s, false);
+         settings.SetWindow_WndX(VPXWindowId::VPXWINDOW_ScoreView, 16, false);
+         settings.SetWindow_WndY(VPXWindowId::VPXWINDOW_ScoreView, 32, false);
+         settings.SetWindow_Width(VPXWindowId::VPXWINDOW_ScoreView, 1024, false);
+         settings.SetWindow_Height(VPXWindowId::VPXWINDOW_ScoreView, 256, false);
+
+         settings.SetWindow_Display(VPXWindowId::VPXWINDOW_Topper, "DISPLAY4"s, false);
+         settings.SetWindow_WndX(VPXWindowId::VPXWINDOW_Topper, 10, false);
+         settings.SetWindow_WndY(VPXWindowId::VPXWINDOW_Topper, 20, false);
+         settings.SetWindow_Width(VPXWindowId::VPXWINDOW_Topper, 1280, false);
+         settings.SetWindow_Height(VPXWindowId::VPXWINDOW_Topper, 390, false);
+
+         settings.Save();
+      }
+      REQUIRE(FileExists(iniPath));
+
+      Settings loaded;
+      loaded.SetIniPath(iniPath);
+      CHECK(loaded.Load(false));
+      CHECK(loaded.GetFrontend_Display() == "Backglass");
+
+      CHECK(loaded.GetWindow_Display(VPXWindowId::VPXWINDOW_Playfield) == "DISPLAY1");
+      CHECK(loaded.GetWindow_WndX(VPXWindowId::VPXWINDOW_Playfield) == 120);
+      CHECK(loaded.GetWindow_WndY(VPXWindowId::VPXWINDOW_Playfield) == 80);
+      CHECK(loaded.GetWindow_Width(VPXWindowId::VPXWINDOW_Playfield) == 1920);
+      CHECK(loaded.GetWindow_Height(VPXWindowId::VPXWINDOW_Playfield) == 1080);
+
+      CHECK(loaded.GetWindow_Display(VPXWindowId::VPXWINDOW_Backglass) == "DISPLAY2");
+      CHECK(loaded.GetWindow_WndX(VPXWindowId::VPXWINDOW_Backglass) == 40);
+      CHECK(loaded.GetWindow_WndY(VPXWindowId::VPXWINDOW_Backglass) == 60);
+      CHECK(loaded.GetWindow_Width(VPXWindowId::VPXWINDOW_Backglass) == 1280);
+      CHECK(loaded.GetWindow_Height(VPXWindowId::VPXWINDOW_Backglass) == 720);
+
+      CHECK(loaded.GetWindow_Display(VPXWindowId::VPXWINDOW_ScoreView) == "DISPLAY3");
+      CHECK(loaded.GetWindow_WndX(VPXWindowId::VPXWINDOW_ScoreView) == 16);
+      CHECK(loaded.GetWindow_WndY(VPXWindowId::VPXWINDOW_ScoreView) == 32);
+      CHECK(loaded.GetWindow_Width(VPXWindowId::VPXWINDOW_ScoreView) == 1024);
+      CHECK(loaded.GetWindow_Height(VPXWindowId::VPXWINDOW_ScoreView) == 256);
+
+      CHECK(loaded.GetWindow_Display(VPXWindowId::VPXWINDOW_Topper) == "DISPLAY4");
+      CHECK(loaded.GetWindow_WndX(VPXWindowId::VPXWINDOW_Topper) == 10);
+      CHECK(loaded.GetWindow_WndY(VPXWindowId::VPXWINDOW_Topper) == 20);
+      CHECK(loaded.GetWindow_Width(VPXWindowId::VPXWINDOW_Topper) == 1280);
+      CHECK(loaded.GetWindow_Height(VPXWindowId::VPXWINDOW_Topper) == 390);
+   }
+
+   SUBCASE("frontend display and window placement table overrides")
+   {
+      const std::filesystem::path tableIniPath = GetTestTmpDir() / "window-placement-table.ini";
+      std::error_code ec;
+      std::filesystem::remove(tableIniPath, ec);
+
+      Settings parent;
+      parent.SetFrontend_Display("ScoreView"s, false);
+      parent.SetWindow_Display(VPXWindowId::VPXWINDOW_Playfield, "DISPLAY1"s, false);
+      parent.SetWindow_WndX(VPXWindowId::VPXWINDOW_Playfield, 100, false);
+      parent.SetWindow_WndY(VPXWindowId::VPXWINDOW_Playfield, 50, false);
+      parent.SetWindow_Width(VPXWindowId::VPXWINDOW_Playfield, 1920, false);
+      parent.SetWindow_Height(VPXWindowId::VPXWINDOW_Playfield, 1080, false);
+      parent.SetWindow_Display(VPXWindowId::VPXWINDOW_Backglass, "DISPLAY2"s, false);
+      parent.SetWindow_WndX(VPXWindowId::VPXWINDOW_Backglass, 10, false);
+      parent.SetWindow_WndY(VPXWindowId::VPXWINDOW_Backglass, 20, false);
+      parent.SetWindow_Width(VPXWindowId::VPXWINDOW_Backglass, 1280, false);
+      parent.SetWindow_Height(VPXWindowId::VPXWINDOW_Backglass, 720, false);
+
+      Settings table(&parent);
+      table.SetIniPath(tableIniPath);
+
+      // Inherits parent values before any table override
+      CHECK(table.GetFrontend_Display() == "ScoreView");
+      CHECK(table.GetWindow_Display(VPXWindowId::VPXWINDOW_Playfield) == "DISPLAY1");
+      CHECK(table.GetWindow_WndX(VPXWindowId::VPXWINDOW_Playfield) == 100);
+      CHECK(table.GetWindow_WndY(VPXWindowId::VPXWINDOW_Playfield) == 50);
+      CHECK(table.GetWindow_Width(VPXWindowId::VPXWINDOW_Playfield) == 1920);
+      CHECK(table.GetWindow_Height(VPXWindowId::VPXWINDOW_Playfield) == 1080);
+
+      // Table overrides affect only the child store, leaving parent unchanged
+      table.SetFrontend_Display("DISPLAY3"s, true);
+      table.SetWindow_Display(VPXWindowId::VPXWINDOW_Playfield, "DISPLAY3"s, true);
+      table.SetWindow_WndX(VPXWindowId::VPXWINDOW_Playfield, 250, true);
+      table.SetWindow_WndY(VPXWindowId::VPXWINDOW_Playfield, 150, true);
+      table.SetWindow_Width(VPXWindowId::VPXWINDOW_Playfield, 1600, true);
+      table.SetWindow_Height(VPXWindowId::VPXWINDOW_Playfield, 900, true);
+
+      CHECK(table.GetFrontend_Display() == "DISPLAY3");
+      CHECK(table.GetWindow_Display(VPXWindowId::VPXWINDOW_Playfield) == "DISPLAY3");
+      CHECK(table.GetWindow_WndX(VPXWindowId::VPXWINDOW_Playfield) == 250);
+      CHECK(table.GetWindow_WndY(VPXWindowId::VPXWINDOW_Playfield) == 150);
+      CHECK(table.GetWindow_Width(VPXWindowId::VPXWINDOW_Playfield) == 1600);
+      CHECK(table.GetWindow_Height(VPXWindowId::VPXWINDOW_Playfield) == 900);
+
+      CHECK(parent.GetFrontend_Display() == "ScoreView");
+      CHECK(parent.GetWindow_Display(VPXWindowId::VPXWINDOW_Playfield) == "DISPLAY1");
+      CHECK(parent.GetWindow_WndX(VPXWindowId::VPXWINDOW_Playfield) == 100);
+      CHECK(parent.GetWindow_WndY(VPXWindowId::VPXWINDOW_Playfield) == 50);
+      CHECK(parent.GetWindow_Width(VPXWindowId::VPXWINDOW_Playfield) == 1920);
+      CHECK(parent.GetWindow_Height(VPXWindowId::VPXWINDOW_Playfield) == 1080);
+
+      // Table overrides persist to the table INI while non-overridden windows still inherit from parent
+      table.Save();
+      REQUIRE(FileExists(tableIniPath));
+
+      Settings reloaded(&parent);
+      reloaded.SetIniPath(tableIniPath);
+      CHECK(reloaded.Load(false));
+      CHECK(reloaded.GetFrontend_Display() == "DISPLAY3");
+      CHECK(reloaded.GetWindow_Display(VPXWindowId::VPXWINDOW_Playfield) == "DISPLAY3");
+      CHECK(reloaded.GetWindow_WndX(VPXWindowId::VPXWINDOW_Playfield) == 250);
+      CHECK(reloaded.GetWindow_WndY(VPXWindowId::VPXWINDOW_Playfield) == 150);
+      CHECK(reloaded.GetWindow_Width(VPXWindowId::VPXWINDOW_Playfield) == 1600);
+      CHECK(reloaded.GetWindow_Height(VPXWindowId::VPXWINDOW_Playfield) == 900);
+      CHECK(reloaded.GetWindow_Display(VPXWindowId::VPXWINDOW_Backglass) == "DISPLAY2");
+      CHECK(reloaded.GetWindow_WndX(VPXWindowId::VPXWINDOW_Backglass) == 10);
+      CHECK(reloaded.GetWindow_WndY(VPXWindowId::VPXWINDOW_Backglass) == 20);
+      CHECK(reloaded.GetWindow_Width(VPXWindowId::VPXWINDOW_Backglass) == 1280);
+      CHECK(reloaded.GetWindow_Height(VPXWindowId::VPXWINDOW_Backglass) == 720);
+
+      // Resetting overrides falls back to parent values
+      reloaded.ResetFrontend_Display();
+      reloaded.ResetWindow_Display(VPXWindowId::VPXWINDOW_Playfield);
+      reloaded.ResetWindow_WndX(VPXWindowId::VPXWINDOW_Playfield);
+      reloaded.ResetWindow_WndY(VPXWindowId::VPXWINDOW_Playfield);
+      reloaded.ResetWindow_Width(VPXWindowId::VPXWINDOW_Playfield);
+      reloaded.ResetWindow_Height(VPXWindowId::VPXWINDOW_Playfield);
+
+      CHECK(reloaded.GetFrontend_Display() == "ScoreView");
+      CHECK(reloaded.GetWindow_Display(VPXWindowId::VPXWINDOW_Playfield) == "DISPLAY1");
+      CHECK(reloaded.GetWindow_WndX(VPXWindowId::VPXWINDOW_Playfield) == 100);
+      CHECK(reloaded.GetWindow_WndY(VPXWindowId::VPXWINDOW_Playfield) == 50);
+      CHECK(reloaded.GetWindow_Width(VPXWindowId::VPXWINDOW_Playfield) == 1920);
+      CHECK(reloaded.GetWindow_Height(VPXWindowId::VPXWINDOW_Playfield) == 1080);
+   }
 }
