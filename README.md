@@ -6,6 +6,8 @@
 *An open source pinball table editor and simulator.*
 
 > **Note:** This is an unofficial fork of Visual Pinball (`nhustak/vpinball`), **not** the official repository. Visual Pinball was started by Randy Davis, open sourced in 2010, and is continued by the Visual Pinball development team at the official upstream repository: **[vpinball/vpinball](https://github.com/vpinball/vpinball)**.
+>
+> **Development Approach:** This fork is developed almost exclusively with AI, guided by 35 years of software engineering experience and deep proficiency in AI-assisted development. Because the upstream Visual Pinball team's policies around AI-assisted contributions make upstreaming impractical, the fixes and enhancements built here are maintained independently in this fork rather than submitted upstream.
 
 ## Fork Features & Improvements
 
