@@ -265,7 +265,7 @@ bool TrayIcon::Create(Callbacks callbacks, bool unattendedMode)
    }
    else
    {
-      impl->icon = LoadIconW(nullptr, IDI_APPLICATION);
+      impl->icon = LoadIconW(nullptr, MAKEINTRESOURCEW(32512)); // IDI_APPLICATION (wide form; this TU is not built with UNICODE)
       impl->ownsIcon = false;
    }
 
