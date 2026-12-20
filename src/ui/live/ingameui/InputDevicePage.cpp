@@ -12,6 +12,7 @@
 #include "renderer/RenderDevice.h"
 #include "ui/live/LiveUI.h"
 #include "ui/live/ingameui/DeviceLayouts.h"
+#include "ui/live/ingameui/InGameUIWidgets.h"
 
 
 namespace VPX::InGameUI
@@ -47,6 +48,16 @@ namespace
 
 }
 
+void InputDevicePage::Update(float elapsedS)
+{
+   if (m_filter != m_appliedFilter)
+   {
+      m_appliedFilter = m_filter;
+      RequestRebuild();
+   }
+   InGameUIPage::Update(elapsedS);
+}
+
 void InputDevicePage::BuildPage()
 {
    InputManager& input = m_player->m_pininput;
@@ -74,9 +85,9 @@ void InputDevicePage::BuildPage()
    AddItem(std::make_unique<InGameUIItem>(InGameUIItem::LabelType::Header, "Action mappings"s));
    const bool hasActionRows = BuildActionMappingItems(hasActionMapping, actions, storedMappings);
    bool hasSensorMapping = false;
-   BuildSensorMappingItems(hasSensorMapping);
-   if (!hasActionRows && !hasSensorMapping)
-      AddItem(std::make_unique<InGameUIItem>(InGameUIItem::LabelType::Info, "No mapping defined for this device"s));
+   const bool hasSensorRows = BuildSensorMappingItems(hasSensorMapping);
+   if (!hasActionRows && !hasSensorRows)
+      AddItem(std::make_unique<InGameUIItem>(InGameUIItem::LabelType::Info, m_filter.empty() ? "No mapping defined for this device"s : "No matching mappings"s));
 
    const auto noAutoLayoutId = Settings::GetRegistry().GetPropertyId("Input"s, std::format("Device.{}.NoAutoLayout", m_deviceSettingId));
    if (m_player->m_pininput.HasDeviceDefaultMapping(m_deviceId))
@@ -261,13 +272,13 @@ void InputDevicePage::EnsureSelectedElement()
       }
 }
 
-void InputDevicePage::AddElementComboItem(const ElementMapping& element, const vector<InputAction*>& actions, const StoredMappingSnapshot& storedMappings)
+bool InputDevicePage::AddElementComboItem(const ElementMapping& element, const vector<InputAction*>& actions, const StoredMappingSnapshot& storedMappings, bool applyFilter)
 {
    vector<string> actionNames { "Not mapped"s };
    for (const InputAction* action : actions)
       actionNames.push_back(action->GetLabel());
 
-   string tooltip = "Select the action triggered by this input element."s;
+   string tooltip;
    // The actions this element also participates in, besides the one owning the
    // direct mapping shown in the dropdown: chord owners name the other
    // button(s) to press together ("with X and Y"), additional direct bindings
@@ -315,12 +326,21 @@ void InputDevicePage::AddElementComboItem(const ElementMapping& element, const v
       // else: the action owning the dropdown's direct mapping, not an "also"
    }
    if (alsoTriggers.size() == 1)
-      tooltip += "\nAlso triggers "s + alsoTriggers.front();
+      tooltip = "Also triggers "s + alsoTriggers.front();
    else if (!alsoTriggers.empty())
    {
-      tooltip += "\nAlso triggers:"s;
+      tooltip = "Also triggers:"s;
       for (const string& also : alsoTriggers)
          tooltip += "\n- "s + also;
+   }
+   if (applyFilter && !m_filter.empty())
+   {
+      const string directActionLabel = shownOwner ? shownOwner->GetLabel() : "Not mapped"s;
+      const bool matches = ContainsCaseInsensitive(element.label, m_filter)
+         || ContainsCaseInsensitive(directActionLabel, m_filter)
+         || ContainsCaseInsensitive(tooltip, m_filter);
+      if (!matches)
+         return false;
    }
    const auto ownerIndex = [this, element, actions]()
    {
@@ -380,6 +400,7 @@ void InputDevicePage::AddElementComboItem(const ElementMapping& element, const v
          }
          RequestRebuild();
       }));
+   return true;
 }
 
 bool InputDevicePage::UseGenericElementRows() const { return m_layout == nullptr && m_player->m_pininput.GetDeviceType(m_deviceId) == InputManager::DeviceType::Joystick; }
@@ -441,23 +462,28 @@ bool InputDevicePage::BuildActionMappingItems(bool& hasMapping, const vector<Inp
    vector<ElementMapping> elements = UseGenericElementRows() ? CollectGenericElementMappings(boundElements) : boundElements;
    vector<ElementMapping> storedOnlyElements = CollectUnmappedStoredElementMappings(elements, storedMappings);
    elements.insert(elements.end(), std::make_move_iterator(storedOnlyElements.begin()), std::make_move_iterator(storedOnlyElements.end()));
+   bool anyAdded = false;
    for (const ElementMapping& element : elements)
-      AddElementComboItem(element, actions, storedMappings);
-   return !elements.empty();
+      anyAdded |= AddElementComboItem(element, actions, storedMappings, true);
+   return anyAdded;
 }
 
-void InputDevicePage::BuildSensorMappingItems(bool& hasMapping)
+bool InputDevicePage::BuildSensorMappingItems(bool& hasMapping)
 {
    const InputManager& input = m_player->m_pininput;
    // Same element-first order as the action mappings, without sensor indices
    // (several sensors can be merged into the same logical one at runtime)
-   const auto addSensorItem = [this, &hasMapping](const string& sensorLabel, uint16_t axisId)
+   bool anyAdded = false;
+   const auto addSensorItem = [this, &hasMapping, &anyAdded](const string& sensorLabel, uint16_t axisId)
    {
-      if (!hasMapping)
-         AddItem(std::make_unique<InGameUIItem>(InGameUIItem::LabelType::Header, "Sensor mappings"s));
       hasMapping = true;
-      AddItem(std::make_unique<InGameUIItem>(
-         InGameUIItem::LabelType::Info, std::format("{}: {}", XRElementNameToFriendly(m_player->m_pininput.GetDeviceElementName(m_deviceId, axisId)), sensorLabel)));
+      const string elementName = XRElementNameToFriendly(m_player->m_pininput.GetDeviceElementName(m_deviceId, axisId));
+      if (!m_filter.empty() && !ContainsCaseInsensitive(elementName, m_filter) && !ContainsCaseInsensitive(sensorLabel, m_filter))
+         return;
+      if (!anyAdded)
+         AddItem(std::make_unique<InGameUIItem>(InGameUIItem::LabelType::Header, "Sensor mappings"s));
+      anyAdded = true;
+      AddItem(std::make_unique<InGameUIItem>(InGameUIItem::LabelType::Info, std::format("{}: {}", elementName, sensorLabel)));
    };
 
    for (int i = 0; i < input.m_plungerHandler->GetSensorCount(); i++)
@@ -492,27 +518,38 @@ void InputDevicePage::BuildSensorMappingItems(bool& hasMapping)
          addNudgeItem("Y vel."s, cabinetSensor->GetYVelSensor());
       }
    }
+   return anyAdded;
 }
 
 void InputDevicePage::CollectPanes(vector<InGameUIPane>& panes)
 {
    InGameUIPage::CollectPanes(panes);
 
-   if (m_layout == nullptr)
-      return;
-
-   InGameUIPane pane;
-   pane.placement = InGameUIPane::Placement::Header;
-   pane.id = "deviceLayout"s;
-   pane.measure = [this](float availW, float availH)
+   if (m_layout != nullptr)
    {
-      const float labelColW = min(availW * 0.16f, 160.f);
-      const float bandH = 2.f * (ImGui::GetTextLineHeight() + 8.f);
-      const float imgW = min(availW - 2.f * labelColW, std::max(0.f, availH - 2.f * bandH) * m_layout->aspect);
-      return ImVec2(availW, min(2.f * bandH + imgW / m_layout->aspect, availH));
+      InGameUIPane pane;
+      pane.placement = InGameUIPane::Placement::Header;
+      pane.id = "deviceLayout"s;
+      pane.measure = [this](float availW, float availH)
+      {
+         const float labelColW = min(availW * 0.16f, 160.f);
+         const float bandH = 2.f * (ImGui::GetTextLineHeight() + 8.f);
+         const float imgW = min(availW - 2.f * labelColW, std::max(0.f, availH - 2.f * bandH) * m_layout->aspect);
+         return ImVec2(availW, min(2.f * bandH + imgW / m_layout->aspect, availH));
+      };
+      pane.render = [this](const ImVec4& rect) { RenderDeviceLayout(rect); };
+      panes.push_back(std::move(pane));
+   }
+
+   InGameUIPane filterPane;
+   filterPane.placement = InGameUIPane::Placement::Header;
+   filterPane.id = "inputDeviceFilter"s;
+   filterPane.measure = [](float availW, float) { return ImVec2(availW, ImGui::GetFrameHeight()); };
+   filterPane.render = [this](const ImVec4& rect)
+   {
+      RenderQuickFilterBar(m_player, rect, "##InputDeviceFilter", "Filter actions or inputs...", m_filter);
    };
-   pane.render = [this](const ImVec4& rect) { RenderDeviceLayout(rect); };
-   panes.push_back(std::move(pane));
+   panes.push_back(std::move(filterPane));
 }
 
 void InputDevicePage::RenderDeviceLayout(const ImVec4& rect)

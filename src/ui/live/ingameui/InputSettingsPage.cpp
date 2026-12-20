@@ -4,6 +4,7 @@
 #include "InputSettingsPage.h"
 
 #include "ui/live/LiveUI.h"
+#include "ui/live/ingameui/InGameUIWidgets.h"
 #include "ui/live/ingameui/InputDevicePage.h"
 #include "ui/live/ingameui/TouchDevicePage.h"
 
@@ -84,9 +85,55 @@ InputMappingsPage::InputMappingsPage()
 {
 }
 
+void InputMappingsPage::Update(float elapsedS)
+{
+   if (m_filter != m_appliedFilter)
+   {
+      m_appliedFilter = m_filter;
+      RequestRebuild();
+   }
+   InGameUIPage::Update(elapsedS);
+}
+
+void InputMappingsPage::CollectPanes(vector<InGameUIPane>& panes)
+{
+   InGameUIPage::CollectPanes(panes);
+
+   InGameUIPane filterPane;
+   filterPane.placement = InGameUIPane::Placement::Header;
+   filterPane.id = "inputMappingsFilter"s;
+   filterPane.measure = [](float availW, float) { return ImVec2(availW, ImGui::GetFrameHeight()); };
+   filterPane.render = [this](const ImVec4& rect)
+   {
+      RenderQuickFilterBar(m_player, rect, "##InputMappingsFilter", "Filter actions or inputs...", m_filter);
+   };
+   panes.push_back(std::move(filterPane));
+}
+
 void InputMappingsPage::BuildPage()
 {
+   bool anyShown = false;
    for (auto& action : m_player->m_pininput.GetInputActions())
+   {
+      if (!m_filter.empty())
+      {
+         bool matches = ContainsCaseInsensitive(action->GetLabel(), m_filter) || ContainsCaseInsensitive(action->GetMappingLabel(), m_filter);
+         if (!matches)
+         {
+            for (size_t b = 0; b < action->GetBindings().size(); ++b)
+               if (ContainsCaseInsensitive(action->GetBindingLabel(b), m_filter))
+               {
+                  matches = true;
+                  break;
+               }
+         }
+         if (!matches)
+            continue;
+      }
       AddItem(std::make_unique<InGameUIItem>(action->GetLabel(), "Select to add a new input binding (single button or chord). Press Left to remove the last binding."s, action.get()));
+      anyShown = true;
+   }
+   if (!anyShown && !m_filter.empty())
+      AddItem(std::make_unique<InGameUIItem>(InGameUIItem::LabelType::Info, "No matching actions"s));
 }
 }
