@@ -81,6 +81,7 @@ private:
    unsigned int m_delayApplyNotifId = 0;
    LayoutPreviewState m_layoutPreviewState;
    bool m_mainWindowDragPreview = false;
+   bool m_isDraggingMainWindow = false;
    int m_mainDragDisplay = 0;
    int m_mainDragX = 0;
    int m_mainDragY = 0;

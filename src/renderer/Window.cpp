@@ -108,7 +108,8 @@ Window::Window(const int width, const int height)
    m_backBuffer = nullptr;
 }
 
-Window::Window(const string& title, const Settings& settings, VPXWindowId windowId, bool allowOversized, int overridePixelWidth, int overridePixelHeight, bool forceWindowed)
+Window::Window(const string& title, const Settings& settings, VPXWindowId windowId, bool allowOversized, int overridePixelWidth, int overridePixelHeight, bool forceWindowed,
+   const string& overrideDisplay)
    : m_windowId(windowId)
    , m_isVR(false)
 {
@@ -117,9 +118,11 @@ Window::Window(const string& title, const Settings& settings, VPXWindowId window
 #else
    m_windowMode = g_isMobile ? WindowMode::BorderlessFullscreen : forceWindowed ? WindowMode::Windowed : static_cast<WindowMode>(settings.GetWindow_FullScreen(m_windowId));
 #endif
+   if (!overrideDisplay.empty() && m_windowMode == WindowMode::ExclusiveFullscreen)
+      m_windowMode = WindowMode::BorderlessFullscreen;
    
    // Both fullscreen and windowed modes are anchored to a user selected display
-   const string configuredDisplay = settings.GetWindow_Display((int)m_windowId);
+   const string configuredDisplay = overrideDisplay.empty() ? settings.GetWindow_Display((int)m_windowId) : overrideDisplay;
    const DisplayConfig selectedDisplay = GetDisplayConfig(configuredDisplay);
    if (configuredDisplay.empty())
    {
@@ -206,7 +209,7 @@ Window::Window(const string& title, const Settings& settings, VPXWindowId window
       wnd_y += (selectedDisplay.videomode.height - m_height) / 2;
 
       // Restore saved position of non fullscreen windows (saved as a relative position inside the selected display)
-      if ((m_height != selectedDisplay.videomode.height) || (m_width != selectedDisplay.videomode.width))
+      if (overrideDisplay.empty() && ((m_height != selectedDisplay.videomode.height) || (m_width != selectedDisplay.videomode.width)))
       {
          Settings::GetRegistry().Register(Settings::GetWindow_WndX_Property(m_windowId)
                ->WithDefault(static_cast<int>(roundf(static_cast<float>((wnd_x - selectedDisplay.left) * selectedDisplay.videomode.pixelDensity)))));
@@ -532,6 +535,8 @@ void Window::OnResized()
       return;
    SDL_GetWindowSize(m_nwnd, &m_width, &m_height);
    SDL_GetWindowSizeInPixels(m_nwnd, &m_pixelWidth, &m_pixelHeight);
+   if (const float density = SDL_GetWindowPixelDensity(m_nwnd); density > 0.f)
+      m_pixelDensity = density;
 }
 
 VPX::Window::VideoMode Window::SDLtoVPXVideoMode(const SDL_DisplayMode* mode)
@@ -600,6 +605,37 @@ Window::DisplayConfig Window::GetDisplayConfig(const string& display)
    }
    assert(selectedDisplay.videomode.width > 0); // We should at least have selected the default display
    return selectedDisplay;
+}
+
+SDL_Rect Window::GetVirtualDesktopBounds()
+{
+   SDL_Rect virtualBounds { 0, 0, 0, 0 };
+   bool hasBounds = false;
+   for (const DisplayConfig& disp : GetDisplays())
+   {
+      const int right = disp.left + disp.videomode.width;
+      const int bottom = disp.top + disp.videomode.height;
+      if (!hasBounds)
+      {
+         virtualBounds.x = disp.left;
+         virtualBounds.y = disp.top;
+         virtualBounds.w = disp.videomode.width;
+         virtualBounds.h = disp.videomode.height;
+         hasBounds = true;
+      }
+      else
+      {
+         const int minX = std::min(virtualBounds.x, disp.left);
+         const int minY = std::min(virtualBounds.y, disp.top);
+         const int maxX = std::max(virtualBounds.x + virtualBounds.w, right);
+         const int maxY = std::max(virtualBounds.y + virtualBounds.h, bottom);
+         virtualBounds.x = minX;
+         virtualBounds.y = minY;
+         virtualBounds.w = maxX - minX;
+         virtualBounds.h = maxY - minY;
+      }
+   }
+   return virtualBounds;
 }
 
 void Window::UpdateHDRProperties()

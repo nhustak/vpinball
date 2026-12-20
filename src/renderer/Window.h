@@ -63,7 +63,7 @@ class Window final
 {
 public:
    Window(const string& title, const Settings& settings, VPXWindowId windowId, bool allowOversized = false, int overridePixelWidth = 0, int overridePixelHeight = 0,
-      bool forceWindowed = false); // OS Window
+      bool forceWindowed = false, const string& overrideDisplay = string()); // OS Window
    Window(const int width, const int height); // VR Output
    ~Window();
 
@@ -153,6 +153,7 @@ public:
    static vector<DisplayConfig> GetDisplays();
    static vector<VideoMode> GetDisplayModes(const DisplayConfig& display);
    static DisplayConfig GetDisplayConfig(const string& displayName);
+   static SDL_Rect GetVirtualDesktopBounds();
 
 private:
    static VideoMode SDLtoVPXVideoMode(const SDL_DisplayMode* mode);

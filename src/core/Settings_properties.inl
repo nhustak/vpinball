@@ -255,6 +255,7 @@ PropBool(Player, asenable, "AutostartEnable"s, ""s, false);
 
 // Mini frontend settings
 PropString(Frontend, TableFolders, "Table Folders"s, "Semicolon separated list of root folders which are recursively scanned for tables"s, ""s);
+PropString(Frontend, Display, "Frontend Display"s, "Target display for the frontend and settings screen. Empty uses the Playfield display, 'ScoreView' or 'Backglass' follows that window's configured display, or a specific display ID."s, ""s);
 PropBool(Frontend, SetupDone, "Setup Done"s, "Set when the startup wizard is finished or dismissed with 'Don't ask again': it is not auto opened anymore"s, false);
 PropString(Frontend, DisplaySignature, "Display Signature"s, "Reserved, currently unused"s, ""s);
 PropString(Frontend, ThemeFolders, "Theme Folders"s, "Semicolon separated list of root folders which are scanned for frontend themes"s, ""s);

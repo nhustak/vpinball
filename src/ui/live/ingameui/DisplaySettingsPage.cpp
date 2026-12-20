@@ -199,6 +199,11 @@ void DisplaySettingsPage::FitToContent()
 
 void DisplaySettingsPage::Close(bool isBackwardAnimation)
 {
+   if (m_isDraggingMainWindow)
+   {
+      m_isDraggingMainWindow = false;
+      m_player->RememberWindowPlacements();
+   }
    InGameUIPage::Close(isBackwardAnimation);
    m_fitToContent = false;
    m_layoutPreviewState.Reset();
@@ -499,6 +504,7 @@ void DisplaySettingsPage::RenderLayoutPreview(const ImVec4& rect)
       {
          m_mainWindowDragPreview = false;
          ApplyWindowGeometry(result.newContainerId, result.newX, result.newY, result.newWidth, result.newHeight);
+         m_player->RememberWindowPlacements();
          RequestRebuild();
       }
    }
@@ -507,7 +513,10 @@ void DisplaySettingsPage::RenderLayoutPreview(const ImVec4& rect)
       if (result.changed)
          ApplyWindowGeometry(result.newContainerId, result.newX, result.newY, result.newWidth, result.newHeight);
       if (result.dragFinished)
+      {
+         m_player->RememberWindowPlacements();
          RequestRebuild();
+      }
    }
 
    if (result.clickedWindowId.has_value())
@@ -1208,15 +1217,9 @@ void DisplaySettingsPage::Update(float elapsedS)
    {
       if (m_isMainWindow)
       { // Drag main window
+         m_isDraggingMainWindow = true;
          SDL_Point pos;
          Window* const wnd = GetWindow();
-         wnd->GetPos(pos.x, pos.y);
-         pos.x += wnd->GetWidth() / 2;
-         pos.y += wnd->GetHeight() / 2;
-         SDL_DisplayID displayId = SDL_GetDisplayForPoint(&pos);
-         SDL_Rect displayBounds;
-         SDL_GetDisplayBounds(displayId, &displayBounds);
-
          wnd->GetPos(pos.x, pos.y);
          const ImVec2 drag = ImGui::GetMouseDragDelta(ImGuiMouseButton_Left);
          switch (m_player->m_liveUI->GetUIOrientation())
@@ -1240,8 +1243,11 @@ void DisplaySettingsPage::Update(float elapsedS)
          default: assert(false);
          }
 
-         pos.x = clamp(pos.x, displayBounds.x, max(displayBounds.x, displayBounds.x + displayBounds.w - wnd->GetWidth()));
-         pos.y = clamp(pos.y, displayBounds.y, max(displayBounds.y, displayBounds.y + displayBounds.h - wnd->GetHeight()));
+         if (const SDL_Rect virtualBounds = Window::GetVirtualDesktopBounds(); virtualBounds.w > 0 && virtualBounds.h > 0)
+         {
+            pos.x = clamp(pos.x, virtualBounds.x, max(virtualBounds.x, virtualBounds.x + virtualBounds.w - wnd->GetWidth()));
+            pos.y = clamp(pos.y, virtualBounds.y, max(virtualBounds.y, virtualBounds.y + virtualBounds.h - wnd->GetHeight()));
+         }
          wnd->SetPos(pos.x, pos.y);
       }
       else if (GetOutput(m_wndId).GetMode() == RenderOutput::OM_EMBEDDED)
@@ -1264,6 +1270,11 @@ void DisplaySettingsPage::Update(float elapsedS)
          pos.y = clamp(pos.y + dy, 0, max(0, m_player->m_playfieldWnd->GetHeight() - GetOutput(m_wndId).GetHeight()));
          GetOutput(m_wndId).SetPos(pos.x, pos.y);
       }
+   }
+   else if (m_isDraggingMainWindow && !ImGui::IsMouseDragging(ImGuiMouseButton_Left))
+   {
+      m_isDraggingMainWindow = false;
+      m_player->RememberWindowPlacements();
    }
 }
 
