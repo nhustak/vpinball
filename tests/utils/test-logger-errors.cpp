@@ -6,6 +6,8 @@
 #include "utils/Logger.h"
 
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <string>
 
 #include "doctest.h"
@@ -156,7 +158,15 @@ TEST_CASE("Logger error tracking")
 
       ec.clear();
       if (std::filesystem::exists(errorLogPath, ec))
-         CHECK(std::filesystem::file_size(errorLogPath, ec) == 0);
+      {
+         std::ifstream in(errorLogPath, std::ios::binary);
+         std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+         // plog writes a 3-byte UTF-8 BOM on Windows when truncating/reopening the file
+         if (content.size() >= 3 && static_cast<unsigned char>(content[0]) == 0xEF
+            && static_cast<unsigned char>(content[1]) == 0xBB && static_cast<unsigned char>(content[2]) == 0xBF)
+            content.erase(0, 3);
+         CHECK(content.empty());
+      }
    }
 
    SUBCASE("200-entry in-memory cap evicts oldest entries")

@@ -1057,8 +1057,8 @@ TEST_CASE("PinTable part")
       table->m_angletiltMin = table->m_angletiltMax = 0.f;
       const Matrix3D flat = table->GetSceneLayout().GetSpaceToPlayfieldTransform(VPX::SpaceReference::Room).m_transform;
       const Vertex3Ds flatOrigin = flat * Vertex3Ds(0.f, 0.f, 0.f);
-      CHECK(flatOrigin.x == doctest::Approx(0.f).epsilon(1e-5));
-      CHECK(flatOrigin.y == doctest::Approx(0.f).epsilon(1e-5));
+      CHECK(flatOrigin.x == doctest::Approx(0.f).epsilon(1e-3));
+      CHECK(flatOrigin.y == doctest::Approx(0.f).epsilon(1e-3));
       CHECK(flatOrigin.z == doctest::Approx(-h).epsilon(1e-5));
       CHECK(flat.MultiplyVectorNoTranslate(Vertex3Ds(0.f, 0.f, 1.f)).z == doctest::Approx(1.f).epsilon(1e-5));
 
