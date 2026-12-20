@@ -1,0 +1,112 @@
+name: Fork Tests
+
+on:
+  pull_request:
+    branches:
+      - master
+  push:
+    branches:
+      - master
+  workflow_dispatch:
+
+concurrency:
+  group: fork-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows-bgfx-tests:
+    name: Windows x64 BGFX Unit Tests
+    runs-on: windows-2025-vs2026
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v3
+
+      - name: Install MSYS2 build tools
+        shell: bash
+        run: |
+          /c/msys64/usr/bin/bash.exe -l -c "pacman -S --noconfirm make diffutils nasm bison git autoconf automake libtool"
+          /c/msys64/usr/bin/bash.exe -l -c "pacman -S --noconfirm mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-zlib mingw-w64-ucrt-x86_64-libwinpthread mingw-w64-ucrt-x86_64-libiconv mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-tools"
+
+      - name: Calculate external cache hash
+        shell: bash
+        run: |
+          echo "EXT_HASH=$(cat platforms/config.sh platforms/windows-x64/external.sh | sha256sum | cut -c1-12)" >> "$GITHUB_ENV"
+
+      - name: Restore external third-party cache
+        id: cache
+        uses: actions/cache/restore@v5
+        with:
+          path: external
+          key: windows-x64-Release-external-${{ env.EXT_HASH }}
+          restore-keys: |
+            windows-x64-Release-external-
+
+      - name: Build and stage external third-party libraries
+        shell: bash
+        run: |
+          BUILD_TYPE=Release ./platforms/windows-x64/external.sh
+
+      - name: Clean external cache
+        if: steps.cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          find external -type d -name ".git" -exec rm -rf {} + 2>/dev/null || true
+          find external -name "*.tar.gz" -delete 2>/dev/null || true
+          find external \( -name "*.o" -o -name "*.obj" \) -delete 2>/dev/null || true
+
+      - name: Save external third-party cache
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: external
+          key: windows-x64-Release-external-${{ env.EXT_HASH }}
+
+      - name: Configure and build vpx-test
+        shell: bash
+        run: |
+          cmake -DRENDERER=BGFX -DPLATFORM=windows -DARCH=x64 -G "Visual Studio 18 2026" -A x64 -B build
+          cmake --build build --config Release --target vpx-test --parallel
+
+      - name: Run headless tests
+        working-directory: build/Release
+        shell: bash
+        run: |
+          set +e
+          ./VPXTest_BGFX64.exe --test-case-exclude="*[render]*"
+          status=$?
+          set -e
+          cat test-assets/test_results.txt || true
+          exit $status
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: vpx-test-windows-x64-BGFX-Release-results
+          path: build/Release/test-assets/test_results.txt
+          if-no-files-found: warn
+
+  packaging-pester:
+    name: Packaging Script Tests (Pester)
+    runs-on: windows-2025-vs2026
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Run Pester packaging tests
+        shell: pwsh
+        run: |
+          $pester = Get-Module -ListAvailable -Name Pester |
+            Where-Object { $_.Version -ge [version]'5.0.0' } |
+            Sort-Object Version -Descending |
+            Select-Object -First 1
+          if (-not $pester) {
+            Install-Module -Name Pester -MinimumVersion 5.0.0 -Force -SkipPublisherCheck -Scope CurrentUser
+          }
+          Import-Module Pester -MinimumVersion 5.0.0 -Force
+          Invoke-Pester -Path 'tests/packaging/*.Tests.ps1' -CI
