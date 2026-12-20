@@ -135,6 +135,7 @@ Player::Player(PinTable *const table, const PlayMode playMode, LoadProgress &loa
    assert(g_pplayer == nullptr);
    g_pplayer = this;
    g_settingsService.SetTableOverride(&m_ptable->GetSettings());
+   Logger::SetActiveTable(m_playMode == PlayMode::Frontend ? std::filesystem::path {} : m_ptable->m_filename);
    if (m_playMode == PlayMode::CaptureAttract)
       m_ptable->GetSettings().SetSaveEnabled(false);
    m_ptable->AddRef();
@@ -1065,6 +1066,7 @@ void Player::ApplyTableTransition(PinTable *const newTable, const bool stackTabl
    g_settingsService.SetTableOverride(&m_ptable->GetSettings());
    m_pluginAPI.PluginUI().ReloadSettings();
    m_playMode = restore ? restore->playMode : playModeOverride ? *playModeOverride : (newTable->m_liveBaseTable ? PlayMode::Play : PlayMode::FullEdit);
+   Logger::SetActiveTable(m_playMode == PlayMode::Frontend ? std::filesystem::path {} : m_ptable->m_filename);
 
    // Track the frontend table of the session chain: it is kept alive while playing so that ending a play
    // session can switch back to it in-place instead of ending the session chain (see SetCloseState)
@@ -1236,6 +1238,7 @@ Player::~Player()
    g_frameProfiler = nullptr;
 
    g_settingsService.ClearTableOverride(&m_ptable->GetSettings());
+   Logger::SetActiveTable({});
    g_pplayer = nullptr;
 
    restore_win_timer_resolution();
@@ -1329,7 +1332,7 @@ void Player::OnScriptError(ScriptInterpreter::ErrorType type, int line, int colu
    PLOGE << errorType << " error on line " << line << ", col " << column << ": " << desc;
    if (m_liveUI && m_nScriptErrorNotification < 200)
    {
-      m_liveUI->PushNotification(errorType + " error: " + desc, 5000);
+      m_liveUI->PushNotification(errorType + " error: " + desc, 5000, 0, false);
       m_nScriptErrorNotification++;
    }
 

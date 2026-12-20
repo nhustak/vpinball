@@ -919,7 +919,14 @@ STDMETHODIMP ScriptGlobalTable::PushNotification(/*[in]*/ BSTR message, /*[in]*/
 {
    if (!pVal)
       return E_POINTER;
-   *pVal = (g_pplayer && g_pplayer->m_liveUI) ? (LONG)g_pplayer->m_liveUI->PushNotification(MakeString(message), (int)durationMs, (unsigned int)reuseId) : 0;
+   const string msg = MakeString(message);
+   if (g_pplayer && g_pplayer->m_liveUI)
+      *pVal = (LONG)g_pplayer->m_liveUI->PushNotification(msg, (int)durationMs, (unsigned int)reuseId);
+   else
+   {
+      LiveUI::LogNotificationIfError(msg);
+      *pVal = 0;
+   }
    return S_OK;
 }
 
