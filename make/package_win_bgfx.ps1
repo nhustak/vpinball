@@ -115,6 +115,282 @@ function Find-Iscc {
     throw 'Inno Setup compiler (ISCC.exe) was not found on PATH or in standard install locations. Install Inno Setup 6 or pass -IsccPath / -SkipInstaller.'
 }
 
+function Find-MsvcCrtRedistDir {
+    # 1. Explicit VCToolsRedistDir (set in Visual Studio Developer shells / some CI setups)
+    if (-not [string]::IsNullOrWhiteSpace($env:VCToolsRedistDir) -and (Test-Path -LiteralPath $env:VCToolsRedistDir)) {
+        $x64Dir = Join-Path $env:VCToolsRedistDir 'x64'
+        if (Test-Path -LiteralPath $x64Dir) {
+            $crtDir = Get-ChildItem -LiteralPath $x64Dir -Directory -Filter 'Microsoft.VC*.CRT' -ErrorAction SilentlyContinue |
+                Sort-Object Name -Descending |
+                Select-Object -First 1
+            if ($crtDir) {
+                return $crtDir.FullName
+            }
+        }
+    }
+
+    # 2. Discover Visual Studio installations via vswhere.exe (-all, matching build_win_bgfx.ps1)
+    $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+    if (Test-Path -LiteralPath $vswhere) {
+        $vsInstalls = @(& $vswhere -all -prerelease -products * `
+            -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 `
+            -sort -property installationPath | Where-Object { $_ })
+        if ($vsInstalls.Count -eq 0) {
+            $vsInstalls = @(& $vswhere -all -prerelease -products * -sort -property installationPath | Where-Object { $_ })
+        }
+
+        foreach ($vsInstall in $vsInstalls) {
+            $redistRoot = Join-Path $vsInstall.Trim() 'VC\Redist\MSVC'
+            if (-not (Test-Path -LiteralPath $redistRoot)) {
+                continue
+            }
+
+            $versionDirs = @(Get-ChildItem -LiteralPath $redistRoot -Directory -ErrorAction SilentlyContinue |
+                Where-Object { $_.Name -match '^\d+\.' } |
+                Sort-Object {
+                    try { [version]$_.Name } catch { [version]'0.0' }
+                } -Descending)
+
+            foreach ($verDir in $versionDirs) {
+                $x64Dir = Join-Path $verDir.FullName 'x64'
+                if (-not (Test-Path -LiteralPath $x64Dir)) {
+                    continue
+                }
+                $crtDir = Get-ChildItem -LiteralPath $x64Dir -Directory -Filter 'Microsoft.VC*.CRT' -ErrorAction SilentlyContinue |
+                    Sort-Object Name -Descending |
+                    Select-Object -First 1
+                if ($crtDir -and (Test-Path -LiteralPath (Join-Path $crtDir.FullName 'vcruntime140.dll'))) {
+                    return $crtDir.FullName
+                }
+            }
+        }
+    }
+
+    return $null
+}
+
+function Copy-MsvcCrtDlls {
+    param([Parameter(Mandatory)][string]$DestinationDir)
+
+    $coreRequired = @('vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll')
+    $knownCrtDlls = @(
+        'vcruntime140.dll',
+        'vcruntime140_1.dll',
+        'vcruntime140_threads.dll',
+        'msvcp140.dll',
+        'msvcp140_1.dll',
+        'msvcp140_2.dll',
+        'msvcp140_atomic_wait.dll',
+        'msvcp140_codecvt_ids.dll',
+        'concrt140.dll'
+    )
+
+    $copied = New-Object System.Collections.Generic.List[string]
+    $redistDir = Find-MsvcCrtRedistDir
+
+    if ($redistDir) {
+        Write-Host "Bundling MSVC x64 CRT DLLs from $redistDir ..." -ForegroundColor Cyan
+        foreach ($dll in @(Get-ChildItem -LiteralPath $redistDir -Filter '*.dll' -File)) {
+            Copy-Item -LiteralPath $dll.FullName -Destination (Join-Path $DestinationDir $dll.Name) -Force
+            $copied.Add($dll.Name)
+        }
+    }
+    else {
+        $sys32 = Join-Path $env:SystemRoot 'System32'
+        Write-Warning "Visual Studio MSVC x64 CRT redistributable directory was not found; falling back to $sys32."
+        foreach ($name in $knownCrtDlls) {
+            $src = Join-Path $sys32 $name
+            if (Test-Path -LiteralPath $src) {
+                Copy-Item -LiteralPath $src -Destination (Join-Path $DestinationDir $name) -Force
+                $copied.Add($name)
+            }
+        }
+    }
+
+    $missingCore = @($coreRequired | Where-Object { -not (Test-Path -LiteralPath (Join-Path $DestinationDir $_)) })
+    if ($missingCore.Count -gt 0) {
+        throw "Required MSVC x64 CRT runtime DLL(s) could not be staged: $($missingCore -join ', '). Ensure the Visual Studio C++ x64 redistributable component is installed."
+    }
+
+    Write-Host ("  Staged {0} MSVC CRT DLL(s): {1}" -f $copied.Count, ($copied -join ', ')) -ForegroundColor DarkGray
+}
+
+function Get-PeImportedDlls {
+    param([Parameter(Mandatory)][string]$FilePath)
+
+    $bytes = [System.IO.File]::ReadAllBytes($FilePath)
+    if ($bytes.Length -lt 64 -or $bytes[0] -ne 0x4D -or $bytes[1] -ne 0x5A) {
+        return @()
+    }
+
+    $peOffset = [BitConverter]::ToInt32($bytes, 0x3C)
+    if ($peOffset -lt 0 -or ($peOffset + 24) -gt $bytes.Length) {
+        return @()
+    }
+    if ($bytes[$peOffset] -ne 0x50 -or $bytes[$peOffset + 1] -ne 0x45 -or $bytes[$peOffset + 2] -ne 0 -or $bytes[$peOffset + 3] -ne 0) {
+        return @()
+    }
+
+    $numSections = [BitConverter]::ToUInt16($bytes, $peOffset + 6)
+    $sizeOfOptHeader = [BitConverter]::ToUInt16($bytes, $peOffset + 20)
+    $optOffset = $peOffset + 24
+    if (($optOffset + $sizeOfOptHeader) -gt $bytes.Length) {
+        return @()
+    }
+
+    $magic = [BitConverter]::ToUInt16($bytes, $optOffset)
+    $dataDirOffset = switch ($magic) {
+        0x20B { $optOffset + 112 } # PE32+ (x64)
+        0x10B { $optOffset + 96 }  # PE32 (x86)
+        default { return @() }
+    }
+    if (($dataDirOffset + 16) -gt $bytes.Length) {
+        return @()
+    }
+
+    $importRva = [BitConverter]::ToUInt32($bytes, $dataDirOffset + 8)
+    if ($importRva -eq 0) {
+        return @()
+    }
+
+    $sections = New-Object System.Collections.Generic.List[object]
+    $secTableOffset = $optOffset + $sizeOfOptHeader
+    for ($i = 0; $i -lt $numSections; $i++) {
+        $s = $secTableOffset + ($i * 40)
+        if (($s + 40) -gt $bytes.Length) { break }
+        $vSize = [BitConverter]::ToUInt32($bytes, $s + 8)
+        $vAddr = [BitConverter]::ToUInt32($bytes, $s + 12)
+        $rawSize = [BitConverter]::ToUInt32($bytes, $s + 16)
+        $rawPtr = [BitConverter]::ToUInt32($bytes, $s + 20)
+        $sections.Add([pscustomobject]@{
+            VirtualAddress   = $vAddr
+            Span             = [Math]::Max($vSize, $rawSize)
+            PointerToRawData = $rawPtr
+        })
+    }
+
+    $resolveRva = {
+        param([uint32]$rva)
+        foreach ($sec in $sections) {
+            if ($rva -ge $sec.VirtualAddress -and $rva -lt ($sec.VirtualAddress + $sec.Span)) {
+                return [int]($sec.PointerToRawData + ($rva - $sec.VirtualAddress))
+            }
+        }
+        return -1
+    }
+
+    $descOffset = & $resolveRva $importRva
+    if ($descOffset -lt 0) {
+        return @()
+    }
+
+    $imports = New-Object System.Collections.Generic.List[string]
+    while (($descOffset + 20) -le $bytes.Length) {
+        $origFirstThunk = [BitConverter]::ToUInt32($bytes, $descOffset)
+        $nameRva = [BitConverter]::ToUInt32($bytes, $descOffset + 12)
+        $firstThunk = [BitConverter]::ToUInt32($bytes, $descOffset + 16)
+        if ($origFirstThunk -eq 0 -and $nameRva -eq 0 -and $firstThunk -eq 0) {
+            break
+        }
+        if ($nameRva -ne 0) {
+            $nameOffset = & $resolveRva $nameRva
+            if ($nameOffset -ge 0 -and $nameOffset -lt $bytes.Length) {
+                $end = $nameOffset
+                while ($end -lt $bytes.Length -and $bytes[$end] -ne 0) {
+                    $end++
+                }
+                if ($end -gt $nameOffset) {
+                    $imports.Add([System.Text.Encoding]::ASCII.GetString($bytes, $nameOffset, $end - $nameOffset))
+                }
+            }
+        }
+        $descOffset += 20
+    }
+
+    return $imports.ToArray()
+}
+
+function Test-StagedRuntimeDependencies {
+    param([Parameter(Mandatory)][string]$StageDir)
+
+    Write-Host 'Verifying PE runtime DLL dependencies in staged directory ...' -ForegroundColor Cyan
+
+    $stagedRootDlls = @{}
+    foreach ($f in @(Get-ChildItem -LiteralPath $StageDir -Filter '*.dll' -File)) {
+        $stagedRootDlls[$f.Name.ToLowerInvariant()] = $true
+    }
+
+    $sys32 = Join-Path $env:SystemRoot 'System32'
+    $mustBundlePatterns = @(
+        '^vcruntime140.*\.dll$',
+        '^msvcp140.*\.dll$',
+        '^concrt140.*\.dll$',
+        '^vcomp140.*\.dll$',
+        '^mfc140.*\.dll$',
+        '^libgcc_.*\.dll$',
+        '^libstdc\+\+.*\.dll$',
+        '^libwinpthread.*\.dll$'
+    )
+
+    $targets = New-Object System.Collections.Generic.List[System.IO.FileInfo]
+    $targets.Add((Get-Item -LiteralPath (Join-Path $StageDir 'VPinballX_BGFX64.exe')))
+    foreach ($f in @(Get-ChildItem -LiteralPath $StageDir -Filter '*.dll' -File)) {
+        $targets.Add($f)
+    }
+    $pluginsDir = Join-Path $StageDir 'plugins'
+    if (Test-Path -LiteralPath $pluginsDir) {
+        foreach ($f in @(Get-ChildItem -LiteralPath $pluginsDir -Filter '*.dll' -File -Recurse)) {
+            $targets.Add($f)
+        }
+    }
+
+    $missing = New-Object System.Collections.Generic.List[string]
+    foreach ($target in $targets) {
+        $localDir = $target.DirectoryName
+        $imports = Get-PeImportedDlls -FilePath $target.FullName
+        foreach ($dllName in $imports) {
+            $lower = $dllName.ToLowerInvariant()
+            if ($stagedRootDlls.ContainsKey($lower)) {
+                continue
+            }
+            if (Test-Path -LiteralPath (Join-Path $localDir $dllName)) {
+                continue
+            }
+
+            $mustBeBundled = $false
+            foreach ($pattern in $mustBundlePatterns) {
+                if ($lower -match $pattern) {
+                    $mustBeBundled = $true
+                    break
+                }
+            }
+            if ($mustBeBundled) {
+                $rel = $target.FullName.Substring($StageDir.Length).TrimStart('\', '/')
+                $missing.Add("$rel -> $dllName (must be bundled in stage root)")
+                continue
+            }
+
+            # Windows API sets and standard OS DLLs present in System32 are provided by Windows.
+            if ($lower -like 'api-ms-win-*' -or $lower -like 'ext-ms-win-*' -or $lower -eq 'ucrtbase.dll') {
+                continue
+            }
+            if (Test-Path -LiteralPath (Join-Path $sys32 $dllName)) {
+                continue
+            }
+
+            $rel = $target.FullName.Substring($StageDir.Length).TrimStart('\', '/')
+            $missing.Add("$rel -> $dllName")
+        }
+    }
+
+    if ($missing.Count -gt 0) {
+        $details = ($missing | Sort-Object -Unique) -join "`n  - "
+        throw "Missing runtime DLL dependencies in staged package:`n  - $details"
+    }
+
+    Write-Host ("  Verified {0} PE binaries with no missing runtime DLL dependencies." -f $targets.Count) -ForegroundColor Green
+}
+
 function Copy-DirectoryFiltered {
     param(
         [Parameter(Mandatory)][string]$Source,
@@ -216,6 +492,9 @@ $LicensePath = Join-Path $RepoRoot 'LICENSE'
 if (Test-Path -LiteralPath $LicensePath) {
     Copy-Item -LiteralPath $LicensePath -Destination (Join-Path $StageDir 'LICENSE') -Force
 }
+
+Copy-MsvcCrtDlls -DestinationDir $StageDir
+Test-StagedRuntimeDependencies -StageDir $StageDir
 
 # ---------------------------------------------------------------------------
 # 3. Produce release artifacts
