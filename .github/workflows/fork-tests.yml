@@ -73,13 +73,40 @@ jobs:
 
       - name: Run headless tests
         working-directory: build/Release
-        shell: bash
+        shell: pwsh
         run: |
-          set +e
-          ./VPXTest_BGFX64.exe --test-case-exclude="*[render]*"
-          status=$?
-          set -e
-          cat test-assets/test_results.txt || true
+          & .\VPXTest_BGFX64.exe --test-case-exclude="*[render]*"
+          $status = $LASTEXITCODE
+          if (Test-Path -LiteralPath 'test-assets/test_results.txt') {
+            Get-Content -LiteralPath 'test-assets/test_results.txt'
+          }
+          elseif ($status -ne 0) {
+            $hex = [BitConverter]::ToUInt32([BitConverter]::GetBytes([int]$status), 0)
+            Write-Host ("VPXTest_BGFX64.exe exited with {0} (0x{1:X8}) without producing test-assets/test_results.txt" -f $status, $hex)
+            Write-Host "DLLs in ${PWD}:"
+            Get-ChildItem -Filter '*.dll' | Sort-Object Name | ForEach-Object { Write-Host "  $($_.Name)" }
+            $dumpbinPath = $null
+            $dumpbinCmd = Get-Command dumpbin.exe -ErrorAction SilentlyContinue
+            if ($dumpbinCmd) {
+              $dumpbinPath = $dumpbinCmd.Source
+            }
+            else {
+              $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+              if (Test-Path -LiteralPath $vswhere) {
+                $vsPath = & $vswhere -latest -prerelease -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+                if ($vsPath) {
+                  $found = Get-ChildItem -Path (Join-Path $vsPath 'VC\Tools\MSVC') -Filter 'dumpbin.exe' -Recurse -ErrorAction SilentlyContinue |
+                    Where-Object { $_.FullName -match 'Hostx64\\x64\\dumpbin\.exe$' } |
+                    Select-Object -First 1
+                  if ($found) { $dumpbinPath = $found.FullName }
+                }
+              }
+            }
+            if ($dumpbinPath) {
+              Write-Host "PE dependents (dumpbin /dependents):"
+              & $dumpbinPath /nologo /dependents .\VPXTest_BGFX64.exe
+            }
+          }
           exit $status
 
       - name: Upload test results
