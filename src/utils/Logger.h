@@ -2,6 +2,11 @@
 
 #pragma once
 
+#include <cstdint>
+#include <filesystem>
+#include <string>
+#include <vector>
+
 #define PLOG_OMIT_LOG_DEFINES 
 #define PLOG_NO_DBG_OUT_INSTANCE_ID 1
 #include <plog/Log.h>
@@ -12,6 +17,15 @@ static_assert(PLOG_CHAR_IS_UTF8, "PLOG_CHAR_IS_UTF8 must be defined to 1 for all
 class Logger final
 {
 public:
+   struct ErrorEntry
+   {
+      std::string timestamp;
+      std::string severity;
+      std::string source;
+      std::string tableName;
+      std::string message;
+   };
+
    ~Logger() {}
 
    static Logger* GetInstance();
@@ -19,6 +33,16 @@ public:
    static void Init();
    static void SetupLogger(const bool enable);
    static void Truncate();
+
+   static void SetActiveTable(const std::filesystem::path& tablePath);
+   static std::string GetActiveTable();
+
+   static std::filesystem::path GetErrorLogPath();
+   static std::vector<ErrorEntry> GetRecentErrors();
+   static size_t GetRecentErrorCount();
+   static uint64_t GetErrorLogRevision();
+   static void ClearErrorLog();
+   static bool WasRecentlyLoggedError(const std::string& message);
 
 private:
    Logger() {}

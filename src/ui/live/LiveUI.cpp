@@ -205,7 +205,68 @@ void LiveUI::Notify(const MsgSeverity severity, const string &title, const strin
       return;
    }
    const int durationMs = severity == MsgSeverity::Error ? 10000 : severity == MsgSeverity::Warning ? 8000 : 5000;
-   PushNotification(message, durationMs);
+   PushNotification(message, durationMs, 0, false); // ShowMessage already logged this message
+}
+
+void LiveUI::LogNotificationIfError(const string &message)
+{
+   if (message.empty())
+      return;
+
+   const string lower = lowerCase(message);
+
+   const auto containsAny = [&lower](std::initializer_list<std::string_view> needles)
+   {
+      for (const std::string_view needle : needles)
+      {
+         if (lower.find(needle) != string::npos)
+            return true;
+      }
+      return false;
+   };
+
+   plog::Severity severity = plog::none;
+   if (lower.starts_with("error") || lower.starts_with("failed")
+      || containsAny({ "script error", "runtime error", "compile error", "fatal error", "error:", "failed to ", "failure",
+         "cannot ", "can't ", "could not ", "couldn't ", "unable to ", "exception", "crash", "not found", "missing ",
+         "invalid ", "corrupt", "out of memory", "out of gpu memory" }))
+   {
+      severity = plog::error;
+   }
+   else if (containsAny({ "warning", "not supported", "unsupported", "was not ", "not exported", "not reloaded",
+               "not copied", "nothing saved", "needs the ", "requires " }))
+   {
+      severity = plog::warning;
+   }
+
+   if (severity == plog::none)
+      return;
+
+   if (severity == plog::error && Logger::WasRecentlyLoggedError(message))
+      return;
+
+   const string tableName = Logger::GetActiveTable();
+   if (severity == plog::error)
+   {
+      if (!tableName.empty())
+         PLOGE << '[' << tableName << "] " << message;
+      else
+         PLOGE << message;
+   }
+   else
+   {
+      if (!tableName.empty())
+         PLOGW << '[' << tableName << "] " << message;
+      else
+         PLOGW << message;
+   }
+}
+
+unsigned int LiveUI::PushNotification(const string &message, const int lengthMs, const unsigned int reuseId, const bool mirrorToLog)
+{
+   if (mirrorToLog)
+      LogNotificationIfError(message);
+   return m_notificationOverlay.PushNotification(message, lengthMs, reuseId);
 }
 
 bool LiveUI::Confirm(const string &title, const string &message, const bool fallback)

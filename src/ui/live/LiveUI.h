@@ -83,7 +83,8 @@ public:
    // Show the touch overlay for a while, then fade it out, even if not enabled (presents the touch controls on first launches)
    void ShowTouchOverlayHint(uint64_t durationMs) { m_touchOverlayHintEndMs = SDL_GetTicks() + durationMs; }
 
-   unsigned int PushNotification(const string &message, const int lengthMs, const unsigned int reuseId = 0) { return m_notificationOverlay.PushNotification(message, lengthMs, reuseId); }
+   unsigned int PushNotification(const string &message, const int lengthMs, const unsigned int reuseId = 0, const bool mirrorToLog = true);
+   static void LogNotificationIfError(const string &message);
 
    // Ball Control
    BallControl m_ballControl;
