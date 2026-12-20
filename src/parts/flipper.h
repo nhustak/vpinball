@@ -159,6 +159,7 @@ public:
    }
 
    uint64_t GetLastRotateTime() const { return m_lastRotateTime; }
+   const HitFlipper *GetHitFlipper() const { return m_phitflipper; }
 
    FlipperData m_d;
 

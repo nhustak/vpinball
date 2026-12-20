@@ -64,6 +64,10 @@ public:
    bool m_disablePauseMenu = false; // Legacy -Minimized: disables the debugger (escape always exits)
    float m_smokeTestSeconds = 0.f;  // > 0 when -SmokeTest <seconds> is active
    std::filesystem::path m_screenshotPath; // Optional -Screenshot <out.png>
+   std::filesystem::path m_telemetryPath; // Optional -RecordTelemetry <path.jsonl>
+   int m_telemetryHz = 30; // Optional -TelemetryHz <hz> (clamped 1..120)
+   std::filesystem::path m_telemetrySummaryPath; // Optional -TelemetrySummary <path.json>
+   std::filesystem::path m_testScriptPath; // Optional -TestScript <path.json>
 
 private:
    int m_exitCode = 0;
