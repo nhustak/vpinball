@@ -100,6 +100,7 @@ set(VPX_SOURCES
    src/input/InputAction.cpp
    src/input/InputManager.h
    src/input/InputManager.cpp
+   src/input/InputUiGatePolicy.h
    src/input/HIDEnumeration.h
    src/input/OpenPinDevHandler.h
    src/input/OpenPinDevHandler.cpp
