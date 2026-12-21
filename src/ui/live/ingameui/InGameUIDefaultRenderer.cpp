@@ -237,14 +237,17 @@ void InGameUIDefaultRenderer::RenderPage(InGameUIPage& page, float elapsedS)
             ImGui::BeginDisabled(true);
             highlighted = false;
          }
+         const bool unsavedAccent = saveChangesIndex >= 0;
          if (highlighted)
             ImGui::PushStyleColor(ImGuiCol_Button, hoveredButtonColor);
+         else if (unsavedAccent)
+            ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(225, 155, 30, 210));
          if (IconButtonInk(ICON_LC_SAVE, "##SaveChanges"))
          {
             page.SelectItem(saveChangesIndex);
             page.AdjustItem(1.f, true);
          }
-         if (highlighted)
+         if (highlighted || unsavedAccent)
             ImGui::PopStyleColor();
          saveHovered = ImGui::IsItemHovered();
          ImGui::EndDisabled();
@@ -270,6 +273,43 @@ void InGameUIDefaultRenderer::RenderPage(InGameUIPage& page, float elapsedS)
          ImGui::PopStyleColor();
    }
    const bool backHovered = !suppressBack && ImGui::IsItemHovered();
+
+   if (const KeyboardNav::SaveIndicatorKind saveKind = page.GetSaveIndicatorKind(); saveKind != KeyboardNav::SaveIndicatorKind::None)
+   {
+      const float dpi = m_player->m_liveUI->GetDPI();
+      ImDrawList* const dl = ImGui::GetWindowDrawList();
+      const float availW = ImGui::GetContentRegionAvail().x;
+      const float padX = 10.f * dpi;
+      const float padY = 4.f * dpi;
+      const float pillH = ImGui::GetTextLineHeight() + padY * 2.f;
+      const ImVec2 pillMin = ImGui::GetCursorScreenPos();
+      const ImVec2 pillMax(pillMin.x + availW, pillMin.y + pillH);
+      if (saveKind == KeyboardNav::SaveIndicatorKind::UnsavedChanges)
+      {
+#ifdef __APPLE__
+         const char* bannerText = ICON_LC_CIRCLE_DOT " Unsaved changes — Cmd+S to save";
+#else
+         const char* bannerText = ICON_LC_CIRCLE_DOT " Unsaved changes — Ctrl+S to save";
+#endif
+         if (ImGui::InvisibleButton("##UnsavedBanner", ImVec2(availW, pillH)))
+            page.Save();
+         const bool bannerHovered = ImGui::IsItemHovered();
+         dl->AddRectFilled(pillMin, pillMax, IM_COL32(235, 165, 35, bannerHovered ? 80 : 52), pillH * 0.5f);
+         dl->AddRect(pillMin, pillMax, IM_COL32(245, 185, 55, 225), pillH * 0.5f, 0, 1.5f * dpi);
+         dl->AddText(ImVec2(pillMin.x + padX, pillMin.y + padY), IM_COL32(255, 218, 115, 255), bannerText);
+      }
+      else if (saveKind == KeyboardNav::SaveIndicatorKind::SavedToast)
+      {
+         const float alpha = page.GetSavedToastAlpha();
+         if (alpha > 0.f)
+         {
+            ImGui::Dummy(ImVec2(availW, pillH));
+            dl->AddRectFilled(pillMin, pillMax, IM_COL32(55, 195, 105, static_cast<int>(56.f * alpha)), pillH * 0.5f);
+            dl->AddRect(pillMin, pillMax, IM_COL32(80, 220, 130, static_cast<int>(220.f * alpha)), pillH * 0.5f, 0, 1.5f * dpi);
+            dl->AddText(ImVec2(pillMin.x + padX, pillMin.y + padY), IM_COL32(145, 245, 180, static_cast<int>(255.f * alpha)), ICON_LC_SAVE " Saved");
+         }
+      }
+   }
 
    // Page items
    // Note that items may trigger state change which in turn may trigger a rebuild of the page (changing the item list)
@@ -782,7 +822,11 @@ void InGameUIDefaultRenderer::RenderPage(InGameUIPage& page, float elapsedS)
    else if (defaultHovered)
       ImGui::TextWrapped("Reset page to defaults\n[Input shortcut: Launch Button]");
    else if (saveHovered)
-      ImGui::TextWrapped("Save changes\n[Input shortcut: Start Button]");
+#ifdef __APPLE__
+      ImGui::TextWrapped("Save changes\n[Shortcut: Cmd+S or Start Button]");
+#else
+      ImGui::TextWrapped("Save changes\n[Shortcut: Ctrl+S or Start Button]");
+#endif
    else if (backHovered)
       ImGui::TextWrapped("Get back\n[Input shortcut: Quit Button]");
    else if (!page.GetInfo().empty())

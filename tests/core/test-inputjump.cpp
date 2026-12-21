@@ -898,3 +898,136 @@ TEST_CASE("InputJump device UI navigation suppression policy")
       }));
    }
 }
+
+TEST_CASE("InputJump Button 7 held-button stability, chatter suppression, and live pressed readout")
+{
+   const std::vector<ButtonRow> rows = {
+      { 3, 4 },
+      { 7, 8 },
+      { 11, 12 },
+   };
+   const std::vector<ButtonRow> rebuiltRows = {
+      { 3, 5 },
+      { 7, 9 },
+      { 11, 13 },
+   };
+   const std::vector<uint16_t> allIds = { 3, 7, 11 };
+
+   SUBCASE("Continuously held Button 7 NEVER triggers a jump across rebuilds, popups, capture, or text input")
+   {
+      JumpToButtonController ctrl;
+      const std::array<uint16_t, 1> btn7 = { 7 };
+      ctrl.Seed(btn7);
+      CHECK(ctrl.GetCurrentPressedButtons() == std::vector<uint16_t> { 7 });
+      CHECK_FALSE(ctrl.IsButtonChattering(7));
+
+      // Normal frames while Button 7 stays continuously held -> never jumps
+      for (int i = 0; i < 10; ++i)
+      {
+         const FrameResult r = ctrl.Update({ .elapsedS = 0.016f, .pressedButtons = btn7, .visibleRows = rows, .allButtonIds = allIds });
+         CHECK_FALSE(r.jumped);
+         CHECK(ctrl.GetCurrentPressedButtons() == std::vector<uint16_t> { 7 });
+      }
+
+      // Page rebuild shifts row indices while Button 7 stays held -> still never jumps
+      ctrl.RemapHighlightIndex(rebuiltRows);
+      CHECK_FALSE(ctrl.Update({ .elapsedS = 0.016f, .pressedButtons = btn7, .visibleRows = rebuiltRows, .allButtonIds = allIds }).jumped);
+
+      // Combo popup opens and closes while Button 7 stays held -> still never jumps
+      CHECK_FALSE(ctrl.Update({ .elapsedS = 0.016f, .popupActive = true, .pressedButtons = btn7, .visibleRows = rebuiltRows, .allButtonIds = allIds }).jumped);
+      CHECK_FALSE(ctrl.Update({ .elapsedS = 0.016f, .popupActive = false, .pressedButtons = btn7, .visibleRows = rebuiltRows, .allButtonIds = allIds }).jumped);
+      CHECK_FALSE(ctrl.Update({ .elapsedS = 0.016f, .popupActive = false, .pressedButtons = btn7, .visibleRows = rebuiltRows, .allButtonIds = allIds }).jumped);
+
+      // Button capture starts and ends while Button 7 stays held -> still never jumps
+      CHECK_FALSE(ctrl.Update({ .elapsedS = 0.016f, .buttonCaptureActive = true, .pressedButtons = btn7, .visibleRows = rebuiltRows, .allButtonIds = allIds }).jumped);
+      CHECK_FALSE(ctrl.Update({ .elapsedS = 0.016f, .buttonCaptureActive = false, .pressedButtons = btn7, .visibleRows = rebuiltRows, .allButtonIds = allIds }).jumped);
+      CHECK_FALSE(ctrl.Update({ .elapsedS = 0.016f, .buttonCaptureActive = false, .pressedButtons = btn7, .visibleRows = rebuiltRows, .allButtonIds = allIds }).jumped);
+
+      // Text input starts and ends while Button 7 stays held -> still never jumps
+      CHECK_FALSE(ctrl.Update({ .elapsedS = 0.016f, .textInputActive = true, .pressedButtons = btn7, .visibleRows = rebuiltRows, .allButtonIds = allIds }).jumped);
+      CHECK_FALSE(ctrl.Update({ .elapsedS = 0.016f, .textInputActive = false, .pressedButtons = btn7, .visibleRows = rebuiltRows, .allButtonIds = allIds }).jumped);
+      CHECK_FALSE(ctrl.Update({ .elapsedS = 0.016f, .textInputActive = false, .pressedButtons = btn7, .visibleRows = rebuiltRows, .allButtonIds = allIds }).jumped);
+
+      CHECK_FALSE(ctrl.IsButtonChattering(7));
+      CHECK(ctrl.GetChatteringButtons().empty());
+   }
+
+   SUBCASE("Chattering Button 7 (>= 3 rapid rising edges) is auto-muted while other buttons jump immediately")
+   {
+      JumpToButtonController ctrl;
+      ctrl.Seed({});
+
+      const std::array<uint16_t, 1> btn7 = { 7 };
+      const std::array<uint16_t, 1> btn11 = { 11 };
+
+      // Rising edge #1 on Button 7 -> jumps normally
+      const FrameResult e1 = ctrl.Update({ .elapsedS = 0.1f, .pressedButtons = btn7, .visibleRows = rows, .allButtonIds = allIds });
+      CHECK(e1.jumped);
+      CHECK(e1.buttonId == 7);
+      CHECK_FALSE(ctrl.IsButtonChattering(7));
+      // Release > 40ms
+      CHECK_FALSE(ctrl.Update({ .elapsedS = 0.1f, .pressedButtons = {}, .visibleRows = rows, .allButtonIds = allIds }).jumped);
+
+      // Rising edge #2 on Button 7 (at t = 0.3s) -> still below threshold (3)
+      const FrameResult e2 = ctrl.Update({ .elapsedS = 0.1f, .pressedButtons = btn7, .visibleRows = rows, .allButtonIds = allIds });
+      CHECK(e2.jumped);
+      CHECK(e2.buttonId == 7);
+      CHECK_FALSE(ctrl.IsButtonChattering(7));
+      // Release > 40ms
+      CHECK_FALSE(ctrl.Update({ .elapsedS = 0.1f, .pressedButtons = {}, .visibleRows = rows, .allButtonIds = allIds }).jumped);
+
+      // Rising edge #3 on Button 7 (at t = 0.5s, within 1.5s window) -> flagged as chattering & suppressed immediately!
+      const FrameResult e3 = ctrl.Update({ .elapsedS = 0.1f, .pressedButtons = btn7, .visibleRows = rows, .allButtonIds = allIds });
+      CHECK_FALSE(e3.jumped);
+      CHECK(ctrl.IsButtonChattering(7));
+      CHECK(ctrl.GetChatteringButtons() == std::vector<uint16_t> { 7 });
+
+      // Release Button 7, then press normal Button 11 -> Button 11 STILL jumps immediately!
+      CHECK_FALSE(ctrl.Update({ .elapsedS = 0.1f, .pressedButtons = {}, .visibleRows = rows, .allButtonIds = allIds }).jumped);
+      const FrameResult normalJump = ctrl.Update({ .elapsedS = 0.1f, .pressedButtons = btn11, .visibleRows = rows, .allButtonIds = allIds });
+      CHECK(normalJump.jumped);
+      CHECK(normalJump.buttonId == 11);
+      CHECK(normalJump.targetItemIndex == 12);
+      CHECK(ctrl.IsButtonChattering(7));
+      CHECK_FALSE(ctrl.IsButtonChattering(11));
+
+      // Further chatter on Button 7 while Button 11 is released remains suppressed and does NOT steal focus
+      const FrameResult e4 = ctrl.Update({ .elapsedS = 0.1f, .pressedButtons = btn7, .visibleRows = rows, .allButtonIds = allIds });
+      CHECK_FALSE(e4.jumped);
+      CHECK(ctrl.IsButtonChattering(7));
+
+      // Release Button 7 and stay quiet for 1.5s (< 2.0s settle) -> still suppressed
+      CHECK_FALSE(ctrl.Update({ .elapsedS = 0.1f, .pressedButtons = {}, .visibleRows = rows, .allButtonIds = allIds }).jumped);
+      CHECK_FALSE(ctrl.Update({ .elapsedS = 1.5f, .pressedButtons = {}, .visibleRows = rows, .allButtonIds = allIds }).jumped);
+      CHECK(ctrl.IsButtonChattering(7));
+
+      // Stay quiet past 2.0s settle period -> chattering flag clears cleanly
+      CHECK_FALSE(ctrl.Update({ .elapsedS = 0.6f, .pressedButtons = {}, .visibleRows = rows, .allButtonIds = allIds }).jumped);
+      CHECK_FALSE(ctrl.IsButtonChattering(7));
+      CHECK(ctrl.GetChatteringButtons().empty());
+
+      // Now a deliberate press of Button 7 jumps normally again
+      const FrameResult afterSettle = ctrl.Update({ .elapsedS = 0.1f, .pressedButtons = btn7, .visibleRows = rows, .allButtonIds = allIds });
+      CHECK(afterSettle.jumped);
+      CHECK(afterSettle.buttonId == 7);
+      CHECK(afterSettle.targetItemIndex == 8);
+   }
+
+   SUBCASE("Live held-button readout reflects exact sorted unique pressed buttons")
+   {
+      JumpToButtonController ctrl;
+      const std::array<uint16_t, 3> unsortedWithDup = { 11, 3, 11 };
+      ctrl.Seed(unsortedWithDup);
+      CHECK(ctrl.GetCurrentPressedButtons() == std::vector<uint16_t> { 3, 11 });
+
+      const std::array<uint16_t, 2> held7and3 = { 7, 3 };
+      ctrl.Update({ .elapsedS = 0.016f, .pressedButtons = held7and3, .visibleRows = rows, .allButtonIds = allIds });
+      CHECK(ctrl.GetCurrentPressedButtons() == std::vector<uint16_t> { 3, 7 });
+
+      ctrl.Update({ .elapsedS = 0.016f, .pressedButtons = {}, .visibleRows = rows, .allButtonIds = allIds });
+      CHECK(ctrl.GetCurrentPressedButtons().empty());
+
+      ctrl.Reset();
+      CHECK(ctrl.GetCurrentPressedButtons().empty());
+   }
+}

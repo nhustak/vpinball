@@ -37,6 +37,7 @@ void InGameUIPage::Open(bool isBackwardAnimation)
    m_selectedItem = -1;
    m_focusTextInputItem = -1;
    m_scrollToSelectedItem = false;
+   m_saveIndicator.Reset();
    m_pressedItemLabel.clear();
    RequestRebuild();
 }
@@ -208,6 +209,7 @@ void InGameUIPage::SaveGlobally()
       item->Save(item->m_tableOnly ? tableSettings : appSettings, item->m_tableOnly);
    tableSettings.Save();
    appSettings.Save();
+   NotifySaved();
    m_savedNotifId = m_player->m_liveUI->PushNotification("Changes saved to the global application settings"s, 5000, m_savedNotifId);
 }
 
@@ -223,7 +225,13 @@ void InGameUIPage::SaveTableOverride()
       item->Save(item->m_globalOnly ? appSettings : tableSettings, !item->m_globalOnly);
    tableSettings.Save();
    appSettings.Save();
+   NotifySaved();
    m_savedNotifId = m_player->m_liveUI->PushNotification("Changes saved as a table override"s, 5000, m_savedNotifId);
+}
+
+void InGameUIPage::NotifySaved()
+{
+   m_saveIndicator.OnSaved();
 }
 
 void InGameUIPage::NotifySavedForNextStart()
@@ -595,6 +603,8 @@ void InGameUIPage::Update(float elapsedS)
       if (fabsf(m_openAnimTarget - m_openAnimPos) < 0.001f)
          m_openAnimPos = m_openAnimTarget;
    }
+
+   m_saveIndicator.Update(elapsedS, IsModified());
 }
 
 void InGameUIPage::BrowseForPath(const InGameUIItem& item)
