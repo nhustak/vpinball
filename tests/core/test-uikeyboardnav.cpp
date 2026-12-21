@@ -17,8 +17,10 @@ TEST_CASE("UIKeyboardNav maps standard keyboard keys to navigation actions")
       CHECK(MapKeyToNavAction(NavKey::Down, {}, normalCtx) == NavAction::MoveNext);
       CHECK(MapKeyToNavAction(NavKey::Left, {}, normalCtx) == NavAction::AdjustDec);
       CHECK(MapKeyToNavAction(NavKey::Right, {}, normalCtx) == NavAction::AdjustInc);
-      CHECK(MapKeyToNavAction(NavKey::Tab, {}, normalCtx) == NavAction::MoveNext);
-      CHECK(MapKeyToNavAction(NavKey::Tab, { .shift = true }, normalCtx) == NavAction::MovePrev);
+      CHECK(MapKeyToNavAction(NavKey::Tab, {}, normalCtx) == NavAction::TabNext);
+      CHECK(MapKeyToNavAction(NavKey::Tab, { .shift = true }, normalCtx) == NavAction::TabPrev);
+      CHECK(MapKeyToNavAction(NavKey::Tab, { .alt = true }, normalCtx) == NavAction::None);
+      CHECK(MapKeyToNavAction(NavKey::Tab, { .shift = true, .alt = true }, normalCtx) == NavAction::None);
       CHECK(MapKeyToNavAction(NavKey::Enter, {}, normalCtx) == NavAction::Activate);
       CHECK(MapKeyToNavAction(NavKey::Space, {}, normalCtx) == NavAction::Activate);
       CHECK(MapKeyToNavAction(NavKey::Escape, {}, normalCtx) == NavAction::Back);
@@ -47,6 +49,15 @@ TEST_CASE("UIKeyboardNav maps standard keyboard keys to navigation actions")
          CHECK(MapKeyToNavAction(k, {}, textCtx) == NavAction::None);
          CHECK(MapKeyToNavAction(k, {}, captureCtx) == NavAction::None);
       }
+
+      // Tab-switching chords are also suppressed while text input or button capture is active
+      for (const KeyModifiers m : { KeyModifiers {}, KeyModifiers { .shift = true }, KeyModifiers { .ctrl = true }, KeyModifiers { .shift = true, .ctrl = true } })
+      {
+         CHECK(MapKeyToNavAction(NavKey::Tab, m, textCtx) == NavAction::None);
+         CHECK(MapKeyToNavAction(NavKey::Tab, m, captureCtx) == NavAction::None);
+      }
+      CHECK(MapKeyToNavAction(NavKey::Left, { .shift = true }, textCtx) == NavAction::None);
+      CHECK(MapKeyToNavAction(NavKey::Right, { .shift = true }, textCtx) == NavAction::None);
    }
 
    SUBCASE("Fallback suppression only blocks UI-active bindings")
@@ -371,18 +382,23 @@ TEST_CASE("UIKeyboardNav top-tab switching shortcuts and tab-bar climbing")
 {
    const NavContext normalCtx {};
 
-   SUBCASE("Shift+Left/Right and Ctrl+Tab/Ctrl+Shift+Tab map to TabPrev/TabNext")
+   SUBCASE("Tab/Shift+Tab, Shift+Left/Right, and Ctrl+Tab/Ctrl+Shift+Tab map to TabPrev/TabNext")
    {
+      CHECK(MapKeyToNavAction(NavKey::Tab, {}, normalCtx) == NavAction::TabNext);
+      CHECK(MapKeyToNavAction(NavKey::Tab, { .shift = true }, normalCtx) == NavAction::TabPrev);
       CHECK(MapKeyToNavAction(NavKey::Left, { .shift = true }, normalCtx) == NavAction::TabPrev);
       CHECK(MapKeyToNavAction(NavKey::Right, { .shift = true }, normalCtx) == NavAction::TabNext);
       CHECK(MapKeyToNavAction(NavKey::Tab, { .ctrl = true }, normalCtx) == NavAction::TabNext);
       CHECK(MapKeyToNavAction(NavKey::Tab, { .shift = true, .ctrl = true }, normalCtx) == NavAction::TabPrev);
 
-      // Plain arrows and Tab/Shift+Tab remain unaffected
+      // Alt+Tab is ignored so OS window switching never switches VPX tabs
+      CHECK(MapKeyToNavAction(NavKey::Tab, { .alt = true }, normalCtx) == NavAction::None);
+      CHECK(MapKeyToNavAction(NavKey::Tab, { .shift = true, .alt = true }, normalCtx) == NavAction::None);
+      CHECK(MapKeyToNavAction(NavKey::Tab, { .ctrl = true, .alt = true }, normalCtx) == NavAction::None);
+
+      // Plain arrows remain unaffected
       CHECK(MapKeyToNavAction(NavKey::Left, {}, normalCtx) == NavAction::AdjustDec);
       CHECK(MapKeyToNavAction(NavKey::Right, {}, normalCtx) == NavAction::AdjustInc);
-      CHECK(MapKeyToNavAction(NavKey::Tab, {}, normalCtx) == NavAction::MoveNext);
-      CHECK(MapKeyToNavAction(NavKey::Tab, { .shift = true }, normalCtx) == NavAction::MovePrev);
    }
 
    SUBCASE("TabPrev/TabNext cycle only category tabs and skip BACK/QUIT with clean wrap")
@@ -658,15 +674,18 @@ TEST_CASE("UIKeyboardNav default Windows UIUp/UIDown/UILeft/UIRight arrow bindin
       CHECK(MapKeyToNavAction(NavKey::Right, { .shift = true }, {}) == NavAction::TabNext);
    }
 
-   SUBCASE("Ctrl+Tab and Ctrl+Shift+Tab always bypass non-arrow UI bindings")
+   SUBCASE("Tab, Shift+Tab, Ctrl+Tab, and Ctrl+Shift+Tab always bypass non-arrow UI bindings")
    {
+      CHECK(ShouldUseDirectKeyboardNavKey(NavKey::Tab, {}, true));
+      CHECK(ShouldUseDirectKeyboardNavKey(NavKey::Tab, {}, false));
+      CHECK(ShouldUseDirectKeyboardNavKey(NavKey::Tab, { .shift = true }, true));
       CHECK(ShouldUseDirectKeyboardNavKey(NavKey::Tab, { .ctrl = true }, true));
       CHECK(ShouldUseDirectKeyboardNavKey(NavKey::Tab, { .shift = true, .ctrl = true }, true));
-      CHECK(ShouldUseDirectKeyboardNavKey(NavKey::Tab, { .shift = true }, true));
-      // Unmodified Tab respects custom non-arrow UI bindings
-      CHECK_FALSE(ShouldUseDirectKeyboardNavKey(NavKey::Tab, {}, true));
-      CHECK(ShouldUseDirectKeyboardNavKey(NavKey::Tab, {}, false));
+      // Alt+Tab does not bypass bindings
+      CHECK_FALSE(ShouldUseDirectKeyboardNavKey(NavKey::Tab, { .alt = true }, true));
 
+      CHECK(MapKeyToNavAction(NavKey::Tab, {}, {}) == NavAction::TabNext);
+      CHECK(MapKeyToNavAction(NavKey::Tab, { .shift = true }, {}) == NavAction::TabPrev);
       CHECK(MapKeyToNavAction(NavKey::Tab, { .ctrl = true }, {}) == NavAction::TabNext);
       CHECK(MapKeyToNavAction(NavKey::Tab, { .shift = true, .ctrl = true }, {}) == NavAction::TabPrev);
    }
@@ -759,13 +778,19 @@ TEST_CASE("UIKeyboardNav 3-pane spatial Left-to-SideRail and Runnable Right-Arro
       CHECK(ApplyChromeNavAction(state, NavAction::AdjustInc, layout) == ChromeNavOutcome::ActivateRail);
       CHECK(state.railIndex == 1);
 
-      // 5. Direct Ctrl+Tab / Shift+Right from PageItems cycles TABLE -> SETTINGS -> PLUGINS
-      state = { .level = ChromeNavLevel::PageItems, .tabIndex = 1, .railIndex = 0, .itemIndex = 0 };
-      CHECK(ApplyChromeNavAction(state, NavAction::TabNext, layout) == ChromeNavOutcome::SwitchCategoryTab);
-      CHECK(state.tabIndex == 2);
-      CHECK(ApplyChromeNavAction(state, NavAction::TabNext, layout) == ChromeNavOutcome::SwitchCategoryTab);
-      CHECK(state.tabIndex == 3);
-      CHECK(ApplyChromeNavAction(state, NavAction::TabPrev, layout) == ChromeNavOutcome::SwitchCategoryTab);
-      CHECK(state.tabIndex == 2);
+      // 5. Direct Tab / Shift+Tab (as well as Ctrl+Tab / Shift+Right) from ANY pane cycles TABLE -> SETTINGS -> PLUGINS
+      for (const ChromeNavLevel startLevel : { ChromeNavLevel::TopTabs, ChromeNavLevel::SideRail, ChromeNavLevel::PageItems })
+      {
+         state = { .level = startLevel, .tabIndex = 1, .railIndex = 0, .itemIndex = 0 };
+         CHECK(ApplyChromeNavAction(state, NavAction::TabNext, layout) == ChromeNavOutcome::SwitchCategoryTab);
+         CHECK(state.tabIndex == 2);
+         CHECK(state.level == ChromeNavLevel::PageItems);
+         CHECK(ApplyChromeNavAction(state, NavAction::TabNext, layout) == ChromeNavOutcome::SwitchCategoryTab);
+         CHECK(state.tabIndex == 3);
+         CHECK(state.level == ChromeNavLevel::PageItems);
+         CHECK(ApplyChromeNavAction(state, NavAction::TabPrev, layout) == ChromeNavOutcome::SwitchCategoryTab);
+         CHECK(state.tabIndex == 2);
+         CHECK(state.level == ChromeNavLevel::PageItems);
+      }
    }
 }
