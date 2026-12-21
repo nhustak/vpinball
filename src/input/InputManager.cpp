@@ -534,9 +534,15 @@ void InputManager::ProcessInput()
    // A VR controller pointing at the interactive UI owns controller input: update the mode before polling handlers
    UpdateVRUIInputMode();
 
+   // Emit synthetic releases immediately if the In-Game UI, Live Editor, or button capture just became active
+   SyncUiGateState();
+
    // Gather input from all handlers
    for (const auto& handler : m_inputHandlers)
       handler->Update();
+
+   // Re-sync in case a handler's input event opened the UI during this poll
+   SyncUiGateState();
 
 // While a VR controller points at the UI surface, axes bound to UI navigation
 // act as a mouse wheel over the pointed pane instead of their usual bindings
@@ -643,7 +649,7 @@ void InputManager::ProcessInput()
             m_hasPendingLayoutApply = true;
       }
    }
-   if (m_hasPendingLayoutApply && m_player->m_liveUI && !m_player->m_liveUI->IsOpened())
+   if (m_hasPendingLayoutApply && m_player->m_liveUI && !m_player->m_liveUI->IsOpened() && !m_player->m_liveUI->IsInGameUISessionActive())
    {
       for (auto& device : m_inputDevices)
       {
@@ -693,16 +699,19 @@ void InputManager::PushButtonEvent(uint16_t deviceId, uint16_t buttonId, uint64_
    if (deviceId == m_keyboardDeviceId && ImGui::GetIO().WantCaptureKeyboard)
       return;
 
+   SyncUiGateState();
+
    const bool captureInputOnly = m_player->m_playMode == Player::PlayMode::CaptureAttract;
    const InputAction* captureCancelAction = captureInputOnly && m_exitGameActionId < m_inputActions.size() ? m_inputActions[m_exitGameActionId].get() : nullptr;
 
    uint32_t id = deviceId << 16 | buttonId;
 
-   // Discard keyboard and mouse presses while editing the table (releases still flow so that no action stays pressed),
+   // Discard presses from all devices (keyboard, mouse, gamepad, joystick, OpenPinDev, cabinet controllers)
+   // while editing the table (releases still flow so that no action stays pressed),
    // except for the performance overlay which remains available as it is an application-level diagnostic display
    InputAction* const perfOverlayAction = m_inputActions[m_perfOverlayActionId].get();
-   const bool filterEditorPress
-      = isPressed && (deviceId == m_keyboardDeviceId || deviceId == m_mouseDeviceId) && m_player->m_liveUI->IsEditorUIOpened() && m_player->m_ptable->m_liveBaseTable == nullptr;
+   const VPX::InputUiGateState editorGateState = GetUiGateState();
+   const bool filterEditorPress = VPX::ShouldFilterEditorPress(isPressed, editorGateState.isEditorUiOpen, false);
    if (filterEditorPress)
    {
       const auto it = m_buttonMappings.find(id);
@@ -736,11 +745,14 @@ void InputManager::PushButtonEvent(uint16_t deviceId, uint16_t buttonId, uint64_
       }
    }
 
+   // Re-sync in case an action triggered above (e.g. OpenInGameUI) just opened the UI
+   SyncUiGateState();
+
    // Special handling for keyboard events to trigger custom KeyDown/KeyUp events in the script based on Windows DirectInput key codes
    if (!captureInputOnly && deviceId == m_keyboardDeviceId && !filterEditorPress)
    {
       const unsigned char dik = GetDirectInputKeyFromSDLScancode(static_cast<SDL_Scancode>(buttonId));
-      if (dik != 0 && (isPressed ? !m_player->m_liveUI->IsInGameUIOpened() : m_scriptKeysDown.test(dik)))
+      if (dik != 0 && m_uiGateTracker.OnRawKeyEvent(dik, isPressed, GetUiGateState()))
       {
          m_scriptKeysDown.set(dik, isPressed);
          CComVariant rgvar[1] = { CComVariant(dik) };
@@ -979,8 +991,8 @@ void InputManager::PushTouchEvent(float relativeX, float relativeY, uint64_t tim
    if (m_player->m_playMode == Player::PlayMode::Frontend || m_player->m_playMode == Player::PlayMode::CaptureAttract)
       return;
 
-   // While a menu is open, touches go to the UI (the overlay hides the regions): only releases apply
-   if (isPressed && m_player->m_liveUI && m_player->m_liveUI->IsOpened())
+   // While a menu is open (or closing), touches go to the UI (the overlay hides the regions): only releases apply
+   if (isPressed && m_player->m_liveUI && (m_player->m_liveUI->IsOpened() || m_player->m_liveUI->IsInGameUISessionActive()))
       return;
 
    // Regions are in the UI (playfield view) orientation: rotate the window-relative position like the UI mouse position
@@ -1134,12 +1146,13 @@ void InputManager::CreateInputActions()
                }
                return;
             }
-            if (m_player->m_liveUI->IsUpdatePromptOpen())
+            if (!ShouldForwardActionToGameplay(action.GetActionId()))
                return;
             CComVariant rgvar[1] = { CComVariant(0x10000 | static_cast<int>(action.GetActionId())) };
             DISPPARAMS dispparams = { rgvar, nullptr, 1, 0 };
             m_player->m_ptable->FireDispID(isPressed ? DISPID_GameEvents_KeyDown : DISPID_GameEvents_KeyUp, &dispparams);
          }));
+      m_isGameplayScriptAction[newAction->GetActionId()] = 1;
       return newAction->GetActionId();
    };
 
@@ -1173,7 +1186,7 @@ void InputManager::CreateInputActions()
                }
                return;
             }
-            if (m_player->m_liveUI->IsUpdatePromptOpen())
+            if (!ShouldForwardActionToGameplay(action.GetActionId()))
                return;
             if (isPressed && m_player->IsPlaying() && m_player->ShouldHideDesktopCursor())
                SDL_HideCursor();
@@ -1187,6 +1200,7 @@ void InputManager::CreateInputActions()
             m_player->m_ptable->FireDispID(isPressed ? DISPID_GameEvents_KeyDown : DISPID_GameEvents_KeyUp, &dispparams);
             m_inFlipperKeyDispatch = false;
          }));
+      m_isGameplayScriptAction[newAction->GetActionId()] = 1;
       return newAction->GetActionId();
    };
 
@@ -1195,7 +1209,7 @@ void InputManager::CreateInputActions()
       auto newAction = AddAction(std::make_unique<InputAction>(this, settingId, label, keyMapping(sdlScancode),
          [this](const InputAction& action, bool prev, bool isPressed)
          {
-            if (m_player->m_liveUI->IsInGameUIOpened() || m_player->m_liveUI->IsUpdatePromptOpen())
+            if (!ShouldForwardActionToGameplay(action.GetActionId()))
                return;
             const int prevIndex = m_nudgeHandler->GetKeyboardNudgeIndex();
             CComVariant rgvar[1] = { CComVariant(0x10000 | static_cast<int>(action.GetActionId())) };
@@ -1218,6 +1232,7 @@ void InputManager::CreateInputActions()
                   m_nudgeHandler->ApplyKeyboardImpulse(angle, force);
             }
          }));
+      m_isGameplayScriptAction[newAction->GetActionId()] = 1;
       return newAction->GetActionId();
    };
 
@@ -1248,7 +1263,7 @@ void InputManager::CreateInputActions()
       std::make_unique<InputAction>(this, "Pause"s, "Pause Game"s, keyMapping(SDL_SCANCODE_P),
          [this](const InputAction&, bool, bool isPressed)
          {
-            if (isPressed)
+            if (isPressed && VPX::ShouldAllowPauseToggle(GetUiGateState()))
                m_player->SetPlayState(!m_player->IsPlaying());
          }))->GetActionId();
 
@@ -1282,6 +1297,10 @@ void InputManager::CreateInputActions()
                if (!m_suppressCurrentButtonEventUINav)
                   m_player->m_liveUI->m_inGameUI.OnUINavigateBack();
             }
+            else if (isPressed && m_player->m_liveUI->IsInGameUISessionActive())
+            {
+               return;
+            }
             else if (isPressed && m_player->m_playMode == Player::PlayMode::Frontend)
             {
                // The frontend gets its back requests first (to close its modals); when it does
@@ -1305,7 +1324,7 @@ void InputManager::CreateInputActions()
          {
             if (isPressed && (m_buttonCaptureState != 0 || m_player->m_playMode == Player::PlayMode::CaptureAttract))
                return;
-            if (isPressed && !m_player->m_liveUI->IsOpened())
+            if (isPressed && !m_player->m_liveUI->IsOpened() && !m_player->m_liveUI->IsInGameUISessionActive())
             {
                m_player->m_liveUI->OpenInGameUI();
             }
@@ -1428,7 +1447,7 @@ void InputManager::CreateInputActions()
    AddAction(std::make_unique<InputAction>(this, "GenTournament"s, "Create Tournament File"s, keyMapping(SDL_SCANCODE_LALT) + " & " + keyMapping(SDL_SCANCODE_1),
       [this](const InputAction&, bool, bool isPressed)
       {
-         if (m_player->m_liveUI->IsInGameUIOpened() || !isPressed)
+         if (m_player->m_liveUI->IsInGameUISessionActive() || m_buttonCaptureState != 0 || !isPressed)
             return;
          if (m_player->m_ptable->TournamentModePossible())
             VPX::TournamentFile::GenerateTournamentFile();
@@ -1437,7 +1456,7 @@ void InputManager::CreateInputActions()
    AddAction(std::make_unique<InputAction>(this, "DebugBalls"s, "Debug Balls"s, keyMapping(SDL_SCANCODE_O),
       [this](const InputAction&, bool, bool isPressed)
       {
-         if (m_player->m_liveUI->IsInGameUIOpened() || !isPressed || m_player->m_playMode == Player::PlayMode::CaptureAttract)
+         if (m_player->m_liveUI->IsInGameUISessionActive() || m_buttonCaptureState != 0 || !isPressed || m_player->m_playMode == Player::PlayMode::CaptureAttract)
             return;
          m_player->m_debugBalls = !m_player->m_debugBalls;
       }));
@@ -1445,9 +1464,9 @@ void InputManager::CreateInputActions()
    AddAction(std::make_unique<InputAction>(this, "Debugger"s, "Open Debugger"s, keyMapping(SDL_SCANCODE_D),
       [this](const InputAction&, bool, bool isPressed)
       {
-         m_gameStartedOnce = true; // disable autostart as player as requested debugger instead
-         if (m_player->m_liveUI->IsInGameUIOpened() || !isPressed || m_player->m_playMode == Player::PlayMode::CaptureAttract)
+         if (m_player->m_liveUI->IsInGameUISessionActive() || m_buttonCaptureState != 0 || !isPressed || m_player->m_playMode == Player::PlayMode::CaptureAttract)
             return;
+         m_gameStartedOnce = true; // disable autostart as player as requested debugger instead
          m_player->m_showDebugger = true;
       }));
 
@@ -1502,12 +1521,13 @@ void InputManager::CreateInputActions()
       auto newAction = AddAction(std::make_unique<InputAction>(this, settingId, label, ""s,
          [this](const InputAction& action, bool, bool isPressed)
          {
-            if (m_player->m_liveUI->IsInGameUIOpened())
+            if (!ShouldForwardActionToGameplay(action.GetActionId()))
                return;
             CComVariant rgvar[1] = { CComVariant(0x10000 | static_cast<int>(action.GetActionId())) };
             DISPPARAMS dispparams = { rgvar, nullptr, 1, 0 };
             m_player->m_ptable->FireDispID(isPressed ? DISPID_GameEvents_KeyDown : DISPID_GameEvents_KeyUp, &dispparams);
          }));
+      m_isGameplayScriptAction[newAction->GetActionId()] = 1;
       return newAction->GetActionId();
    };
    m_joyCustomActionId[0] = addJoyCustomAction("Custom1"s, "Custom Button #1"s);
@@ -1548,6 +1568,8 @@ InputAction* InputManager::AddAction(std::unique_ptr<InputAction>&& action)
 {
    action->SetActionId(static_cast<int>(m_inputActions.size()));
    m_inputActions.push_back(std::move(action));
+   m_isGameplayScriptAction.push_back(0);
+   m_actionForwardToGameplay.push_back(0);
    return m_inputActions.back().get();
 }
 
@@ -1597,19 +1619,71 @@ void InputManager::Unregister(ButtonMapping* mapping)
       std::erase(it->second, mapping);
 }
 
+VPX::InputUiGateState InputManager::GetUiGateState() const
+{
+   const bool hasLiveUI = (m_player != nullptr && m_player->m_liveUI != nullptr);
+   const bool hasTable = (m_player != nullptr && m_player->m_ptable != nullptr);
+   return VPX::InputUiGateState {
+      .isInGameUiSessionActive = hasLiveUI && m_player->m_liveUI->IsInGameUISessionActive(),
+      .isButtonCaptureActive = (m_buttonCaptureState != 0),
+      .isEditorUiOpen = hasLiveUI && hasTable && m_player->m_liveUI->IsEditorUIOpened() && m_player->m_ptable->m_liveBaseTable == nullptr,
+      .isUpdatePromptOpen = hasLiveUI && m_player->m_liveUI->IsUpdatePromptOpen(),
+   };
+}
+
+void InputManager::SyncUiGateState()
+{
+   if (m_player == nullptr)
+      return;
+   const VPX::InputUiGateTracker::SyntheticReleaseBatch releases = m_uiGateTracker.SyncGateState(GetUiGateState());
+   if (releases.Empty())
+      return;
+
+   for (const uint32_t actionId : releases.actionIds)
+   {
+      VPXActionEvent event { static_cast<VPXAction>(actionId), false, 1 };
+      m_player->m_pluginAPI.BroadcastVPXMsg(m_onActionEventMsgId, &event);
+      if (event.enableVPXProcessing != 0 && actionId < m_isGameplayScriptAction.size() && m_isGameplayScriptAction[actionId] != 0
+         && m_player != nullptr && m_player->m_ptable != nullptr)
+      {
+         CComVariant rgvar[1] = { CComVariant(0x10000 | static_cast<int>(actionId)) };
+         DISPPARAMS dispparams = { rgvar, nullptr, 1, 0 };
+         m_player->m_ptable->FireDispID(DISPID_GameEvents_KeyUp, &dispparams);
+      }
+   }
+
+   for (const uint8_t dik : releases.rawKeyCodes)
+   {
+      m_scriptKeysDown.reset(dik);
+      if (m_player != nullptr && m_player->m_ptable != nullptr)
+      {
+         CComVariant rgvar[1] = { CComVariant(static_cast<unsigned char>(dik)) };
+         DISPPARAMS dispparams = { rgvar, nullptr, 1, 0 };
+         m_player->m_ptable->FireDispID(DISPID_GameEvents_KeyUp, &dispparams);
+      }
+   }
+}
+
 // Allow plugins to react to action event, eventually disabling local processing
 bool InputManager::OnInputActionStateChanged(InputAction* action)
 {
+   SyncUiGateState();
+   const unsigned int id = action->GetActionId();
+   const bool forwardGameplay = m_uiGateTracker.OnActionEvent(id, action->IsPressed(), GetUiGateState());
+   if (id < m_actionForwardToGameplay.size())
+      m_actionForwardToGameplay[id] = forwardGameplay ? 1 : 0;
+   if (!forwardGameplay)
+      return true;
+
    // Before the plugins, which may handle the flipper keys themselves (e.g. sent to the ROM)
    if (action->IsPressed())
    {
-      const unsigned int id = action->GetActionId();
       if (id == m_leftFlipperActionId || id == m_stagedLeftFlipperActionId)
          OnFlipperKeyPressed(true);
       else if (id == m_rightFlipperActionId || id == m_stagedRightFlipperActionId)
          OnFlipperKeyPressed(false);
    }
-   VPXActionEvent event { static_cast<VPXAction>(action->GetActionId()), action->IsPressed(), 1 };
+   VPXActionEvent event { static_cast<VPXAction>(id), action->IsPressed(), 1 };
    m_player->m_pluginAPI.BroadcastVPXMsg(m_onActionEventMsgId, &event);
    return event.enableVPXProcessing != 0;
 }
@@ -1679,12 +1753,14 @@ void InputManager::StartButtonCapture()
    assert(m_buttonCaptureState != 1);
    m_buttonCaptureState = 1;
    m_buttonCapture.clear();
+   SyncUiGateState();
 }
 
 void InputManager::RestartButtonCapture()
 {
    m_buttonCaptureState = 1;
    m_buttonCapture.clear();
+   SyncUiGateState();
 }
 
 void InputManager::EndButtonCapture()
@@ -2003,7 +2079,7 @@ LRESULT CALLBACK InputManager::LowLevelKeyboardProc(int nCode, WPARAM wParam, LP
 
       hookState.isVR = g_pplayer->IsVR();
       hookState.isFrontendMode = (g_pplayer->m_playMode == Player::PlayMode::Frontend);
-      hookState.isInGameUIOpen = (g_pplayer->m_liveUI != nullptr) && g_pplayer->m_liveUI->IsInGameUIOpened();
+      hookState.isInGameUIOpen = (g_pplayer->m_liveUI != nullptr) && g_pplayer->m_liveUI->IsInGameUISessionActive();
       hookState.isPlayfieldFocused = (g_pplayer->m_playfieldWnd != nullptr) && g_pplayer->m_playfieldWnd->IsFocused();
       hookState.isPlayfieldForeground = isForeground;
    }

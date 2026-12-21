@@ -87,6 +87,9 @@ public:
    InGameUIItem* GetItem(const string& label) const;
 
    virtual bool IsPlayerPauseAllowed() const { return true; }
+   // Whether gameplay analog sensors (plunger, nudge) should be suspended while this page is active.
+   // Defaults to IsPlayerPauseAllowed() (false on live sensor calibration pages), overridden on LoadingPage.
+   virtual bool IsGameplayInputSuspended() const { return IsPlayerPauseAllowed(); }
    // Whether Update appends the standard Back/reset/undo/save action items
    virtual bool UsesStandardActionItems() const { return true; }
    // Whether the page may be left through Back while the player is loading a table (the loading screen is the navigation root and cannot be closed)

@@ -37,6 +37,7 @@ set(VPX_TEST_SOURCES
    tests/core/test-uikeyboardnav.cpp
    tests/core/test-tablefolders.cpp
    tests/core/test-winkeyhook.cpp
+   tests/core/test-inputuigate.cpp
    tests/input/test-buttonmapping.cpp
    tests/input/test-inputaction.cpp
    tests/input/test-plunger-kalman.cpp
@@ -152,6 +153,7 @@ if(PLATFORM STREQUAL "windows")
       tests/core/test-inputjump.cpp
       tests/core/test-singleinstance.cpp
       tests/core/test-winkeyhook.cpp
+      tests/core/test-inputuigate.cpp
       PROPERTIES SKIP_PRECOMPILE_HEADERS ON
    )
 

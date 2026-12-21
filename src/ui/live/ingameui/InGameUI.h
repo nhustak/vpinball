@@ -3,6 +3,7 @@
 #pragma once
 
 #include "unordered_dense.h"
+#include "input/InputUiGatePolicy.h"
 #include "InGameUIPage.h"
 #include "InGameUIRenderer.h"
 #include "UIKeyboardNav.h"
@@ -21,9 +22,29 @@ public:
    void Open(const string& page);
    bool IsOpened() const { return GetActivePage() != nullptr && GetActivePage()->IsActive(); }
    bool IsOpened(const string &page) const { return IsOpened() && m_navigationHistory.back() == page; }
-   // Gameplay analog input (plunger, nudge) is suspended while the UI is opened, as it overlaps UI commands, except on pages
-   // that keep the game running to test that input live (plunger/nudge settings, see IsPlayerPauseAllowed)
-   bool IsGameplayInputSuspended() const { return IsOpened() && GetActivePage()->IsPlayerPauseAllowed(); }
+   // True while any navigation history exists or any page is still visible (including during the ~0.5 s close animation)
+   bool IsUISessionActive() const
+   {
+      bool hasVisiblePage = false;
+      for (const auto &page : m_activePages)
+      {
+         if (page && !page->IsClosed())
+         {
+            hasVisiblePage = true;
+            break;
+         }
+      }
+      return VPX::IsUiSessionActive({ !m_navigationHistory.empty(), hasVisiblePage });
+   }
+   // Gameplay analog input (plunger, nudge) is suspended while the UI session is active, as it overlaps UI commands,
+   // except on active pages that keep the game running to test that input live (plunger/nudge settings; LoadingPage stays suspended)
+   bool IsGameplayInputSuspended() const
+   {
+      const InGameUIPage *const activePage = GetActivePage();
+      const bool hasActivePage = activePage != nullptr && activePage->IsActive();
+      const bool pageAllowsLiveSensors = hasActivePage && !activePage->IsGameplayInputSuspended();
+      return VPX::ShouldSuspendGameplaySensors({ IsUISessionActive(), hasActivePage, pageAllowsLiveSensors });
+   }
    void Update();
    void Close();
 

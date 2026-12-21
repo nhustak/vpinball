@@ -19,6 +19,7 @@ public:
    // is being parsed, "PREPARING" during the texture compression), set by the page's creator
    explicit LoadingPage(string caption, std::function<float()> progressOverride = {});
    bool IsPlayerPauseAllowed() const override { return false; }
+   bool IsGameplayInputSuspended() const override { return true; }
    void BuildPage() override;
    void CollectPanes(vector<InGameUIPane>& panes) override;
 

@@ -8,6 +8,7 @@
 #include <optional>
 
 #include "input/InputAction.h"
+#include "input/InputUiGatePolicy.h"
 #include "input/PhysicsSensor.h"
 #include "math/vector.h"
 
@@ -321,6 +322,17 @@ private:
    ankerl::unordered_dense::map<uint32_t, bool> m_buttonStates;
    bool m_suppressCurrentButtonEventUINav = false;
    bool IsDeviceUINavSuppressed(uint16_t deviceId) const;
+
+   // Gating and held/swallowed release tracking across In-Game UI, close animation, button capture, and Live Editor
+   VPX::InputUiGateTracker m_uiGateTracker;
+   vector<uint8_t> m_isGameplayScriptAction;
+   vector<uint8_t> m_actionForwardToGameplay;
+   VPX::InputUiGateState GetUiGateState() const;
+   void SyncUiGateState();
+   bool ShouldForwardActionToGameplay(unsigned int actionId) const
+   {
+      return actionId < m_actionForwardToGameplay.size() && m_actionForwardToGameplay[actionId] != 0;
+   }
 
    // Latest reported position per axis: while the InGame UI is open and a VR
    // controller points at its surface, axes bound to UI navigation actions are

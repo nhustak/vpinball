@@ -31,6 +31,7 @@ namespace
       }
 
       bool IsPlayerPauseAllowed() const override { return false; }
+      bool IsGameplayInputSuspended() const override { return true; }
       bool IsBackAllowedWhileLoading() const override { return true; }
 
    private:
