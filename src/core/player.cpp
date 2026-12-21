@@ -90,6 +90,13 @@ MSGPI_EXPORT void MSGPIAPI VNIPluginLoad(const uint32_t sessionId, const MsgPlug
 MSGPI_EXPORT void MSGPIAPI VNIPluginUnload();
 MSGPI_EXPORT void MSGPIAPI WMPPluginLoad(const uint32_t sessionId, const MsgPluginAPI* api);
 MSGPI_EXPORT void MSGPIAPI WMPPluginUnload();
+#ifdef VPX_EXTRA_STATIC_PLUGINS
+#define VPX_EXTRA_STATIC_PLUGIN(id) \
+   MSGPI_EXPORT void MSGPIAPI id##PluginLoad(const uint32_t sessionId, const MsgPluginAPI* api); \
+   MSGPI_EXPORT void MSGPIAPI id##PluginUnload();
+VPX_EXTRA_STATIC_PLUGINS
+#undef VPX_EXTRA_STATIC_PLUGIN
+#endif
 #endif
 
 // MSVC Concurrency Viewer support
@@ -156,7 +163,7 @@ Player::Player(PinTable *const table, const PlayMode playMode, LoadProgress &loa
    // with precise timestamps. But this comes with a few issues that make it unsuitable for VPX:
    // - it breaks the SDL handling of missing Shift key release events, leading to sticky flippers when both Shift are pressed at the same time (see SDL_windowsevent.c, the fix regarding shift KEYUP based on GetKeyState which is not in sync with raw input state)
    // - it interfers with keyboard hooks
-   // SDL_SetHint(SDL_HINT_WINDOWS_RAW_KEYBOARD, "1");
+   // SDL_SetHint(SDL_HINT_WINDOWS_RAW_KEYBOARD, "1"); // Set by VPX_WINDOWS_GAMEINPUT (main.cpp): GameInput reads the keyboard in this mode
    if (!SDL_InitSubSystem(SDL_INIT_VIDEO))
    {
       PLOGE << "SDL_InitSubSystem(SDL_INIT_VIDEO) failed: " << SDL_GetError();
@@ -193,6 +200,11 @@ Player::Player(PinTable *const table, const PlayMode playMode, LoadProgress &loa
       { "UpscaleDMD", &UpscaleDMDPluginLoad, &UpscaleDMDPluginUnload },
       { "VNI",        &VNIPluginLoad,        &VNIPluginUnload        },
       { "WMP",        &WMPPluginLoad,        &WMPPluginUnload        }
+#ifdef VPX_EXTRA_STATIC_PLUGINS
+#define VPX_EXTRA_STATIC_PLUGIN(id) , { #id, &id##PluginLoad, &id##PluginUnload }
+      VPX_EXTRA_STATIC_PLUGINS
+#undef VPX_EXTRA_STATIC_PLUGIN
+#endif
    };
    for (const auto& p : plugins)
       m_pluginManager.RegisterPlugin(p.id, p.id, p.id, "", "", "", p.load, p.unload);
@@ -2451,7 +2463,7 @@ void Player::ShutdownTelemetryAndTestScript()
 
 bool Player::IsUIOnlyFrameRateLimited() const
 {
-   if (m_playMode == PlayMode::Frontend || m_isLoading || m_isStartupLoading)
+   if (m_playMode == PlayMode::Frontend || m_playMode == PlayMode::FullEdit || m_isLoading || m_isStartupLoading)
       return true;
    if (m_playMode == PlayMode::CaptureAttract)
       return !m_captureFrameActive.load(std::memory_order_acquire);

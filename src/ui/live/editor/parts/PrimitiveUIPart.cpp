@@ -111,7 +111,10 @@ void PrimitiveUIPart::UpdatePropertyPane(PropertyPane& props)
    if (m_pendingMeshExport && !m_pendingMeshExport->empty())
    {
       // A file was selected: reset the options to their defaults and show the export option dialog
-      m_meshExportFileName = *m_pendingMeshExport;
+      std::filesystem::path file = PathFromUTF8(*m_pendingMeshExport);
+      if (lowerCase(PathToUTF8(file.extension())) != ".obj"s)
+         file += ".obj";
+      m_meshExportFileName = PathToUTF8(file);
       m_pendingMeshExport = nullptr;
       m_meshUnitsMeters = false;
       m_meshExportFailed = false;
@@ -228,6 +231,11 @@ void PrimitiveUIPart::UpdatePropertyPane(PropertyPane& props)
             [](const Primitive* primitive) { return primitive->m_d.m_drawTexturesInside; }, //
             [](Primitive* primitive, bool v) { primitive->m_d.m_drawTexturesInside = v; }, "Render the image on the inside faces of the primitive");
       }
+      props.InputFloat<Primitive>(
+         m_part, "Editor Detail"s, //
+         [](const Primitive* primitive) { return primitive->m_d.m_edgeFactorUI; }, //
+         [](Primitive* primitive, float v) { primitive->m_d.m_edgeFactorUI = v; }, PropertyPane::Unit::None, 2,
+         "Mesh edge detail drawn in the blueprint view (lower values draw fewer edges)");
 
       props.Separator("Render Options"s);
       props.Checkbox<Primitive>(
@@ -317,7 +325,7 @@ void PrimitiveUIPart::UpdatePropertyPane(PropertyPane& props)
       props.RenderProbeCombo<Primitive>(
          m_part, "Reflection Probe"s, //
          [](const Primitive* primitive) { return primitive->m_d.m_szReflectionProbe; }, //
-         [](Primitive* primitive, const string& v) { primitive->m_d.m_szReflectionProbe = v; }, "Render probe providing this part's reflection image");
+         [](Primitive* primitive, const string& v) { primitive->m_d.m_szReflectionProbe = v; }, RenderProbe::PLANE_REFLECTION, "Render probe providing this part's reflection image");
       props.InputFloat<Primitive>(
          m_part, "Reflection Strength"s, //
          [](const Primitive* primitive) { return primitive->IsPlayfield() ? primitive->m_ptable->m_playfieldReflectionStrength : primitive->m_d.m_reflectionStrength; }, //
@@ -334,7 +342,8 @@ void PrimitiveUIPart::UpdatePropertyPane(PropertyPane& props)
       props.RenderProbeCombo<Primitive>(
          m_part, "Refraction Probe"s, //
          [](const Primitive* primitive) { return primitive->m_d.m_szRefractionProbe; }, //
-         [](Primitive* primitive, const string& v) { primitive->m_d.m_szRefractionProbe = v; }, "Render probe providing the image seen through this part");
+         [](Primitive* primitive, const string& v) { primitive->m_d.m_szRefractionProbe = v; }, RenderProbe::SCREEN_SPACE_TRANSPARENCY,
+         "Render probe providing the image seen through this part");
       props.InputFloat<Primitive>(
          m_part, "Refraction Thickness"s, //
          [](const Primitive* primitive) { return primitive->m_d.m_refractionThickness; }, //

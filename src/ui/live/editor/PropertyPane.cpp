@@ -69,19 +69,19 @@ void PropertyPane::PropertyLabel(const string& label, const char* tooltip)
    m_syncPos = ImVec2(pos.x + xWidth + xWidth, pos.y);
 }
 
-void PropertyPane::Header(const string& typeName, const std::function<string()>& getName, const std::function<void(const string&)>& setName)
+void PropertyPane::Header(const string& typeName, const std::function<string()>& getName, const std::function<void(const string&)>& setName, const bool nameDisabled)
 {
    ImGui::NewLine();
    LiveUI::CenteredText(IsMultiEdit() ? typeName + " x" + std::to_string(GetEditCount()) : typeName);
-   NameField(getName, setName);
+   NameField(getName, setName, nameDisabled);
    ImGui::Separator();
 }
 
-void PropertyPane::NameField(const std::function<string()>& getName, const std::function<void(const string&)>& setName)
+void PropertyPane::NameField(const std::function<string()>& getName, const std::function<void(const string&)>& setName, const bool nameDisabled)
 {
    m_modifyFieldId++;
    // Do not edit name of live objects as it would break the script, nor of multi selections (no bulk renaming)
-   ImGui::BeginDisabled(m_table->m_liveBaseTable || IsMultiEdit());
+   ImGui::BeginDisabled(nameDisabled || m_table->m_liveBaseTable || IsMultiEdit());
    PropertyLabel("Name"s);
    const string current = getName();
    string name = current;
@@ -257,6 +257,9 @@ bool PropertyPane::BeginSection(const string& name)
 {
    assert(!m_inSection);
    PollImageFieldImport();
+   // Sections get their own ID scope: CollapsingHeader does not push one for its content, so same-labeled
+   // fields in different sections (e.g. a ramp's visual and physical wall heights) would share a widget ID
+   ImGui::PushID(name.c_str());
    const bool opened = ImGui::CollapsingHeader(name.c_str(), ImGuiTreeNodeFlags_DefaultOpen);
 
    // Add a white line above
@@ -268,7 +271,10 @@ bool PropertyPane::BeginSection(const string& name)
    drawList->AddLine(lineStart, lineEnd, ImGui::GetColorU32(ImGuiCol_Text), 1.0f);
 
    if (!opened)
+   {
+      ImGui::PopID();
       return false;
+   }
 
    m_inSection = true;
    m_sectionHasSync = m_table->m_liveBaseTable;
@@ -282,6 +288,7 @@ void PropertyPane::EndSection()
 {
    assert(m_inSection);
    m_inSection = false;
+   ImGui::PopID();
 }
 
 bool PropertyPane::CanImportImageField() const { return s_imageFieldImportFile == nullptr && g_pplayer != nullptr && g_pplayer->m_playfieldWnd != nullptr; }
