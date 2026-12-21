@@ -1796,6 +1796,12 @@ void InGameUIDesktopRenderer::RenderItems(InGameUIPage& page, const vector<InGam
    const ImU32 hoveredBackgroundColor = ImGui::GetColorU32(IM_COL32(0, 0, 128, 50));
    const ImU32 zebraBackgroundColor = ImGui::GetColorU32(IM_COL32(255, 255, 255, 8));
    const ImU32 separatorColor = ImGui::GetColorU32(IM_COL32(255, 255, 255, 22));
+   const bool forceScrollToSelected = page.ConsumeScrollToSelectedItemRequest();
+   if (forceScrollToSelected)
+   {
+      m_navLevel = NavLevel::PageItems;
+      m_inGameUI.EngageKeyboardNav();
+   }
    int rowIndex = 0;
 
    for (int i = 0; i < (int)items.size(); i++)
@@ -1822,7 +1828,7 @@ void InGameUIDesktopRenderer::RenderItems(InGameUIPage& page, const vector<InGam
          ImGui::SetCursorScreenPos(ImGui::GetCursorScreenPos() + ImVec2(0.f, 24.f * dpi));
 
       const bool navHovered = m_inGameUI.IsFlipperNav() && m_navLevel == NavLevel::PageItems && i == page.GetSelectedItemIndex();
-      if (navHovered)
+      if (navHovered && !forceScrollToSelected)
          ImGui::SetScrollHereY();
       const ImVec2 rowPos = ImGui::GetCursorScreenPos();
       const float rowStartY = ImGui::GetCursorPosY();
@@ -1920,6 +1926,13 @@ void InGameUIDesktopRenderer::RenderItems(InGameUIPage& page, const vector<InGam
       else if ((rowIndex % 2) == 1)
       {
          itemDrawList->AddRectFilled(rowPos, rowMax, zebraBackgroundColor, 3.f * dpi);
+      }
+      if (const float jumpHighlight = page.GetItemHighlightAlpha(i); jumpHighlight > 0.f)
+      {
+         const int fillAlpha = static_cast<int>(std::round(95.f * jumpHighlight));
+         const int borderAlpha = static_cast<int>(std::round(255.f * jumpHighlight));
+         itemDrawList->AddRectFilled(rowPos, rowMax, ImGui::GetColorU32(IM_COL32(255, 185, 50, fillAlpha)), 3.f * dpi);
+         itemDrawList->AddRect(rowPos, rowMax, ImGui::GetColorU32(IM_COL32(255, 195, 70, borderAlpha)), 3.f * dpi, 0, 2.5f * dpi);
       }
       rowIndex++;
 
@@ -2175,7 +2188,12 @@ void InGameUIDesktopRenderer::RenderItems(InGameUIPage& page, const vector<InGam
 
       // Thin separator between rows + hover bookkeeping
       itemDrawList->AddLine(ImVec2(rowPos.x, rowMax.y - 0.5f), ImVec2(rowMax.x, rowMax.y - 0.5f), separatorColor);
-      if (navHovered)
+      if (forceScrollToSelected && i == page.GetSelectedItemIndex())
+      {
+         const float targetY = std::max(0.f, rowStartY - (ImGui::GetWindowHeight() - rowH) * 0.5f);
+         ImGui::SetScrollY(targetY);
+      }
+      else if (navHovered)
       {
          if (rowStartY - ImGui::GetScrollY() < 0.f)
             ImGui::SetScrollY(rowStartY);

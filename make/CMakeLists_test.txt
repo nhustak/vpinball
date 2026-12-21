@@ -22,6 +22,7 @@ set(VPX_TEST_SOURCES
    tests/core/test-filelocator.cpp
    tests/core/test-forkversiondisplay.cpp
    tests/core/test-githubupdater.cpp
+   tests/core/test-inputjump.cpp
    tests/core/test-layeredinipropertystore.cpp
    tests/core/test-pinundo.cpp
    tests/core/test-player.cpp
@@ -148,6 +149,7 @@ if(PLATFORM STREQUAL "windows")
 
    set_source_files_properties(
       src/utils/SingleInstanceGuard.cpp
+      tests/core/test-inputjump.cpp
       tests/core/test-singleinstance.cpp
       tests/core/test-winkeyhook.cpp
       PROPERTIES SKIP_PRECOMPILE_HEADERS ON

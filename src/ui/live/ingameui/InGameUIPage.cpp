@@ -36,6 +36,7 @@ void InGameUIPage::Open(bool isBackwardAnimation)
    m_openAnimStart = m_openAnimPos;
    m_selectedItem = -1;
    m_focusTextInputItem = -1;
+   m_scrollToSelectedItem = false;
    m_pressedItemLabel.clear();
    RequestRebuild();
 }

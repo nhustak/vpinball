@@ -101,6 +101,9 @@
     <ClCompile Include="../../tests/core/test-uikeyboardnav.cpp">
       <Filter>core</Filter>
     </ClCompile>
+    <ClCompile Include="../../tests/core/test-inputjump.cpp">
+      <Filter>core</Filter>
+    </ClCompile>
     <ClCompile Include="../../tests/core/test-tablefolders.cpp">
       <Filter>core</Filter>
     </ClCompile>

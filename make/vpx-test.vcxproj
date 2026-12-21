@@ -78,6 +78,9 @@
     <ClCompile Include="../../tests/core/test-uikeyboardnav.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="../../tests/core/test-inputjump.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="../../tests/core/test-tablefolders.cpp" />
     <ClCompile Include="../../tests/core/test-winkeyhook.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>

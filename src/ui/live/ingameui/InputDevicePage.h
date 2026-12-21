@@ -5,6 +5,7 @@
 #include <optional>
 
 #include "InGameUIPage.h"
+#include "InputJumpToButton.h"
 #include "input/InputAction.h"
 
 
@@ -19,10 +20,13 @@ class InputDevicePage final : public InGameUIPage
 public:
    InputDevicePage(uint16_t deviceId);
 
+   void Open(bool isBackwardAnimation) override;
    void Update(float elapsedS) override;
    void CollectPanes(vector<InGameUIPane>& panes) override;
    bool HasQuickFilter() const override { return true; }
    void RequestQuickFilterFocus() override { m_focusFilterRequested = true; }
+   float GetItemHighlightAlpha(int itemIndex) const override { return m_jumpController.GetHighlightAlphaForItem(itemIndex); }
+   bool ShouldSuppressDeviceUINav(uint16_t deviceId) const override;
 
 private:
    // One bound device element (a button, or an axis qualified by its direction
@@ -74,6 +78,9 @@ private:
    string m_filter;
    string m_appliedFilter;
    bool m_focusFilterRequested = false;
+   InputJump::JumpToButtonController m_jumpController;
+   vector<InputJump::ButtonRow> m_visibleButtonRows;
+   vector<uint16_t> m_allButtonIds;
 };
 
 }
