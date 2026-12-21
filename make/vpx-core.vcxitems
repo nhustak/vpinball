@@ -2145,6 +2145,7 @@
     <ClInclude Include="$(SolutionDir)/../../src/ui/live/ingameui/TableRulesPage.h" />
     <ClInclude Include="$(SolutionDir)/../../src/ui/live/ingameui/TouchDevicePage.h" />
     <ClInclude Include="$(SolutionDir)/../../src/ui/live/ingameui/UIKeyboardNav.h" />
+    <ClInclude Include="$(SolutionDir)/../../src/ui/live/ingameui/InputJumpToButton.h" />
     <ClInclude Include="$(SolutionDir)/../../src/ui/live/ingameui/VRSettingsPage.h" />
     <ClInclude Include="$(SolutionDir)/../../src/ui/live/ingameui/SystemInfoPage.h" />
     <ClInclude Include="$(SolutionDir)/../../src/ui/win/PinFontRegistrar.h" />

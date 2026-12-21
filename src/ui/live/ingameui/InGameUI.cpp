@@ -697,16 +697,19 @@ void InGameUI::HandlePageInput()
       m_useFlipperNav |= page->IsFlipperNavNeeded();
 
    // Handle continuous press navigation
-   const auto isNonArrowActionPressed = [&input](unsigned int actionId)
+   const auto isNonArrowActionPressed = [&input, activePage](unsigned int actionId)
    {
       const auto &actions = input.GetInputActions();
       if (actionId >= actions.size() || !actions[actionId]->IsPressed())
          return false;
       const uint16_t kbDev = input.GetKeyboardDeviceId();
       return std::ranges::any_of(actions[actionId]->GetBindings(),
-         [kbDev](const InputAction::Binding &b)
+         [kbDev, activePage](const InputAction::Binding &b)
          {
             if (b.suppressed || b.buttons.empty() || !std::ranges::all_of(b.buttons, [](const ButtonMapping &m) { return m.IsPressed(); }))
+               return false;
+            if (activePage != nullptr
+               && std::ranges::any_of(b.buttons, [activePage](const ButtonMapping &m) { return activePage->ShouldSuppressDeviceUINav(m.GetDeviceId()); }))
                return false;
             if (b.buttons.size() == 1 && b.buttons[0].GetDeviceId() == kbDev)
             {
@@ -718,11 +721,27 @@ void InGameUI::HandlePageInput()
             return true;
          });
    };
+   const auto isActionPressedNotSuppressed = [&input, activePage](unsigned int actionId)
+   {
+      const auto &actions = input.GetInputActions();
+      if (actionId >= actions.size() || !actions[actionId]->IsPressed())
+         return false;
+      return std::ranges::any_of(actions[actionId]->GetBindings(),
+         [activePage](const InputAction::Binding &b)
+         {
+            if (b.suppressed || b.buttons.empty() || !std::ranges::all_of(b.buttons, [](const ButtonMapping &m) { return m.IsPressed(); }))
+               return false;
+            if (activePage != nullptr
+               && std::ranges::any_of(b.buttons, [activePage](const ButtonMapping &m) { return activePage->ShouldSuppressDeviceUINav(m.GetDeviceId()); }))
+               return false;
+            return true;
+         });
+   };
    const uint32_t flipperNavRepeat = KeyboardNav::GetRepeatDelayMs(m_flipperNavRepeatCount);
    const bool cabinetPrev = isNonArrowActionPressed(input.GetUIUpActionId())
-      || (input.IsPressed(input.GetLeftMagnaActionId()) && (!m_leftMagnaModGuard.active || m_leftMagnaModGuard.IsContinuousHoldActive()));
+      || (isActionPressedNotSuppressed(input.GetLeftMagnaActionId()) && (!m_leftMagnaModGuard.active || m_leftMagnaModGuard.IsContinuousHoldActive()));
    const bool cabinetNext = isNonArrowActionPressed(input.GetUIDownActionId())
-      || (input.IsPressed(input.GetRightMagnaActionId()) && (!m_rightMagnaModGuard.active || m_rightMagnaModGuard.IsContinuousHoldActive()));
+      || (isActionPressedNotSuppressed(input.GetRightMagnaActionId()) && (!m_rightMagnaModGuard.active || m_rightMagnaModGuard.IsContinuousHoldActive()));
    const bool prevPressed = cabinetPrev || (upArrowDown && !mods.shift && !mods.ctrl && !mods.alt);
    const bool nextPressed = cabinetNext || (downArrowDown && !mods.shift && !mods.ctrl && !mods.alt);
    if (m_useFlipperNav && prevPressed && (now - m_flipperNavStart) > flipperNavRepeat)
@@ -743,9 +762,9 @@ void InGameUI::HandlePageInput()
    // Handle continuous press item adjustment, applying remaining adjustment on release.
    // Never fire continuous adjust on the same frame as an initial keyboard press, or on discrete controls / modifier chords.
    const bool cabinetLeft = isNonArrowActionPressed(input.GetUILeftActionId())
-      || (input.IsPressed(input.GetLeftFlipperActionId()) && (!m_leftFlipperModGuard.active || m_leftFlipperModGuard.IsContinuousHoldActive()));
+      || (isActionPressedNotSuppressed(input.GetLeftFlipperActionId()) && (!m_leftFlipperModGuard.active || m_leftFlipperModGuard.IsContinuousHoldActive()));
    const bool cabinetRight = isNonArrowActionPressed(input.GetUIRightActionId())
-      || (input.IsPressed(input.GetRightFlipperActionId()) && (!m_rightFlipperModGuard.active || m_rightFlipperModGuard.IsContinuousHoldActive()));
+      || (isActionPressedNotSuppressed(input.GetRightFlipperActionId()) && (!m_rightFlipperModGuard.active || m_rightFlipperModGuard.IsContinuousHoldActive()));
    if (!leftArrowDown && !rightArrowDown)
       m_keyboardContinuousAdjustAllowed = false;
    const bool keyboardLeftContinuous = m_keyboardContinuousAdjustAllowed && leftArrowDown && !leftJustTriggered && !mods.shift && !mods.ctrl && !mods.alt;

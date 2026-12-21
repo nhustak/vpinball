@@ -18,6 +18,23 @@
 namespace VPX::InGameUI
 {
 
+static_assert(InputJump::kScancodeReturn == static_cast<uint16_t>(SDL_SCANCODE_RETURN));
+static_assert(InputJump::kScancodeEscape == static_cast<uint16_t>(SDL_SCANCODE_ESCAPE));
+static_assert(InputJump::kScancodeBackspace == static_cast<uint16_t>(SDL_SCANCODE_BACKSPACE));
+static_assert(InputJump::kScancodeTab == static_cast<uint16_t>(SDL_SCANCODE_TAB));
+static_assert(InputJump::kScancodeSpace == static_cast<uint16_t>(SDL_SCANCODE_SPACE));
+static_assert(InputJump::kScancodeRight == static_cast<uint16_t>(SDL_SCANCODE_RIGHT));
+static_assert(InputJump::kScancodeLeft == static_cast<uint16_t>(SDL_SCANCODE_LEFT));
+static_assert(InputJump::kScancodeDown == static_cast<uint16_t>(SDL_SCANCODE_DOWN));
+static_assert(InputJump::kScancodeUp == static_cast<uint16_t>(SDL_SCANCODE_UP));
+static_assert(InputJump::kScancodeKeypadEnter == static_cast<uint16_t>(SDL_SCANCODE_KP_ENTER));
+static_assert(InputJump::kScancodeLCtrl == static_cast<uint16_t>(SDL_SCANCODE_LCTRL));
+static_assert(InputJump::kScancodeLShift == static_cast<uint16_t>(SDL_SCANCODE_LSHIFT));
+static_assert(InputJump::kScancodeLAlt == static_cast<uint16_t>(SDL_SCANCODE_LALT));
+static_assert(InputJump::kScancodeRCtrl == static_cast<uint16_t>(SDL_SCANCODE_RCTRL));
+static_assert(InputJump::kScancodeRShift == static_cast<uint16_t>(SDL_SCANCODE_RSHIFT));
+static_assert(InputJump::kScancodeRAlt == static_cast<uint16_t>(SDL_SCANCODE_RALT));
+
 InputDevicePage::InputDevicePage(uint16_t deviceId)
    : InGameUIPage(
         g_pplayer->m_pininput.GetDeviceName(deviceId), std::format("Status: {}", g_pplayer->m_pininput.IsDeviceConnected(deviceId) ? "Connected"s : "Not connected"s), SaveMode::Global)
@@ -48,6 +65,28 @@ namespace
 
 }
 
+void InputDevicePage::Open(bool isBackwardAnimation)
+{
+   InGameUIPage::Open(isBackwardAnimation);
+   m_jumpController.Reset();
+   const vector<uint16_t> pressed = m_player->m_pininput.GetPressedButtons(m_deviceId);
+   m_jumpController.Seed(pressed);
+}
+
+bool InputDevicePage::ShouldSuppressDeviceUINav(uint16_t deviceId) const
+{
+   if (deviceId != m_deviceId)
+      return false;
+   const InputManager& input = m_player->m_pininput;
+   if (input.GetDeviceType(m_deviceId) == InputManager::DeviceType::Keyboard)
+      return false;
+   if (input.IsButtonCaptureActive())
+      return false;
+   if (ImGui::IsAnyItemActive() || ImGui::GetIO().WantTextInput)
+      return false;
+   return true;
+}
+
 void InputDevicePage::Update(float elapsedS)
 {
    if (m_filter != m_appliedFilter)
@@ -56,10 +95,69 @@ void InputDevicePage::Update(float elapsedS)
       RequestRebuild();
    }
    InGameUIPage::Update(elapsedS);
+
+   if (!IsActive())
+      return;
+
+   InputManager& input = m_player->m_pininput;
+   const bool isKeyboard = input.GetDeviceType(m_deviceId) == InputManager::DeviceType::Keyboard;
+   const bool textInputActive = ImGui::GetIO().WantTextInput || ImGui::IsAnyItemActive();
+   const vector<uint16_t> pressedButtons = input.GetPressedButtons(m_deviceId);
+
+   const InputJump::FrameResult jump = m_jumpController.Update({
+      .elapsedS = elapsedS,
+      .isKeyboardDevice = isKeyboard,
+      .buttonCaptureActive = input.IsButtonCaptureActive(),
+      .textInputActive = textInputActive,
+      .filterActive = !m_filter.empty(),
+      .pressedButtons = pressedButtons,
+      .visibleRows = m_visibleButtonRows,
+      .allButtonIds = m_allButtonIds,
+   });
+
+   if (jump.jumped)
+   {
+      int targetItemIndex = jump.targetItemIndex;
+      if (jump.clearFilter)
+      {
+         m_filter.clear();
+         m_appliedFilter.clear();
+         RequestRebuild();
+         InGameUIPage::Update(0.f);
+         targetItemIndex = m_jumpController.ResolvePostFilterClear(jump.buttonId, m_visibleButtonRows);
+      }
+      if (targetItemIndex >= 0 && targetItemIndex < static_cast<int>(GetItems().size()))
+      {
+         SelectItem(targetItemIndex);
+         RequestScrollToSelectedItem();
+         m_player->m_liveUI->m_inGameUI.EngageKeyboardNav();
+      }
+   }
+   else if (jump.unmatchedRisingEdge.has_value() && m_layout != nullptr)
+   {
+      const uint16_t buttonId = *jump.unmatchedRisingEdge;
+      const string elementName = input.GetDeviceElementName(m_deviceId, buttonId);
+      if (const DeviceLayoutAnchor* anchor = FindDeviceAnchor(*m_layout, buttonId, elementName); anchor != nullptr)
+      {
+         const int anchorIndex = static_cast<int>(anchor - m_layout->anchors.data());
+         SelectAnchorElement(anchorIndex);
+         InGameUIPage::Update(0.f);
+         if (GetItems().size() > 1 && GetItems()[1]->IsSelectable())
+         {
+            SelectItem(1);
+            m_jumpController.StartHighlight(buttonId, 1);
+            RequestScrollToSelectedItem();
+            m_player->m_liveUI->m_inGameUI.EngageKeyboardNav();
+         }
+      }
+   }
 }
 
 void InputDevicePage::BuildPage()
 {
+   m_visibleButtonRows.clear();
+   m_allButtonIds.clear();
+
    InputManager& input = m_player->m_pininput;
 
    vector<InputAction*> actions;
@@ -83,6 +181,8 @@ void InputDevicePage::BuildPage()
 
    bool hasActionMapping = false;
    AddItem(std::make_unique<InGameUIItem>(InGameUIItem::LabelType::Header, "Action mappings"s));
+   if (input.IsDeviceConnected(m_deviceId))
+      AddItem(std::make_unique<InGameUIItem>(InGameUIItem::LabelType::Info, "Press any button on this device to jump to it."s));
    const bool hasActionRows = BuildActionMappingItems(hasActionMapping, actions, storedMappings);
    bool hasSensorMapping = false;
    const bool hasSensorRows = BuildSensorMappingItems(hasSensorMapping);
@@ -403,7 +503,11 @@ bool InputDevicePage::AddElementComboItem(const ElementMapping& element, const v
    return true;
 }
 
-bool InputDevicePage::UseGenericElementRows() const { return m_layout == nullptr && m_player->m_pininput.GetDeviceType(m_deviceId) == InputManager::DeviceType::Joystick; }
+bool InputDevicePage::UseGenericElementRows() const
+{
+   const InputManager::DeviceType type = m_player->m_pininput.GetDeviceType(m_deviceId);
+   return m_layout == nullptr && (type == InputManager::DeviceType::Joystick || type == InputManager::DeviceType::OpenPinDev);
+}
 
 vector<InputDevicePage::ElementMapping> InputDevicePage::CollectGenericElementMappings(const vector<ElementMapping>& bound)
 {
@@ -464,7 +568,18 @@ bool InputDevicePage::BuildActionMappingItems(bool& hasMapping, const vector<Inp
    elements.insert(elements.end(), std::make_move_iterator(storedOnlyElements.begin()), std::make_move_iterator(storedOnlyElements.end()));
    bool anyAdded = false;
    for (const ElementMapping& element : elements)
-      anyAdded |= AddElementComboItem(element, actions, storedMappings, true);
+   {
+      if (!element.isAxis)
+         m_allButtonIds.push_back(element.elementId);
+      const int itemIndex = static_cast<int>(GetItems().size());
+      if (AddElementComboItem(element, actions, storedMappings, true))
+      {
+         anyAdded = true;
+         if (!element.isAxis)
+            m_visibleButtonRows.push_back({ element.elementId, itemIndex });
+      }
+   }
+   m_jumpController.RemapHighlightIndex(m_visibleButtonRows);
    return anyAdded;
 }
 

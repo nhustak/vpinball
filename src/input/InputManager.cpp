@@ -229,6 +229,7 @@ void InputManager::UnregisterDevice(uint16_t deviceId)
    assert(deviceId < m_inputDevices.size());
    assert(m_inputDevices[deviceId].m_connected);
    m_inputDevices[deviceId].m_connected = false;
+   std::erase_if(m_buttonStates, [deviceId](const auto& entry) { return static_cast<uint16_t>(entry.first >> 16) == deviceId; });
    PLOGD << "Input device '" << m_inputDevices[deviceId].m_name << "' using settings id '" << m_inputDevices[deviceId].m_settingsId << "' is disconnected";
 }
 
@@ -466,6 +467,26 @@ vector<InputManager::DeviceElement> InputManager::GetDeviceElements(uint16_t dev
    return elements;
 }
 
+vector<uint16_t> InputManager::GetPressedButtons(uint16_t deviceId) const
+{
+   vector<uint16_t> pressed;
+   for (const auto& [deviceAndButtonId, isPressed] : m_buttonStates)
+   {
+      if (isPressed && static_cast<uint16_t>(deviceAndButtonId >> 16) == deviceId)
+         pressed.push_back(static_cast<uint16_t>(deviceAndButtonId & 0xFFFF));
+   }
+   std::ranges::sort(pressed);
+   return pressed;
+}
+
+bool InputManager::IsDeviceUINavSuppressed(uint16_t deviceId) const
+{
+   if (m_player == nullptr || m_player->m_liveUI == nullptr || !m_player->m_liveUI->IsInGameUIOpened())
+      return false;
+   const VPX::InGameUI::InGameUIPage* const activePage = m_player->m_liveUI->m_inGameUI.GetActivePage();
+   return activePage != nullptr && activePage->ShouldSuppressDeviceUINav(deviceId);
+}
+
 std::optional<float> InputManager::GetAxisPosition(uint16_t deviceId, uint16_t axisId) const
 {
    if (const auto it = m_axisPositions.find(static_cast<uint32_t>(deviceId) << 16 | axisId); it != m_axisPositions.end())
@@ -660,6 +681,7 @@ void InputManager::HandleSDLEvent(const SDL_Event& e) { m_sdlHandler->HandleSDLE
 void InputManager::PushButtonEvent(uint16_t deviceId, uint16_t buttonId, uint64_t timestampNs, bool isPressed)
 {
    m_lastButtonEventNs = timestampNs;
+   m_buttonStates[(static_cast<uint32_t>(deviceId) << 16) | buttonId] = isPressed;
    if (m_player->m_playMode == Player::PlayMode::Frontend && m_player->m_liveUI != nullptr && m_player->m_liveUI->m_frontendUI.ConsumeJukeboxButtonInput(deviceId, buttonId, isPressed))
       return;
    // Discard input events until the player has been running for a few frames to avoid triggering actions during table startup
@@ -692,6 +714,8 @@ void InputManager::PushButtonEvent(uint16_t deviceId, uint16_t buttonId, uint64_
    {
       if (auto it = m_buttonMappings.find(id); it != m_buttonMappings.end())
       {
+         const bool prevSuppressUINav = m_suppressCurrentButtonEventUINav;
+         m_suppressCurrentButtonEventUINav = IsDeviceUINavSuppressed(deviceId);
          const auto isAllowedMapping
             = [filterEditorPress, perfOverlayAction](const ButtonMapping* mapping) { return !filterEditorPress || mapping->GetMappingHandler() == perfOverlayAction; };
          // A press completing a chord wins over shorter bindings it also completes (longest binding wins)
@@ -708,6 +732,7 @@ void InputManager::PushButtonEvent(uint16_t deviceId, uint16_t buttonId, uint64_
          for (ButtonMapping* mapping : it->second)
             if ((!captureInputOnly || mapping->GetMappingHandler() == captureCancelAction) && isAllowedMapping(mapping))
                mapping->SetPressed(isPressed);
+         m_suppressCurrentButtonEventUINav = prevSuppressUINav;
       }
    }
 
@@ -1042,7 +1067,7 @@ void InputManager::CreateInputActions()
          {
             if (m_player->m_liveUI->IsInGameUIOpened())
             {
-               if (m_buttonCaptureState != 0)
+               if (m_buttonCaptureState != 0 || m_suppressCurrentButtonEventUINav)
                   return;
                const unsigned int actionId = action.GetActionId();
                if (actionId == m_leftMagnaActionId || actionId == m_rightMagnaActionId)
@@ -1125,7 +1150,7 @@ void InputManager::CreateInputActions()
          {
             if (m_player->m_liveUI->IsInGameUIOpened())
             {
-               if (m_buttonCaptureState != 0)
+               if (m_buttonCaptureState != 0 || m_suppressCurrentButtonEventUINav)
                   return;
                const unsigned int actionId = action.GetActionId();
                if (actionId == m_leftFlipperActionId || actionId == m_rightFlipperActionId)
@@ -1254,7 +1279,8 @@ void InputManager::CreateInputActions()
             }
             else if (isPressed && m_player->m_liveUI->IsInGameUIOpened())
             {
-               m_player->m_liveUI->m_inGameUI.OnUINavigateBack();
+               if (!m_suppressCurrentButtonEventUINav)
+                  m_player->m_liveUI->m_inGameUI.OnUINavigateBack();
             }
             else if (isPressed && m_player->m_playMode == Player::PlayMode::Frontend)
             {
@@ -1285,7 +1311,8 @@ void InputManager::CreateInputActions()
             }
             else if (isPressed && m_player->m_liveUI->IsInGameUIOpened())
             {
-               m_player->m_liveUI->m_inGameUI.OnUINavigateBack();
+               if (!m_suppressCurrentButtonEventUINav)
+                  m_player->m_liveUI->m_inGameUI.OnUINavigateBack();
             }
          }))->GetActionId();
 

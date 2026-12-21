@@ -71,6 +71,19 @@ public:
    }
    void RequestTextInputFocus(int itemIndex) { m_focusTextInputItem = itemIndex; }
 
+   void RequestScrollToSelectedItem() { m_scrollToSelectedItem = true; }
+   bool ConsumeScrollToSelectedItemRequest()
+   {
+      if (m_scrollToSelectedItem)
+      {
+         m_scrollToSelectedItem = false;
+         return true;
+      }
+      return false;
+   }
+   virtual float GetItemHighlightAlpha(int itemIndex) const { return 0.f; }
+   virtual bool ShouldSuppressDeviceUINav(uint16_t deviceId) const { return false; }
+
    InGameUIItem* GetItem(const string& label) const;
 
    virtual bool IsPlayerPauseAllowed() const { return true; }
@@ -183,6 +196,7 @@ private:
    bool m_defineActionPopup = false;
    InGameUIItem* m_defineActionItem = nullptr;
    int m_focusTextInputItem = -1;
+   bool m_scrollToSelectedItem = false;
 
    // Folder/file selection dialogs are asynchronous: their result is applied to the targeted item on the next frame
    std::shared_ptr<string> m_pathSelectResult;

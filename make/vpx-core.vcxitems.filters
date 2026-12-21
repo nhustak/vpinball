@@ -2255,6 +2255,9 @@
     <ClInclude Include="$(SolutionDir)/../../src/ui/live/ingameui/UIKeyboardNav.h">
       <Filter>ui\live\ingame</Filter>
     </ClInclude>
+    <ClInclude Include="$(SolutionDir)/../../src/ui/live/ingameui/InputJumpToButton.h">
+      <Filter>ui\live\ingame</Filter>
+    </ClInclude>
     <ClInclude Include="$(SolutionDir)/../../src/ui/live/ingameui/VRSettingsPage.h">
       <Filter>ui\live\ingame</Filter>
     </ClInclude>

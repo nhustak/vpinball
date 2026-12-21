@@ -366,6 +366,9 @@ void InGameUIDefaultRenderer::RenderPage(InGameUIPage& page, float elapsedS)
       ImGui::SetCursorScreenPos(ImVec2(x, linePos.y));
       ImGui::Dummy(box);
    };
+   const bool forceScrollToSelected = page.ConsumeScrollToSelectedItemRequest();
+   if (forceScrollToSelected)
+      m_inGameUI.EngageKeyboardNav();
    for (int i = 0; i < (int)items.size(); i++)
    {
       // A value change handled while rendering a previous item may have requested a page rebuild (e.g.
@@ -684,7 +687,12 @@ void InGameUIDefaultRenderer::RenderPage(InGameUIPage& page, float elapsedS)
          const ImVec2 itemEndScreen(itemEndScreenX, itemStartScreen.y + itemHeight);
          itemDrawList->AddRectFilled(itemStartScreen, itemEndScreen, hoveredBackgroundColor, 3.f * m_player->m_liveUI->GetDPI());
          itemDrawList->AddRect(itemStartScreen, itemEndScreen, hoveredBorderColor, 3.f * m_player->m_liveUI->GetDPI(), 2.f * m_player->m_liveUI->GetDPI());
-         if (navHovered)
+         if (forceScrollToSelected && i == page.GetSelectedItemIndex())
+         {
+            const float targetY = std::max(0.f, itemStartY - (ImGui::GetWindowHeight() - itemHeight) * 0.5f);
+            ImGui::SetScrollY(targetY);
+         }
+         else if (navHovered)
          {
             if (item->m_type == Label && item->m_labelType == InGameUIItem::LabelType::Markdown && itemHeight > ImGui::GetWindowHeight())
             {
@@ -701,6 +709,15 @@ void InGameUIDefaultRenderer::RenderPage(InGameUIPage& page, float elapsedS)
       else if (!m_inGameUI.IsFlipperNav() && isMouseOver)
       {
          hoveredItem = item.get();
+      }
+      if (const float jumpHighlight = page.GetItemHighlightAlpha(i); jumpHighlight > 0.f)
+      {
+         const ImVec2 itemStartScreen(ImMax(itemScreenPos.x - itemPadding.x, ImGui::GetWindowPos().x), itemScreenPos.y);
+         const ImVec2 itemEndScreen(itemEndScreenX, itemStartScreen.y + itemHeight);
+         const int fillAlpha = static_cast<int>(std::round(95.f * jumpHighlight));
+         const int borderAlpha = static_cast<int>(std::round(255.f * jumpHighlight));
+         itemDrawList->AddRectFilled(itemStartScreen, itemEndScreen, IM_COL32(255, 185, 50, fillAlpha), 3.f * m_player->m_liveUI->GetDPI());
+         itemDrawList->AddRect(itemStartScreen, itemEndScreen, IM_COL32(255, 195, 70, borderAlpha), 3.f * m_player->m_liveUI->GetDPI(), 0, 2.5f * m_player->m_liveUI->GetDPI());
       }
       itemDrawList->ChannelsMerge();
 

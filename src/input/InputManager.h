@@ -116,6 +116,7 @@ public:
       string name;
    };
    vector<DeviceElement> GetDeviceElements(uint16_t deviceId) const;
+   vector<uint16_t> GetPressedButtons(uint16_t deviceId) const; // Currently pressed digital buttons on this device (excludes analog axes)
    std::optional<float> GetAxisPosition(uint16_t deviceId, uint16_t axisId) const; // Last reported position, if any
    DeviceType GetDeviceType(uint16_t deviceId) const;
    uint16_t GetKeyboardDeviceId() const { return m_keyboardDeviceId; }
@@ -315,6 +316,11 @@ private:
 
    ankerl::unordered_dense::map<uint32_t, vector<SensorMapping*>> m_sensorMappings;
    vector<std::function<void()>> m_axisListeners;
+
+   // Latest reported digital button state per (deviceId << 16 | buttonId), updated by PushButtonEvent
+   ankerl::unordered_dense::map<uint32_t, bool> m_buttonStates;
+   bool m_suppressCurrentButtonEventUINav = false;
+   bool IsDeviceUINavSuppressed(uint16_t deviceId) const;
 
    // Latest reported position per axis: while the InGame UI is open and a VR
    // controller points at its surface, axes bound to UI navigation actions are
