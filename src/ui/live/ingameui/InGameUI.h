@@ -82,6 +82,7 @@ public:
    void OnUIResetToDefaults();
    void OnUICancelChanges();
    void OnUISaveChanges();
+   void OnUISaveShortcut();
    void OnUINavigateBack();
 
    enum class ModifierNavAction
@@ -114,6 +115,7 @@ private:
    KeyboardNav::KeyEdgeLatch m_escapeLatch;
    KeyboardNav::KeyEdgeLatch m_backspaceLatch;
    KeyboardNav::KeyEdgeLatch m_filterLatch;
+   KeyboardNav::KeyEdgeLatch m_saveLatch;
    KeyboardNav::ModifierChordGuard m_leftFlipperModGuard;
    KeyboardNav::ModifierChordGuard m_rightFlipperModGuard;
    KeyboardNav::ModifierChordGuard m_leftMagnaModGuard;

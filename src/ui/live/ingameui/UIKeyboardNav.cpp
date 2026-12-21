@@ -11,7 +11,7 @@ namespace VPX::InGameUI::KeyboardNav
 
 NavAction MapKeyToNavAction(NavKey key, KeyModifiers mods, const NavContext& ctx)
 {
-   if (ctx.buttonCaptureActive || ctx.textInputActive)
+   if (ctx.buttonCaptureActive || ctx.textInputActive || ctx.popupActive)
       return NavAction::None;
 
    switch (key)
@@ -42,9 +42,59 @@ NavAction MapKeyToNavAction(NavKey key, KeyModifiers mods, const NavContext& ctx
       if (ctx.hasQuickFilter && mods.ctrl && !mods.alt)
          return NavAction::FocusFilter;
       return NavAction::None;
+   case NavKey::LetterS:
+      if ((mods.ctrl || mods.super) && !mods.alt && !mods.shift)
+         return NavAction::Save;
+      return NavAction::None;
    case NavKey::Other:
    default: return NavAction::None;
    }
+}
+
+void SaveIndicatorState::OnSaved(float durationS)
+{
+   savedToastDurationS = durationS > 0.f ? durationS : kDefaultSavedToastDurationS;
+   savedToastRemainingS = savedToastDurationS;
+}
+
+void SaveIndicatorState::OnModified() { savedToastRemainingS = 0.f; }
+
+void SaveIndicatorState::Update(float elapsedS, bool isModified)
+{
+   if (isModified)
+   {
+      savedToastRemainingS = 0.f;
+      return;
+   }
+   if (savedToastRemainingS > 0.f && elapsedS > 0.f)
+      savedToastRemainingS = std::max(0.f, savedToastRemainingS - elapsedS);
+}
+
+void SaveIndicatorState::Reset()
+{
+   savedToastRemainingS = 0.f;
+   savedToastDurationS = kDefaultSavedToastDurationS;
+}
+
+SaveIndicatorKind SaveIndicatorState::GetKind(bool isModified, bool canSave) const
+{
+   if (!canSave)
+      return SaveIndicatorKind::None;
+   if (isModified)
+      return SaveIndicatorKind::UnsavedChanges;
+   if (savedToastRemainingS > 0.f)
+      return SaveIndicatorKind::SavedToast;
+   return SaveIndicatorKind::None;
+}
+
+float SaveIndicatorState::GetSavedToastAlpha() const
+{
+   if (savedToastRemainingS <= 0.f || savedToastDurationS <= 0.f)
+      return 0.f;
+   const float fadeWindow = std::min(kDefaultSavedToastFadeS, savedToastDurationS);
+   if (fadeWindow <= 0.f)
+      return 1.f;
+   return std::clamp(savedToastRemainingS / fadeWindow, 0.f, 1.f);
 }
 
 TextInputKeyResult EvaluateTextInputKey(NavKey key, bool hasText)
@@ -389,7 +439,7 @@ float StepFloatValue(float currentValue, float minVal, float maxVal, float step,
 
 ChromeNavOutcome ApplyChromeNavAction(ChromeNavState& state, NavAction action, const ChromeNavLayout& layout)
 {
-   if (action == NavAction::None || action == NavAction::FocusFilter)
+   if (action == NavAction::None || action == NavAction::FocusFilter || action == NavAction::Save)
       return ChromeNavOutcome::None;
 
    if (!layout.hasChrome)

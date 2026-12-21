@@ -176,6 +176,7 @@ void PluginSheetPage::Save()
       VPXPluginPagedUI::RefreshSheetSnapshot(*m_sheet);
       if (!m_sheet->hasHostItems)
       {
+         NotifySaved();
          m_player->m_liveUI->PushNotification("'"s + m_sheet->name + "' was saved"s, 5000);
          return;
       }

@@ -22,6 +22,7 @@ enum class NavKey
    Backspace,
    Slash,
    LetterF,
+   LetterS,
    Other
 };
 
@@ -36,7 +37,8 @@ enum class NavAction
    Back,
    FocusFilter,
    TabPrev,
-   TabNext
+   TabNext,
+   Save
 };
 
 struct KeyModifiers
@@ -44,6 +46,7 @@ struct KeyModifiers
    bool shift = false;
    bool ctrl = false;
    bool alt = false;
+   bool super = false;
 };
 
 struct NavContext
@@ -51,6 +54,35 @@ struct NavContext
    bool textInputActive = false;
    bool buttonCaptureActive = false;
    bool hasQuickFilter = false;
+   bool popupActive = false;
+};
+
+enum class SaveIndicatorKind
+{
+   None,
+   UnsavedChanges,
+   SavedToast
+};
+
+// Pure state machine for page save-status UI feedback:
+// - Shows UnsavedChanges whenever a saveable page has modified settings
+// - Shows a brief SavedToast (default 2.0s, fading out over the final 0.5s) after a save
+// - Immediately clears any SavedToast if the page becomes modified again
+struct SaveIndicatorState
+{
+   static constexpr float kDefaultSavedToastDurationS = 2.0f;
+   static constexpr float kDefaultSavedToastFadeS = 0.5f;
+
+   float savedToastRemainingS = 0.f;
+   float savedToastDurationS = kDefaultSavedToastDurationS;
+
+   void OnSaved(float durationS = kDefaultSavedToastDurationS);
+   void OnModified();
+   void Update(float elapsedS, bool isModified);
+   void Reset();
+
+   SaveIndicatorKind GetKind(bool isModified, bool canSave) const;
+   float GetSavedToastAlpha() const;
 };
 
 // Maps a keyboard key press to a high-level UI navigation action.

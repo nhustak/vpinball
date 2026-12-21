@@ -794,3 +794,86 @@ TEST_CASE("UIKeyboardNav 3-pane spatial Left-to-SideRail and Runnable Right-Arro
       }
    }
 }
+
+TEST_CASE("UIKeyboardNav Ctrl+S / Cmd+S save shortcut and SaveIndicatorState")
+{
+   SUBCASE("Ctrl+S and Cmd+S map to NavAction::Save only without Alt/Shift and when not gated")
+   {
+      const NavContext normalCtx {};
+      CHECK(MapKeyToNavAction(NavKey::LetterS, { .ctrl = true }, normalCtx) == NavAction::Save);
+      CHECK(MapKeyToNavAction(NavKey::LetterS, { .super = true }, normalCtx) == NavAction::Save);
+
+      // Plain S or unintended modifier chords do NOT trigger Save
+      CHECK(MapKeyToNavAction(NavKey::LetterS, {}, normalCtx) == NavAction::None);
+      CHECK(MapKeyToNavAction(NavKey::LetterS, { .shift = true }, normalCtx) == NavAction::None);
+      CHECK(MapKeyToNavAction(NavKey::LetterS, { .alt = true }, normalCtx) == NavAction::None);
+      CHECK(MapKeyToNavAction(NavKey::LetterS, { .shift = true, .ctrl = true }, normalCtx) == NavAction::None);
+      CHECK(MapKeyToNavAction(NavKey::LetterS, { .ctrl = true, .alt = true }, normalCtx) == NavAction::None);
+      CHECK(MapKeyToNavAction(NavKey::LetterS, { .alt = true, .super = true }, normalCtx) == NavAction::None);
+
+      // Ignored during text input, button capture, or active dropdown/modal popup
+      CHECK(MapKeyToNavAction(NavKey::LetterS, { .ctrl = true }, { .textInputActive = true }) == NavAction::None);
+      CHECK(MapKeyToNavAction(NavKey::LetterS, { .ctrl = true }, { .buttonCaptureActive = true }) == NavAction::None);
+      CHECK(MapKeyToNavAction(NavKey::LetterS, { .ctrl = true }, { .popupActive = true }) == NavAction::None);
+      CHECK(MapKeyToNavAction(NavKey::LetterS, { .super = true }, { .popupActive = true }) == NavAction::None);
+
+      // LetterS stays inside text input
+      const auto textRes = EvaluateTextInputKey(NavKey::LetterS, true);
+      CHECK_FALSE(textRes.exitTextInput);
+      CHECK_FALSE(textRes.clearFilter);
+      CHECK_FALSE(textRes.focusFirstListItem);
+
+      // ApplyChromeNavAction treats NavAction::Save as a direct InGameUI action (no chrome transition)
+      ChromeNavLayout layout;
+      layout.activatableTabs = { true, true };
+      layout.items = { { .selectable = true, .isInteractive = true, .isFooterAction = false, .isEnabled = true } };
+      ChromeNavState state { .level = ChromeNavLevel::PageItems, .tabIndex = 0, .railIndex = 0, .itemIndex = 0 };
+      CHECK(ApplyChromeNavAction(state, NavAction::Save, layout) == ChromeNavOutcome::None);
+   }
+
+   SUBCASE("SaveIndicatorState transitions cleanly between None, UnsavedChanges, and fading SavedToast")
+   {
+      SaveIndicatorState indicator;
+
+      // Non-saveable page always reports None
+      CHECK(indicator.GetKind(false, false) == SaveIndicatorKind::None);
+      CHECK(indicator.GetKind(true, false) == SaveIndicatorKind::None);
+
+      // Saveable page with no changes reports None
+      CHECK(indicator.GetKind(false, true) == SaveIndicatorKind::None);
+      CHECK(indicator.GetSavedToastAlpha() == doctest::Approx(0.f));
+
+      // Modifying a setting shows UnsavedChanges
+      indicator.Update(0.016f, true);
+      CHECK(indicator.GetKind(true, true) == SaveIndicatorKind::UnsavedChanges);
+
+      // Saving shows SavedToast at full opacity for the first 1.5s, then fades over final 0.5s
+      indicator.OnSaved();
+      CHECK(indicator.GetKind(false, true) == SaveIndicatorKind::SavedToast);
+      CHECK(indicator.GetSavedToastAlpha() == doctest::Approx(1.0f));
+
+      // Negative elapsed time does not extend the toast
+      indicator.Update(-1.0f, false);
+      CHECK(indicator.savedToastRemainingS == doctest::Approx(2.0f));
+
+      indicator.Update(1.0f, false);
+      CHECK(indicator.GetKind(false, true) == SaveIndicatorKind::SavedToast);
+      CHECK(indicator.GetSavedToastAlpha() == doctest::Approx(1.0f));
+
+      indicator.Update(0.75f, false); // 0.25s remaining -> halfway through 0.5s fade window
+      CHECK(indicator.GetKind(false, true) == SaveIndicatorKind::SavedToast);
+      CHECK(indicator.GetSavedToastAlpha() == doctest::Approx(0.5f));
+
+      indicator.Update(0.30f, false); // Expired
+      CHECK(indicator.GetKind(false, true) == SaveIndicatorKind::None);
+      CHECK(indicator.GetSavedToastAlpha() == doctest::Approx(0.f));
+
+      // Editing again mid-toast immediately switches back to UnsavedChanges and clears toast
+      indicator.OnSaved();
+      CHECK(indicator.GetKind(false, true) == SaveIndicatorKind::SavedToast);
+      indicator.Update(0.016f, true);
+      CHECK(indicator.GetKind(true, true) == SaveIndicatorKind::UnsavedChanges);
+      CHECK(indicator.GetSavedToastAlpha() == doctest::Approx(0.f));
+      CHECK(indicator.GetKind(false, true) == SaveIndicatorKind::None);
+   }
+}

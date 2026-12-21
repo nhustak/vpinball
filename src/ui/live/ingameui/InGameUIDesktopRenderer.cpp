@@ -732,7 +732,11 @@ void InGameUIDesktopRenderer::RenderPages(const vector<InGameUIPage*>& pages, fl
                hints.push_back({ "Credit"s, "Undo" });
             }
             if (saveIndex >= 0)
-               hints.push_back({ "Start"s, "Save" });
+#ifdef __APPLE__
+               hints.push_back({ "Cmd+S / Start"s, "Save", true });
+#else
+               hints.push_back({ "Ctrl+S / Start"s, "Save", true });
+#endif
          }
       }
 
@@ -1586,6 +1590,7 @@ void InGameUIDesktopRenderer::RenderContentPage(InGameUIPage& page, const vector
       if (IconButtonInk(ICON_LC_CIRCLE_ARROW_LEFT, "##PageBack"))
          m_inGameUI.NavigateBack();
    }
+   float versionLeftEdge = headerRightEdge;
    {
       static const string versionBadge = VPX::GetForkVersionShort();
       const float badgeSize = ImGui::GetFontSize();
@@ -1595,6 +1600,56 @@ void InGameUIDesktopRenderer::RenderContentPage(InGameUIPage& page, const vector
       {
          const float badgeY = titlePos.y + (titleSize - badgeSize) * 0.5f;
          dl->AddText(font, badgeSize, ImVec2(badgeX, badgeY), ImGui::GetColorU32(ImGuiCol_TextDisabled), versionBadge.c_str());
+         versionLeftEdge = badgeX - 12.f * dpi;
+      }
+   }
+   if (const KeyboardNav::SaveIndicatorKind saveKind = page.GetSaveIndicatorKind(); saveKind != KeyboardNav::SaveIndicatorKind::None)
+   {
+      const float pillFontSize = ImGui::GetFontSize() * 0.85f;
+      const float padX = 10.f * dpi;
+      const float padY = 4.f * dpi;
+      const float pillH = pillFontSize + padY * 2.f;
+      const float pillStartX = titlePos.x + titleW + 14.f * dpi;
+      const float availPillW = versionLeftEdge - pillStartX;
+      if (saveKind == KeyboardNav::SaveIndicatorKind::UnsavedChanges)
+      {
+#ifdef __APPLE__
+         const char* fullText = ICON_LC_CIRCLE_DOT " Unsaved changes — Cmd+S to save";
+         const char* shortText = ICON_LC_CIRCLE_DOT " Unsaved (Cmd+S)";
+#else
+         const char* fullText = ICON_LC_CIRCLE_DOT " Unsaved changes — Ctrl+S to save";
+         const char* shortText = ICON_LC_CIRCLE_DOT " Unsaved (Ctrl+S)";
+#endif
+         const float fullW = font->CalcTextSizeA(pillFontSize, FLT_MAX, 0.f, fullText).x + padX * 2.f;
+         const char* text = fullW <= availPillW ? fullText : shortText;
+         const float textW = font->CalcTextSizeA(pillFontSize, FLT_MAX, 0.f, text).x;
+         const float pillW = textW + padX * 2.f;
+         if (pillW <= availPillW)
+         {
+            const ImVec2 pillMin(pillStartX, titlePos.y + (titleSize - pillH) * 0.5f);
+            const ImVec2 pillMax(pillMin.x + pillW, pillMin.y + pillH);
+            dl->AddRectFilled(pillMin, pillMax, IM_COL32(235, 165, 35, 48), pillH * 0.5f);
+            dl->AddRect(pillMin, pillMax, IM_COL32(245, 185, 55, 220), pillH * 0.5f, 0, 1.5f * dpi);
+            dl->AddText(font, pillFontSize, ImVec2(pillMin.x + padX, pillMin.y + padY), IM_COL32(255, 218, 115, 255), text);
+         }
+      }
+      else if (saveKind == KeyboardNav::SaveIndicatorKind::SavedToast)
+      {
+         const float alpha = page.GetSavedToastAlpha();
+         if (alpha > 0.f)
+         {
+            const char* text = ICON_LC_SAVE " Saved";
+            const float textW = font->CalcTextSizeA(pillFontSize, FLT_MAX, 0.f, text).x;
+            const float pillW = textW + padX * 2.f;
+            if (pillW <= availPillW)
+            {
+               const ImVec2 pillMin(pillStartX, titlePos.y + (titleSize - pillH) * 0.5f);
+               const ImVec2 pillMax(pillMin.x + pillW, pillMin.y + pillH);
+               dl->AddRectFilled(pillMin, pillMax, IM_COL32(55, 195, 105, static_cast<int>(52.f * alpha)), pillH * 0.5f);
+               dl->AddRect(pillMin, pillMax, IM_COL32(80, 220, 130, static_cast<int>(220.f * alpha)), pillH * 0.5f, 0, 1.5f * dpi);
+               dl->AddText(font, pillFontSize, ImVec2(pillMin.x + padX, pillMin.y + padY), IM_COL32(145, 245, 180, static_cast<int>(255.f * alpha)), text);
+            }
+         }
       }
    }
    dl->AddLine(titlePos + ImVec2(0.f, titleLineH), titlePos + ImVec2(titleW, titleLineH), ImGui::GetColorU32(IM_COL32(255, 255, 255, 60)));
@@ -1721,7 +1776,7 @@ void InGameUIDesktopRenderer::RenderFooterActions(InGameUIPage& page)
    // Icon and label are drawn separately: the glyph ink overshoots the text line
    // box, so both are centered on their real ink bounds inside the frame
    const float textH = ImGui::GetTextLineHeight();
-   const auto actionButton = [&](const char* icon, const char* label, int index, bool disabled)
+   const auto actionButton = [&](const char* icon, const char* label, int index, bool disabled, bool accentSave = false)
    {
       const ImVec2 btnPos = ImGui::GetCursorScreenPos();
       ImGui::BeginDisabled(disabled);
@@ -1738,16 +1793,21 @@ void InGameUIDesktopRenderer::RenderFooterActions(InGameUIPage& page)
       const float actualButtonW = dynamic_cast<StartupWizardPage*>(&page) != nullptr ? (availW - 1.f * style.ItemSpacing.x) * 0.5f : buttonW;
       const bool highlighted = navFocused || ImGui::IsMouseHoveringRect(btnPos, btnPos + ImVec2(actualButtonW, buttonH));
       const bool pressed = ImGui::InvisibleButton(std::format("##{}", label).c_str(), ImVec2(actualButtonW, buttonH));
-      const ImU32 bg = disabled ? ImGui::GetColorU32(ImGuiCol_FrameBg) : highlighted ? ImGui::GetColorU32(ImGuiCol_ButtonHovered) : ImGui::GetColorU32(ImGuiCol_Button);
+      const ImU32 bg = disabled ? ImGui::GetColorU32(ImGuiCol_FrameBg)
+         : accentSave           ? (highlighted ? IM_COL32(235, 165, 35, 195) : IM_COL32(205, 138, 25, 155))
+         : highlighted          ? ImGui::GetColorU32(ImGuiCol_ButtonHovered)
+                                : ImGui::GetColorU32(ImGuiCol_Button);
       dl->AddRectFilled(btnPos, btnPos + ImVec2(actualButtonW, buttonH), bg, style.FrameRounding);
       if (navFocused)
          dl->AddRect(btnPos, btnPos + ImVec2(actualButtonW, buttonH), ImGui::GetColorU32(kFocusColor), style.FrameRounding, 0, 2.5f * dpi);
+      else if (accentSave && !disabled)
+         dl->AddRect(btnPos, btnPos + ImVec2(actualButtonW, buttonH), IM_COL32(255, 205, 80, 235), style.FrameRounding, 0, 1.5f * dpi);
       const ImVec4 iconInk = TextInkBounds(icon);
       const float labelW = ImGui::CalcTextSize(label).x;
       const float gap = 10.f * dpi;
       const float contentW = (iconInk.z - iconInk.x) + gap + labelW;
       const float startX = btnPos.x + (actualButtonW - contentW) * 0.5f;
-      const ImU32 col = ImGui::GetColorU32(ImGuiCol_Text);
+      const ImU32 col = (accentSave && !disabled) ? IM_COL32(255, 245, 220, 255) : ImGui::GetColorU32(ImGuiCol_Text);
       dl->AddText(ImVec2(startX - iconInk.x, btnPos.y + (buttonH - (iconInk.w - iconInk.y)) * 0.5f - iconInk.y), col, icon);
       dl->AddText(ImVec2(startX + (iconInk.z - iconInk.x) + gap, btnPos.y + (buttonH - textH) * 0.5f), col, label);
       if (pressed)
@@ -1776,7 +1836,14 @@ void InGameUIDesktopRenderer::RenderFooterActions(InGameUIPage& page)
    actionButton(ICON_LC_HEART, "Reset to defaults", resetDefaultsIndex, resetDefaultsIndex < 0);
    actionButton(ICON_LC_UNDO_2, "Undo changes", resetStoredIndex, resetStoredIndex < 0);
    if (nButtons == 3)
-      actionButton(ICON_LC_SAVE, "Save changes", saveChangesIndex, saveChangesIndex < 0);
+   {
+#ifdef __APPLE__
+      const char* saveLabel = saveChangesIndex >= 0 ? "Save changes (Cmd+S)" : "Save changes";
+#else
+      const char* saveLabel = saveChangesIndex >= 0 ? "Save changes (Ctrl+S)" : "Save changes";
+#endif
+      actionButton(ICON_LC_SAVE, saveLabel, saveChangesIndex, saveChangesIndex < 0, saveChangesIndex >= 0);
+   }
 }
 
 void InGameUIDesktopRenderer::RenderItems(InGameUIPage& page, const vector<InGameUIPane>& panes, bool isNavSource)

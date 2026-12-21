@@ -4,6 +4,7 @@
 
 #include "InGameUIItem.h"
 #include "InGameUIPane.h"
+#include "UIKeyboardNav.h"
 #include "imgui/imgui.h"
 
 class Player;
@@ -119,6 +120,11 @@ public:
    // next start (usually because they impact device/setup creation).
    void NotifyApplyOnNextStart();
 
+   // Triggers the brief on-page "Saved" confirmation pill after settings are persisted.
+   void NotifySaved();
+   KeyboardNav::SaveIndicatorKind GetSaveIndicatorKind() const { return m_saveIndicator.GetKind(IsModified(), m_saveMode != SaveMode::None); }
+   float GetSavedToastAlpha() const { return m_saveIndicator.GetSavedToastAlpha(); }
+
    // API used by InGameUIRenderer implementations
 
    const string& GetTitle() const { return m_title; }
@@ -200,6 +206,7 @@ private:
    InGameUIItem* m_defineActionItem = nullptr;
    int m_focusTextInputItem = -1;
    bool m_scrollToSelectedItem = false;
+   KeyboardNav::SaveIndicatorState m_saveIndicator;
 
    // Folder/file selection dialogs are asynchronous: their result is applied to the targeted item on the next frame
    std::shared_ptr<string> m_pathSelectResult;

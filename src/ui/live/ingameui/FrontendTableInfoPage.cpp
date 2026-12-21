@@ -138,6 +138,7 @@ void FrontendTableInfoPage::SaveGlobally()
    if (TableCatalog::SaveInfoFile(edited))
    {
       m_stored = m_edited;
+      NotifySaved();
       m_player->m_liveUI->PushNotification("Table info saved"s, 2500);
    }
    else

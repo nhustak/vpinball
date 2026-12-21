@@ -46,7 +46,7 @@ namespace
 {
    bool IsAnyWidgetOrPopupActive()
    {
-      return ImGui::GetCurrentContext() != nullptr && (ImGui::IsAnyItemActive() || ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup));
+      return ImGui::GetCurrentContext() != nullptr && (ImGui::GetIO().WantTextInput || ImGui::IsAnyItemActive() || ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup));
    }
 }
 
@@ -487,7 +487,7 @@ void InGameUI::OnKeyboardModifierNavAction(ModifierNavAction action, bool isPres
          || (guard != &m_leftMagnaModGuard && m_leftMagnaModGuard.active)
          || (guard != &m_rightMagnaModGuard && m_rightMagnaModGuard.active);
       const bool chordKeyDown = ImGui::IsKeyDown(ImGuiKey_LeftArrow) || ImGui::IsKeyDown(ImGuiKey_RightArrow) || ImGui::IsKeyDown(ImGuiKey_UpArrow)
-         || ImGui::IsKeyDown(ImGuiKey_DownArrow) || ImGui::IsKeyDown(ImGuiKey_Tab) || ImGui::IsKeyDown(ImGuiKey_F) || ImGui::GetIO().KeyAlt;
+         || ImGui::IsKeyDown(ImGuiKey_DownArrow) || ImGui::IsKeyDown(ImGuiKey_Tab) || ImGui::IsKeyDown(ImGuiKey_F) || ImGui::IsKeyDown(ImGuiKey_S) || ImGui::GetIO().KeyAlt;
       if (otherGuardActive || chordKeyDown)
          ConsumeModifierChords();
       guard->OnPress(SDL_GetTicks(), otherGuardActive || chordKeyDown);
@@ -525,6 +525,7 @@ void InGameUI::SuppressKeyLatches()
    m_escapeLatch.Suppress();
    m_backspaceLatch.Suppress();
    m_filterLatch.Suppress();
+   m_saveLatch.Suppress();
 }
 
 bool InGameUI::IsKeyBoundToUIActiveAction(SDL_Scancode scancode) const
@@ -576,6 +577,21 @@ void InGameUI::OnUISaveChanges()
    GetActivePage()->Save();
 }
 
+void InGameUI::OnUISaveShortcut()
+{
+   if (IsAnyWidgetOrPopupActive() || m_player->m_pininput.IsButtonCaptureActive())
+      return;
+
+   InGameUIPage *const activePage = GetActivePage();
+   if (activePage == nullptr || activePage->GetSaveMode() == InGameUIPage::SaveMode::None)
+      return;
+
+   if (activePage->IsModified())
+      activePage->Save();
+   else
+      activePage->NotifySaved();
+}
+
 void InGameUI::OnUINavigateBack()
 {
    if (IsAnyWidgetOrPopupActive())
@@ -621,9 +637,14 @@ void InGameUI::HandlePageInput(float elapsedS)
       return !KeyboardNav::ShouldSuppressFallbackKey(IsKeyBoundToUIActiveAction(scancode));
    };
    const ImGuiIO &io = ImGui::GetIO();
-   const KeyboardNav::KeyModifiers mods { io.KeyShift, io.KeyCtrl, io.KeyAlt };
+#ifdef __APPLE__
+   const bool cmdDown = io.KeySuper;
+#else
+   const bool cmdDown = false;
+#endif
+   const KeyboardNav::KeyModifiers mods { io.KeyShift, io.KeyCtrl, io.KeyAlt, cmdDown };
    InGameUIPage *const activePage = GetActivePage();
-   const KeyboardNav::NavContext navCtx { false, false, activePage != nullptr && activePage->HasQuickFilter() };
+   const KeyboardNav::NavContext navCtx { false, false, activePage != nullptr && activePage->HasQuickFilter(), false };
 
    const bool upArrowDown = ImGui::IsKeyDown(ImGuiKey_UpArrow) && KeyboardNav::ShouldUseDirectKeyboardNavKey(KeyboardNav::NavKey::Up, mods, false);
    const bool downArrowDown = ImGui::IsKeyDown(ImGuiKey_DownArrow) && KeyboardNav::ShouldUseDirectKeyboardNavKey(KeyboardNav::NavKey::Down, mods, false);
@@ -636,10 +657,11 @@ void InGameUI::HandlePageInput(float elapsedS)
    const bool backspaceDown = fallbackKeyDown(ImGuiKey_Backspace, SDL_SCANCODE_BACKSPACE);
    const bool filterShortcutDown = navCtx.hasQuickFilter
       && ((ImGui::IsKeyDown(ImGuiKey_Slash) && !mods.ctrl && !mods.alt) || (ImGui::IsKeyDown(ImGuiKey_F) && mods.ctrl && !mods.alt));
+   const bool saveShortcutDown = ImGui::IsKeyDown(ImGuiKey_S) && (mods.ctrl || mods.super) && !mods.alt && !mods.shift;
 
    const auto dispatchKey = [this, mods, navCtx, activePage](KeyboardNav::NavKey key)
    {
-      if (mods.shift || mods.ctrl || mods.alt)
+      if (mods.shift || mods.ctrl || mods.alt || mods.super)
          ConsumeModifierChords();
       switch (KeyboardNav::MapKeyToNavAction(key, mods, navCtx))
       {
@@ -665,6 +687,7 @@ void InGameUI::HandlePageInput(float elapsedS)
          if (activePage != nullptr)
             activePage->RequestQuickFilterFocus();
          break;
+      case KeyboardNav::NavAction::Save: OnUISaveShortcut(); break;
       case KeyboardNav::NavAction::None: break;
       }
    };
@@ -695,6 +718,8 @@ void InGameUI::HandlePageInput(float elapsedS)
       dispatchKey(KeyboardNav::NavKey::Backspace);
    if (m_filterLatch.Update(filterShortcutDown))
       dispatchKey(mods.ctrl ? KeyboardNav::NavKey::LetterF : KeyboardNav::NavKey::Slash);
+   if (m_saveLatch.Update(saveShortcutDown))
+      dispatchKey(KeyboardNav::NavKey::LetterS);
 
    // Promote standalone bare-modifier holds (LShift/RShift/LCtrl/RCtrl held alone without any chord key)
    const uint64_t now = SDL_GetTicks();
