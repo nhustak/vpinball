@@ -678,6 +678,8 @@ void InGameUIDesktopRenderer::RenderPages(const vector<InGameUIPage*>& pages, fl
          {
             hints.push_back({ "Left/Right"s, navVerb });
             hints.push_back({ "Down/Enter"s, selVerb });
+            if (categoryCount >= 2)
+               hints.push_back({ "Tab / Shift+Tab"s, "Tabs", true });
             hints.push_back({ "Esc"s, "Close" });
          }
          else if (m_navLevel == NavLevel::SideRail)
@@ -685,7 +687,7 @@ void InGameUIDesktopRenderer::RenderPages(const vector<InGameUIPage*>& pages, fl
             hints.push_back({ "Up/Down"s, navVerb });
             hints.push_back({ "Right/Enter"s, "Controls" });
             if (categoryCount >= 2)
-               hints.push_back({ "Ctrl+Tab / Shift+L/R"s, "Tabs", true });
+               hints.push_back({ "Tab / Shift+Tab"s, "Tabs", true });
             hints.push_back({ "Up/Esc"s, "Top Bar" });
          }
          else
@@ -694,7 +696,7 @@ void InGameUIDesktopRenderer::RenderPages(const vector<InGameUIPage*>& pages, fl
             hints.push_back({ "Left/Right"s, m_navRailRows.empty() ? "Adjust / Buttons" : "Sidebar / Adjust" });
             hints.push_back({ "Enter/Space"s, "Activate" });
             if (categoryCount >= 2)
-               hints.push_back({ "Ctrl+Tab / Shift+L/R"s, "Tabs", true });
+               hints.push_back({ "Tab / Shift+Tab"s, "Tabs", true });
             hints.push_back({ "Esc/Bksp"s, "Back" });
             if (contentPage->HasQuickFilter())
                hints.push_back({ "/"s, "Filter" });

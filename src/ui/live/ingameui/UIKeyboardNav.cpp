@@ -27,9 +27,9 @@ NavAction MapKeyToNavAction(NavKey key, KeyModifiers mods, const NavContext& ctx
          return NavAction::TabNext;
       return NavAction::AdjustInc;
    case NavKey::Tab:
-      if (mods.ctrl && !mods.alt)
-         return mods.shift ? NavAction::TabPrev : NavAction::TabNext;
-      return mods.shift ? NavAction::MovePrev : NavAction::MoveNext;
+      if (mods.alt)
+         return NavAction::None;
+      return mods.shift ? NavAction::TabPrev : NavAction::TabNext;
    case NavKey::Enter:
    case NavKey::Space: return NavAction::Activate;
    case NavKey::Escape:
@@ -74,11 +74,11 @@ bool ShouldSuppressFallbackKey(bool isBoundToUIActiveAction) { return isBoundToU
 
 bool ShouldUseDirectKeyboardNavKey(NavKey key, KeyModifiers mods, bool isBoundToNonArrowUIAction)
 {
-   // Modifier tab-switching chords (Shift+Left/Right, Ctrl+Tab, Ctrl+Shift+Tab) and all 4 arrow keys
-   // ALWAYS route through InGameUI's unified keyboard navigation regardless of UIUp/UIDown/UILeft/UIRight bindings.
+   // Arrow keys, Tab/Shift+Tab, and modifier tab-switching chords (Shift+Left/Right, Ctrl+Tab, Ctrl+Shift+Tab)
+   // ALWAYS route through InGameUI's unified keyboard navigation regardless of InputManager UI bindings.
    if (key == NavKey::Up || key == NavKey::Down || key == NavKey::Left || key == NavKey::Right)
       return true;
-   if (key == NavKey::Tab && (mods.ctrl || mods.shift))
+   if (key == NavKey::Tab && !mods.alt)
       return true;
    return !isBoundToNonArrowUIAction;
 }

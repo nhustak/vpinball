@@ -248,8 +248,8 @@ struct ArrowAdjustPolicy
 ArrowAdjustPolicy EvaluateKeyboardArrowOnPageItem(PageItemKind kind, int direction);
 
 // Returns whether a keyboard key should route directly through InGameUI's unified keyboard navigation.
-// Standard arrow keys and modifier tab-switching chords are NEVER suppressed by UIUp/UIDown/UILeft/UIRight
-// bindings because InGameUI handles them directly with unified 3-pane spatial navigation.
+// Standard arrow keys, Tab/Shift+Tab, and modifier tab-switching chords are NEVER suppressed by
+// UIUp/UIDown/UILeft/UIRight or other UI bindings because InGameUI handles them directly.
 bool ShouldUseDirectKeyboardNavKey(NavKey key, KeyModifiers mods, bool isBoundToNonArrowUIAction);
 
 // Focus stack preserving each page/modal's navigation state across push/pop transitions.

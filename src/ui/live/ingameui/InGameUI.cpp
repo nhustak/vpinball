@@ -591,8 +591,8 @@ void InGameUI::HandlePageInput()
    InputManager &input = m_player->m_pininput;
 
    // Standard keyboard navigation works alongside flipper/cabinet controls.
-   // Arrow keys and modifier tab-switching chords (Shift+Left/Right, Ctrl+Tab, Ctrl+Shift+Tab)
-   // are ALWAYS read directly from ImGui so default UIUp/UIDown/UILeft/UIRight bindings never block them.
+   // Arrow keys, Tab/Shift+Tab, and modifier tab-switching chords (Shift+Left/Right, Ctrl+Tab, Ctrl+Shift+Tab)
+   // are ALWAYS read directly from ImGui so default UIUp/UIDown/UILeft/UIRight or InputManager bindings never block them.
    const auto fallbackKeyDown = [this](const ImGuiKey key, const SDL_Scancode scancode)
    {
       if (!ImGui::IsKeyDown(key))
