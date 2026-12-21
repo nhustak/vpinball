@@ -104,10 +104,12 @@ void BlueprintPane::RenderContextMenu()
                   point->ToggleSlingshot();
             });
       }
+      // Before the tools: applying one rebuilds the curve, deleting the points of targets (one click per frame, so Delete can not follow)
+      const bool canDelete = std::ranges::any_of(targets, [](const DragPoint* point) { return point->CanDelete(); });
       if (targets == editor.m_pointSel)
          CurveEditOp::RenderMenuItems(editor, MenuCheckColumnWidth()); // Point edit mode tools (bevel,...): they apply to the point selection
       ImGui::Separator();
-      if (MenuItemCheckColumn("Delete Point", false, std::ranges::any_of(targets, [](const DragPoint* point) { return point->CanDelete(); })))
+      if (MenuItemCheckColumn("Delete Point", false, canDelete))
          pointOp(
             [&editor](DragPoint* point)
             {
@@ -401,10 +403,10 @@ void BlueprintPane::RenderDialogs()
          m_orderList.clear();
          if (m_dialog == DialogKind::OrderHit)
          {
-            // The stacked parts under the menu position, front to back (locked parts can not be modified)
+            // The stacked parts under the menu position, front to back (locked parts included: draw
+            // order controls their stacking and selectability, not their locked geometry)
             for (const std::shared_ptr<EditorUIPart>& part : MenuHitParts())
-               if (!part->GetEditable()->IsUILocked())
-                  m_orderList.push_back(part->GetEditable());
+               m_orderList.push_back(part->GetEditable());
          }
          else
          {
@@ -412,7 +414,7 @@ void BlueprintPane::RenderDialogs()
             const vector<IEditable*>& parts = editor.m_table->GetParts();
             for (SSIZE_T i = (SSIZE_T)parts.size() - 1; i >= 0; i--)
                for (const std::shared_ptr<EditorUIPart>& sel : editor.m_multiSel)
-                  if (sel->GetEditable() == parts[i] && !parts[i]->IsUILocked())
+                  if (sel->GetEditable() == parts[i])
                      m_orderList.push_back(parts[i]);
          }
       }

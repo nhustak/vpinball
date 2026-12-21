@@ -445,6 +445,8 @@ set(VPX_SOURCES
    src/ui/live/editor/parts/SpinnerUIPart.cpp
    src/ui/live/editor/parts/SurfaceUIPart.h
    src/ui/live/editor/parts/SurfaceUIPart.cpp
+   src/ui/live/editor/TableDataActions.h
+   src/ui/live/editor/TableDataActions.cpp
    src/ui/live/editor/parts/TextBoxUIPart.h
    src/ui/live/editor/parts/TextBoxUIPart.cpp
    src/ui/live/editor/parts/TimerUIPart.h
@@ -605,6 +607,8 @@ set(VPX_SOURCES
    src/utils/ForkVersionDisplay.h
    src/utils/GitHubUpdater.cpp
    src/utils/GitHubUpdater.h
+   src/utils/PackInventory.cpp
+   src/utils/PackInventory.h
    src/utils/SingleInstanceGuard.cpp
    src/utils/SingleInstanceGuard.h
    src/utils/Logger.cpp

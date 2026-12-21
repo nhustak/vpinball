@@ -97,3 +97,104 @@ bool ReplaceFileWith(const std::filesystem::path &target, const std::filesystem:
    std::filesystem::remove(tmpPath, ec);
    return true;
 }
+
+bool FilesContentEqual(const std::filesystem::path &a, const std::filesystem::path &b)
+{
+   std::error_code ec;
+   const auto sizeA = std::filesystem::file_size(a, ec);
+   if (ec)
+      return false;
+   const auto sizeB = std::filesystem::file_size(b, ec);
+   if (ec || sizeA != sizeB)
+      return false;
+   std::ifstream inA(a, std::ios::binary);
+   std::ifstream inB(b, std::ios::binary);
+   if (!inA || !inB)
+      return false;
+   std::vector<char> bufA(64 * 1024), bufB(64 * 1024);
+   while (inA && inB)
+   {
+      inA.read(bufA.data(), static_cast<std::streamsize>(bufA.size()));
+      inB.read(bufB.data(), static_cast<std::streamsize>(bufB.size()));
+      const std::streamsize count = inA.gcount();
+      if (count != inB.gcount())
+         return false;
+      if (count == 0)
+         return true;
+      if (memcmp(bufA.data(), bufB.data(), static_cast<size_t>(count)) != 0)
+         return false;
+   }
+   return inA.eof() && inB.eof();
+}
+
+bool SameFolder(const std::filesystem::path &a, const std::filesystem::path &b)
+{
+   std::error_code ec;
+   if (!std::filesystem::equivalent(a, b, ec) || ec)
+   {
+      // The identity check needs both entries to exist: fall back to a normalized lexical compare
+      ec.clear();
+      const std::filesystem::path absA = std::filesystem::absolute(a, ec).lexically_normal();
+      const std::filesystem::path absB = std::filesystem::absolute(b, ec).lexically_normal();
+#ifdef _WIN32
+      return lowerCase(PathToUTF8(absA)) == lowerCase(PathToUTF8(absB));
+#else
+      return absA == absB;
+#endif
+   }
+   return true;
+}
+
+bool IsReparsePoint(const std::filesystem::path &p)
+{
+#ifdef _WIN32
+   const DWORD attrs = GetFileAttributesW(p.c_str());
+   return attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+#else
+   std::error_code ec;
+   return std::filesystem::is_symlink(p, ec);
+#endif
+}
+
+bool CopyFileReplacing(const std::filesystem::path &target, const std::filesystem::path &source)
+{
+   std::error_code ec;
+   std::filesystem::path tmpPath = target;
+   tmpPath += ".tmp";
+   std::filesystem::copy_file(source, tmpPath, std::filesystem::copy_options::overwrite_existing, ec);
+   if (ec)
+   {
+      PLOGE << "Failed to copy " << PathToUTF8(source) << " to " << PathToUTF8(target) << " (" << ec.message() << ')';
+      return false;
+   }
+   RenameRetrying(tmpPath, target, ec);
+   if (!ec)
+      return true;
+   // Renaming fails if target is held open without delete sharing
+   PLOGW << "Failed to replace " << PathToUTF8(target) << " by renaming (" << ec.message() << "), overwriting it instead";
+   std::filesystem::copy_file(tmpPath, target, std::filesystem::copy_options::overwrite_existing, ec);
+   if (ec)
+   {
+      PLOGE << "Failed to write " << PathToUTF8(target) << " (" << ec.message() << "), the saved copy is kept in " << PathToUTF8(tmpPath);
+      return false;
+   }
+   std::filesystem::remove(tmpPath, ec);
+   return true;
+}
+
+bool LinkOrCopyFile(const std::filesystem::path &target, const std::filesystem::path &source)
+{
+   std::error_code ec;
+   std::filesystem::create_directories(target.parent_path(), ec);
+   std::filesystem::create_hard_link(source, target, ec);
+   if (!ec)
+      return true;
+   ec.clear();
+   std::filesystem::copy_file(source, target, ec);
+   if (ec)
+   {
+      PLOGW << "Failed to copy " << PathToUTF8(source) << " to " << PathToUTF8(target) << " (" << ec.message() << ')';
+      return false;
+   }
+   return true;
+}

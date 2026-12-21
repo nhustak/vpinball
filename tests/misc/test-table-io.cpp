@@ -9,6 +9,7 @@
 #include "math/Mesh.h"
 #include "math/MeshUtils.h"
 #include "parts/flipper.h"
+#include "parts/gate.h"
 #include "parts/light.h"
 #include "parts/Material.h"
 #include "parts/PartGroup.h"
@@ -777,33 +778,45 @@ TEST_CASE("VPZ pack save/load round-trip")
       std::filesystem::remove_all(packPath, ec);
    }
 
-   SUBCASE("saving a folder pack replaces its previous content")
+   SUBCASE("saving a folder pack reconciles in place, never deleting foreign files")
    {
       const std::filesystem::path packPath = GetTmpDir() / "replace.vpz";
-      std::filesystem::remove_all(packPath, ec);
+      for (const char *const suffix : { "", ".tmp", ".tmp1", ".bak", ".bak1" }) // also leftovers of an earlier failed run
+         std::filesystem::remove_all(std::filesystem::path(packPath) += suffix, ec);
       REQUIRE(std::filesystem::create_directories(packPath, ec));
-      const std::filesystem::path firstTempPath = std::filesystem::path(packPath) += ".tmp";
-      std::filesystem::remove_all(firstTempPath, ec);
-      REQUIRE(std::filesystem::create_directories(firstTempPath, ec));
-      std::ofstream(firstTempPath / "keep.txt", std::ios::binary) << "keep";
 
       TestFileFeedback saveFeedback;
-      REQUIRE(SUCCEEDED(table->SaveToJSON(packPath, saveFeedback)));
+      REQUIRE(SUCCEEDED(table->SaveAs(packPath / "", saveFeedback)));
+      REQUIRE(table->m_packInventory != nullptr); // Saving to a folder pack starts the pack session
+
+      // Foreign content appearing in the pack (DCC backups, user notes, a git repository) is never touched by a save:
+      // the golden rules only allow deleting files previously identified as pack format files or marked deletable
       std::filesystem::create_directories(packPath / "stale-folder", ec);
       std::ofstream(packPath / "stale-folder" / "stale.txt", std::ios::binary) << "stale";
       std::ofstream(packPath / "parts" / "stale.json", std::ios::binary) << "{}";
       std::ofstream(packPath / "stale-root.txt", std::ios::binary) << "stale";
-
-      CHECK(SUCCEEDED(table->SaveToJSON(packPath / "", saveFeedback)));
-      CHECK(!std::filesystem::exists(packPath / "stale-folder"));
-      CHECK(!std::filesystem::exists(packPath / "parts" / "stale.json"));
-      CHECK(!std::filesystem::exists(packPath / "stale-root.txt"));
+      std::filesystem::create_directories(packPath / ".git", ec);
+      std::ofstream(packPath / ".git" / "HEAD", std::ios::binary) << "ref";
+      CHECK(SUCCEEDED(table->SaveAs(packPath / "", saveFeedback)));
+      CHECK(std::filesystem::exists(packPath / "stale-folder" / "stale.txt"));
+      CHECK(std::filesystem::exists(packPath / "parts" / "stale.json"));
+      CHECK(std::filesystem::exists(packPath / "stale-root.txt"));
+      CHECK(std::filesystem::exists(packPath / ".git" / "HEAD"));
       CHECK(std::filesystem::exists(packPath / "manifest.json"));
       CHECK(std::filesystem::exists(packPath / "table.json"));
-      CHECK(std::filesystem::exists(firstTempPath / "keep.txt"));
-      const std::filesystem::path usedTempPath = std::filesystem::path(packPath) += ".tmp1";
-      CHECK(!std::filesystem::exists(usedTempPath));
-      std::filesystem::remove_all(firstTempPath, ec);
+      // The pack folder itself is never swapped: no backup, and the temporary folder is cleaned up
+      CHECK(!std::filesystem::exists(std::filesystem::path(packPath) += ".bak"));
+      CHECK(!std::filesystem::exists(std::filesystem::path(packPath) += ".tmp"));
+
+      // The deletion authority is the inventory: a file written by a previous save but no longer written is removed,
+      // foreign content next to it is still untouched
+      REQUIRE(!table->m_vsound.empty());
+      REQUIRE(std::filesystem::exists(packPath / "sounds" / "test_sound.json"));
+      delete table->m_vsound.front();
+      table->m_vsound.erase(table->m_vsound.begin());
+      CHECK(SUCCEEDED(table->SaveAs(packPath / "", saveFeedback)));
+      CHECK(!std::filesystem::exists(packPath / "sounds" / "test_sound.json"));
+      CHECK(std::filesystem::exists(packPath / "stale-root.txt"));
       std::filesystem::remove_all(packPath, ec);
    }
 
@@ -816,26 +829,27 @@ TEST_CASE("VPZ pack save/load round-trip")
       REQUIRE(std::filesystem::create_directories(packPath, ec));
       std::ofstream(packPath / "notes.txt", std::ios::binary) << "notes";
       TestFileFeedback saveFeedback;
-      REQUIRE(SUCCEEDED(table->SaveToJSON(packPath, saveFeedback)));
+      REQUIRE(SUCCEEDED(table->SaveAs(packPath / "", saveFeedback)));
       CHECK(std::filesystem::exists(packPath / "notes.txt"));
       CHECK(std::filesystem::exists(packPath / "manifest.json"));
 
-      // Once it holds a pack, it is replaced, keeping its hidden entries
+      // Once it holds a pack, saves are reconciled in place: foreign and hidden content is never touched, no backup is ever made
       std::filesystem::create_directories(packPath / ".git", ec);
       std::ofstream(packPath / ".git" / "HEAD", std::ios::binary) << "ref";
-      CHECK(SUCCEEDED(table->SaveToJSON(packPath, saveFeedback)));
+      CHECK(SUCCEEDED(table->SaveAs(packPath / "", saveFeedback)));
       CHECK(std::filesystem::exists(packPath / ".git" / "HEAD"));
+      CHECK(std::filesystem::exists(packPath / "notes.txt"));
       CHECK(std::filesystem::exists(packPath / "table.json"));
       CHECK(!std::filesystem::exists(std::filesystem::path(packPath) += ".bak"));
       CHECK(!std::filesystem::exists(std::filesystem::path(packPath) += ".tmp"));
 
 #ifdef _WIN32
-      // A file of the pack held open without delete sharing (e.g. by a git tool) keeps the pack folder from being moved: the save
-      // fails (after the retries) and leaves the pack as it was, its hidden entries included
+      // A hidden file held open (e.g. by a git tool) cannot block the save: hidden content is never even touched
       {
-         std::ifstream held(packPath / ".git" / "HEAD", std::ios::binary);
-         REQUIRE(held.is_open());
-         CHECK(FAILED(table->SaveToJSON(packPath, saveFeedback)));
+         const HANDLE held = CreateFileW((packPath / ".git" / "HEAD").c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+         REQUIRE(held != INVALID_HANDLE_VALUE);
+         CHECK(SUCCEEDED(table->SaveAs(packPath / "", saveFeedback)));
+         CloseHandle(held);
       }
       CHECK(std::filesystem::exists(packPath / ".git" / "HEAD"));
       CHECK(std::filesystem::exists(packPath / "table.json"));
@@ -843,6 +857,190 @@ TEST_CASE("VPZ pack save/load round-trip")
       CHECK(!std::filesystem::exists(std::filesystem::path(packPath) += ".tmp"));
 #endif
       std::filesystem::remove_all(packPath, ec);
+   }
+
+#ifdef _WIN32
+   SUBCASE("locked files of a folder pack save on Windows")
+   {
+      const std::filesystem::path packPath = GetTmpDir() / "locked.vpz";
+      for (const char *const suffix : { "", ".tmp", ".tmp1" })
+         std::filesystem::remove_all(std::filesystem::path(packPath) += suffix, ec);
+      REQUIRE(std::filesystem::create_directories(packPath, ec));
+      TestFileFeedback saveFeedback;
+      REQUIRE(SUCCEEDED(table->SaveAs(packPath / "", saveFeedback)));
+
+      // A file held open whose content is unchanged is skipped, not rewritten: the save succeeds (the DCC tool case)
+      {
+         const HANDLE held = CreateFileW((packPath / "script.vbs").c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+         REQUIRE(held != INVALID_HANDLE_VALUE);
+         const HRESULT hr = table->SaveAs(packPath / "", saveFeedback);
+         for (const auto &[f, m] : table->m_packSaveReport.fileFailures)
+            MESSAGE("failure: ", PathToUTF8(f), " -> ", m);
+         MESSAGE("identicalSkipped: ", table->m_packSaveReport.identicalSkipped);
+         CHECK(SUCCEEDED(hr));
+         CHECK(table->m_packSaveReport.identicalSkipped > 0);
+         CHECK(std::filesystem::exists(packPath / "table.json"));
+         CloseHandle(held);
+      }
+      CHECK(!std::filesystem::exists(std::filesystem::path(packPath) += ".tmp"));
+
+      // A file held open whose content changed is a per file failure: the save partly fails, the other files are
+      // updated, and the temporary folder is preserved as the complete copy of the saved pack. Nothing is deleted after
+      // a failure: the file of a removed sound stays (a failed update may be the one replacing it)
+      {
+         REQUIRE(!table->m_vsound.empty());
+         REQUIRE(std::filesystem::exists(packPath / "sounds" / "test_sound.json"));
+         delete table->m_vsound.front();
+         table->m_vsound.erase(table->m_vsound.begin());
+         const HANDLE held = CreateFileW((packPath / "table.json").c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+         REQUIRE(held != INVALID_HANDLE_VALUE);
+         CHECK(FAILED(table->SaveAs(packPath / "", saveFeedback)));
+         CloseHandle(held);
+         CHECK(std::filesystem::exists(packPath / "sounds" / "test_sound.json"));
+         CHECK(!table->m_packSaveReport.fileFailures.empty());
+         REQUIRE(table->m_packSaveReport.tempPreserved);
+         const std::filesystem::path tempPath = table->m_packSaveReport.tempPath;
+         CHECK(std::filesystem::exists(tempPath / "table.json"));
+         CHECK(std::filesystem::exists(tempPath / "manifest.json"));
+         CHECK(std::filesystem::exists(tempPath / "parts"));
+         std::filesystem::remove_all(tempPath, ec);
+      }
+      std::filesystem::remove_all(packPath, ec);
+   }
+#endif
+
+#ifdef _WIN32
+   SUBCASE("a junction inside the pack is never written through")
+   {
+      const std::filesystem::path packPath = GetTmpDir() / "junctioned.vpz";
+      const std::filesystem::path victimPath = GetTmpDir() / "junction-victim";
+      for (const char *const suffix : { "", ".tmp", ".tmp1" })
+         std::filesystem::remove_all(std::filesystem::path(packPath) += suffix, ec);
+      std::filesystem::remove_all(victimPath, ec);
+      REQUIRE(std::filesystem::create_directories(packPath, ec));
+      REQUIRE(std::filesystem::create_directories(victimPath, ec));
+      std::ofstream(victimPath / "victim.txt", std::ios::binary) << "victim";
+      TestFileFeedback saveFeedback;
+      REQUIRE(SUCCEEDED(table->SaveAs(packPath / "", saveFeedback)));
+
+      // A format folder replaced by a junction targeting a folder outside of the pack: the save must not write
+      // anything through it (a junctioned 'parts' would otherwise receive every part file in the victim tree)
+      std::filesystem::remove_all(packPath / "parts", ec);
+      const string mklink = "cmd /c mklink /J \"" + PathToString(packPath / "parts") + "\" \"" + PathToString(victimPath) + "\" >nul 2>&1";
+      REQUIRE(std::system(mklink.c_str()) == 0);
+      REQUIRE(IsReparsePoint(packPath / "parts"));
+      CHECK(FAILED(table->SaveAs(packPath / "", saveFeedback)));
+      CHECK(!table->m_packSaveReport.fileFailures.empty());
+      // The victim is strictly unchanged: no file written through the junction, its content intact
+      CHECK(std::filesystem::exists(victimPath / "victim.txt"));
+      char content[16] = {};
+      std::ifstream(victimPath / "victim.txt", std::ios::binary).read(content, sizeof(content));
+      CHECK(string(content) == "victim"s);
+      int victimFiles = 0;
+      for (const auto &entry : std::filesystem::directory_iterator(victimPath, ec))
+         victimFiles++;
+      CHECK(victimFiles == 1);
+      // The failed save left its complete copy in the preserved temp folder
+      CHECK(table->m_packSaveReport.tempPreserved);
+      std::filesystem::remove_all(table->m_packSaveReport.tempPath, ec);
+
+      // Once the junction is removed and the folder restored, the save succeeds again
+      std::filesystem::remove(packPath / "parts", ec); // removes the junction itself, not its target
+      CHECK(std::filesystem::exists(victimPath / "victim.txt"));
+      CHECK(SUCCEEDED(table->SaveAs(packPath / "", saveFeedback)));
+      CHECK(std::filesystem::exists(packPath / "parts"));
+      std::filesystem::remove_all(packPath, ec);
+      std::filesystem::remove_all(victimPath, ec);
+   }
+#endif
+
+   SUBCASE("a folder pack save only deletes files of the pack")
+   {
+      const std::filesystem::path packPath = GetTmpDir() / "contained.vpz";
+      const std::filesystem::path outsidePath = GetTmpDir() / "contained-outside";
+      for (const char *const suffix : { "", ".tmp", ".tmp1" })
+         std::filesystem::remove_all(std::filesystem::path(packPath) += suffix, ec);
+      std::filesystem::remove_all(outsidePath, ec);
+      REQUIRE(std::filesystem::create_directories(packPath, ec));
+      REQUIRE(std::filesystem::create_directories(outsidePath, ec));
+      std::ofstream(outsidePath / "victim.txt", std::ios::binary) << "victim";
+      TestFileFeedback saveFeedback;
+      REQUIRE(SUCCEEDED(table->SaveAs(packPath / "", saveFeedback)));
+
+      // Pack content is untrusted: sidecar entries (and JSON references) leading outside of the pack are never recorded
+      const std::filesystem::path relVictim = std::filesystem::path("..") / "contained-outside" / "victim.txt";
+      nlohmann::json sidecar;
+      sidecar["file_format"] = "vpinball-pack-annotations";
+      sidecar["file_version"] = 1;
+      sidecar["kept"] = nlohmann::json::array();
+      sidecar["deletable"] = { PathToUTF8(relVictim), PathToUTF8(outsidePath / "victim.txt") };
+      std::ofstream(packPath / ".vpinball-pack.json", std::ios::binary) << sidecar.dump();
+      // A part file the load rejects is not consumed: the table does not write it back, the save must not delete it
+      std::ofstream(packPath / "parts" / "broken.json", std::ios::binary) << "not json";
+
+      CComObject<PinTable> *reloaded;
+      CComObject<PinTable>::CreateInstance(&reloaded);
+      reloaded->AddRef();
+      TestFileFeedback loadFeedback;
+      REQUIRE(SUCCEEDED(reloaded->LoadGameFromFilename(packPath / "", loadFeedback)));
+      REQUIRE(reloaded->m_packInventory != nullptr);
+      PackInventory &inventory = *reloaded->m_packInventory;
+      CHECK(inventory.ClassOf(PathFromUTF8("parts/broken.json"s)) == PackFileClass::Unknown);
+      inventory.MarkFormatFiles({ relVictim, outsidePath / "victim.txt" });
+      CHECK(inventory.ClassOf(relVictim) == PackFileClass::Unknown);
+      CHECK(inventory.ClassOf(outsidePath / "victim.txt") == PackFileClass::Unknown);
+#ifdef _WIN32
+      // A link inside the pack leads to foreign content: a deletable file behind it is never removed
+      const string mklink = "cmd /c mklink /J \"" + PathToString(packPath / "linked") + "\" \"" + PathToString(outsidePath) + "\" >nul 2>&1";
+      REQUIRE(std::system(mklink.c_str()) == 0);
+      inventory.MarkFile(PathFromUTF8("linked/victim.txt"s), PackFileClass::Deletable);
+#endif
+      CHECK(SUCCEEDED(reloaded->SaveAs(packPath / "", saveFeedback)));
+      CHECK(std::filesystem::exists(outsidePath / "victim.txt"));
+      CHECK(std::filesystem::exists(packPath / "parts" / "broken.json"));
+      reloaded->Release();
+#ifdef _WIN32
+      std::filesystem::remove(packPath / "linked", ec); // removes the junction itself, not its target
+      CHECK(std::filesystem::exists(outsidePath / "victim.txt"));
+#endif
+      std::filesystem::remove_all(packPath, ec);
+      std::filesystem::remove_all(outsidePath, ec);
+   }
+
+   SUBCASE("save as copies the kept files of the pack along")
+   {
+      const std::filesystem::path packPath = GetTmpDir() / "keptsrc.vpz";
+      const std::filesystem::path targetPath = GetTmpDir() / "keptcopy.vpz";
+      for (const std::filesystem::path &base : { packPath, targetPath })
+         for (const char *const suffix : { "", ".tmp", ".tmp1" })
+            std::filesystem::remove_all(std::filesystem::path(base) += suffix, ec);
+      REQUIRE(std::filesystem::create_directories(packPath, ec));
+      TestFileFeedback saveFeedback;
+      REQUIRE(SUCCEEDED(table->SaveAs(packPath / "", saveFeedback)));
+      REQUIRE(table->m_packInventory != nullptr);
+
+      // A foreign file marked as kept is integrated with the pack: never deleted, copied along on save as, and
+      // the classification travels in the pack sidecar
+      std::ofstream(packPath / "notes.txt", std::ios::binary) << "my notes";
+      REQUIRE(SUCCEEDED(table->SaveAs(packPath / "", saveFeedback)));
+      table->m_packInventory->MarkFile("notes.txt", PackFileClass::Kept);
+      CHECK(std::filesystem::exists(packPath / ".vpinball-pack.json"));
+      REQUIRE(SUCCEEDED(table->SaveAs(targetPath / "", saveFeedback)));
+      CHECK(std::filesystem::exists(targetPath / "notes.txt"));
+      CHECK(std::filesystem::hard_link_count(targetPath / "notes.txt", ec) == 1); // an independent copy, not shared with the source pack
+      CHECK(std::filesystem::exists(targetPath / ".vpinball-pack.json"));
+      CHECK(std::filesystem::exists(targetPath / "table.json"));
+      // The classification is loaded back with the copy
+      CComObject<PinTable> *reloaded;
+      CComObject<PinTable>::CreateInstance(&reloaded);
+      reloaded->AddRef();
+      TestFileFeedback loadFeedback;
+      REQUIRE(SUCCEEDED(reloaded->LoadGameFromFilename(targetPath / "", loadFeedback)));
+      REQUIRE(reloaded->m_packInventory != nullptr);
+      CHECK(reloaded->m_packInventory->ClassOf("notes.txt") == PackFileClass::Kept);
+      reloaded->Release();
+      std::filesystem::remove_all(packPath, ec);
+      std::filesystem::remove_all(targetPath, ec);
    }
 
    SUBCASE("save as names the table after the saved file only once saved")
@@ -1745,6 +1943,119 @@ TEST_CASE("Bundled table templates load")
 }
 
 
+TEST_CASE("Gate size serialization")
+{
+   std::error_code ec;
+
+   CComObject<PinTable> *table;
+   CComObject<PinTable>::CreateInstance(&table);
+   table->AddRef();
+   TestFileFeedback feedback;
+   REQUIRE(SUCCEEDED(table->LoadGameFromFilename(GetAssetPath() / "test000-default-table.vpx", feedback)));
+
+   Gate *const gate = static_cast<Gate *>(EditableRegistry::CreateAndInit(eItemGate, table, 100.f, 100.f));
+   REQUIRE(gate != nullptr);
+   if (IScriptable *const scriptable = gate->GetIScriptable(); scriptable)
+      scriptable->m_name = "test_gate";
+   table->AddPart(gate);
+   gate->m_d.m_length = 110.f;
+   gate->m_d.m_heightScale = 75.f;
+   gate->m_d.m_zOffset = 60.f;
+   gate->m_d.m_type = GateWireW;
+
+   const auto findGate = [](const PinTable *reloaded) -> Gate *
+   {
+      for (IEditable *const part : reloaded->GetParts())
+         if (part->GetItemType() == eItemGate && part->GetName() == "test_gate"s)
+            return static_cast<Gate *>(part);
+      return nullptr;
+   };
+
+   SUBCASE("BIFF round-trip preserves the gate size fields")
+   {
+      const std::filesystem::path out = GetTmpDir() / "gate-size.vpx";
+      std::filesystem::remove(out, ec);
+      table->m_filename = out;
+      TestFileFeedback saveFeedback;
+      REQUIRE(SUCCEEDED(table->Save(saveFeedback)));
+
+      CComObject<PinTable> *reloaded;
+      CComObject<PinTable>::CreateInstance(&reloaded);
+      reloaded->AddRef();
+      TestFileFeedback loadFeedback;
+      REQUIRE(SUCCEEDED(reloaded->LoadGameFromFilename(out, loadFeedback)));
+      const Gate *const reloadedGate = findGate(reloaded);
+      REQUIRE(reloadedGate != nullptr);
+      CHECK(reloadedGate->m_d.m_length == 110.f);
+      CHECK(reloadedGate->m_d.m_heightScale == 75.f);
+      CHECK(reloadedGate->m_d.m_zOffset == 60.f);
+      reloaded->Release();
+   }
+
+   SUBCASE("VPZ round-trip preserves the gate size fields")
+   {
+      const std::filesystem::path packPath = GetTmpDir() / "gate-size.vpz";
+      std::filesystem::remove_all(packPath, ec);
+      REQUIRE(std::filesystem::create_directories(packPath, ec));
+      TestFileFeedback saveFeedback;
+      REQUIRE(SUCCEEDED(table->SaveToJSON(packPath, saveFeedback)));
+
+      const std::filesystem::path partPath = packPath / "parts" / "test_gate.json";
+      REQUIRE(std::filesystem::exists(partPath));
+      const nlohmann::ordered_json partDoc = nlohmann::ordered_json::parse(std::ifstream(partPath));
+      CHECK(partDoc["length"].get<float>() == 110.f);
+      CHECK(partDoc["height_scale"].get<float>() == 75.f);
+      CHECK(partDoc["height"].get<float>() == 60.f); // Legacy field name, holding the pivot Z offset
+
+      CComObject<PinTable> *reloaded;
+      CComObject<PinTable>::CreateInstance(&reloaded);
+      reloaded->AddRef();
+      TestFileFeedback loadFeedback;
+      REQUIRE(SUCCEEDED(reloaded->LoadGameFromFilename(packPath, loadFeedback)));
+      const Gate *const reloadedGate = findGate(reloaded);
+      REQUIRE(reloadedGate != nullptr);
+      CHECK(reloadedGate->m_d.m_length == 110.f);
+      CHECK(reloadedGate->m_d.m_heightScale == 75.f);
+      CHECK(reloadedGate->m_d.m_zOffset == 60.f);
+      reloaded->Release();
+      std::filesystem::remove_all(packPath, ec);
+   }
+
+   SUBCASE("missing VPZ height scale migrates the legacy uniform length to the real height it produced")
+   {
+      const std::filesystem::path packPath = GetTmpDir() / "gate-size-legacy.vpz";
+      std::filesystem::remove_all(packPath, ec);
+      REQUIRE(std::filesystem::create_directories(packPath, ec));
+      TestFileFeedback saveFeedback;
+      REQUIRE(SUCCEEDED(table->SaveToJSON(packPath, saveFeedback)));
+
+      const std::filesystem::path partPath = packPath / "parts" / "test_gate.json";
+      REQUIRE(std::filesystem::exists(partPath));
+      nlohmann::ordered_json partDoc = nlohmann::ordered_json::parse(std::ifstream(partPath));
+      REQUIRE(partDoc.contains("height_scale"));
+      partDoc.erase("height_scale");
+      {
+         std::ofstream out(partPath);
+         out << partDoc.dump(2);
+      }
+
+      CComObject<PinTable> *reloaded;
+      CComObject<PinTable>::CreateInstance(&reloaded);
+      reloaded->AddRef();
+      TestFileFeedback loadFeedback;
+      REQUIRE(SUCCEEDED(reloaded->LoadGameFromFilename(packPath, loadFeedback)));
+      const Gate *const reloadedGate = findGate(reloaded);
+      REQUIRE(reloadedGate != nullptr);
+      CHECK(reloadedGate->m_d.m_length == 110.f);
+      CHECK(reloadedGate->m_d.m_heightScale == doctest::Approx(110.f * Gate::GetReferenceHeight(GateWireW)));
+      CHECK(reloadedGate->m_d.m_zOffset == 60.f);
+      reloaded->Release();
+      std::filesystem::remove_all(packPath, ec);
+   }
+
+   table->Release();
+}
+
 TEST_CASE("Light emitter radius serialization")
 {
    std::error_code ec;
@@ -1868,4 +2179,169 @@ TEST_CASE("Light emitter radius serialization")
    }
 
    table->Release();
+}
+
+TEST_CASE("VPZ pack inventory classification")
+{
+   std::error_code ec;
+
+   SUBCASE("hidden path predicate")
+   {
+      CHECK(PackInventory::IsHiddenPath(PathFromUTF8(".git"s)));
+      CHECK(PackInventory::IsHiddenPath(PathFromUTF8(".git/HEAD"s)));
+      CHECK(PackInventory::IsHiddenPath(PathFromUTF8(".vpinball-pack.json"s)));
+      CHECK(PackInventory::IsHiddenPath(PathFromUTF8("parts/.hidden.json"s)));
+      CHECK(!PackInventory::IsHiddenPath(PathFromUTF8("parts/Foo.json"s)));
+      CHECK(!PackInventory::IsHiddenPath(PathFromUTF8("table.json"s)));
+   }
+
+   SUBCASE("pack relative path predicate")
+   {
+      CHECK(PackInventory::IsPackRelative(PathFromUTF8("parts/Foo.json"s)));
+      CHECK(PackInventory::IsPackRelative(PathFromUTF8("meshes/../parts/Foo.json"s)));
+      CHECK(!PackInventory::IsPackRelative(PathFromUTF8("../outside.txt"s)));
+      CHECK(!PackInventory::IsPackRelative(PathFromUTF8("parts/../../outside.txt"s)));
+      CHECK(!PackInventory::IsPackRelative(PathFromUTF8("/etc/passwd"s)));
+      CHECK(!PackInventory::IsPackRelative(PathFromUTF8(""s)));
+      CHECK(!PackInventory::IsPackRelative(PathFromUTF8("."s)));
+#ifdef _WIN32
+      CHECK(!PackInventory::IsPackRelative(PathFromUTF8("C:/Windows/win.ini"s)));
+      CHECK(!PackInventory::IsPackRelative(PathFromUTF8("C:win.ini"s)));
+      CHECK(!PackInventory::IsPackRelative(PathFromUTF8("parts/Foo.json:stream"s)));
+#endif
+   }
+
+   SUBCASE("sidecar round-trip")
+   {
+      const std::filesystem::path root = GetTmpDir() / "inventory-sidecar";
+      std::filesystem::remove_all(root, ec);
+      REQUIRE(std::filesystem::create_directories(root, ec));
+      {
+         PackInventory inventory(root);
+         inventory.MarkFile(PathFromUTF8("notes/todo.txt"s), PackFileClass::Kept);
+         inventory.MarkFile(PathFromUTF8("Table.json.bak"s), PackFileClass::Deletable);
+         CHECK(inventory.ClassOf(PathFromUTF8("notes/todo.txt"s)) == PackFileClass::Kept);
+         CHECK(inventory.ClassOf(PathFromUTF8("table.json.bak"s)) == PackFileClass::Deletable); // case insensitive
+         CHECK(std::filesystem::exists(root / ".vpinball-pack.json"));
+      }
+      {
+         PackInventory inventory(root);
+         inventory.LoadSidecar();
+         CHECK(inventory.ClassOf(PathFromUTF8("Notes/Todo.TXT"s)) == PackFileClass::Kept);
+         CHECK(inventory.ClassOf(PathFromUTF8("table.json.bak"s)) == PackFileClass::Deletable);
+         CHECK(inventory.ClassOf(PathFromUTF8("other.txt"s)) == PackFileClass::Unknown);
+         CHECK(inventory.KeptFiles().size() == 1);
+      }
+      // A corrupt sidecar is tolerated (everything unclassified) and never removed
+      std::ofstream(root / ".vpinball-pack.json", std::ios::binary) << "not json";
+      {
+         PackInventory inventory(root);
+         inventory.LoadSidecar();
+         CHECK(inventory.ClassOf(PathFromUTF8("notes/todo.txt"s)) == PackFileClass::Unknown);
+         CHECK(std::filesystem::exists(root / ".vpinball-pack.json"));
+      }
+      std::filesystem::remove_all(root, ec);
+   }
+
+   SUBCASE("marking unmarks the opposite class")
+   {
+      const std::filesystem::path root = GetTmpDir() / "inventory-mark";
+      std::filesystem::remove_all(root, ec);
+      REQUIRE(std::filesystem::create_directories(root, ec));
+      PackInventory inventory(root);
+      inventory.MarkFile(PathFromUTF8("a.txt"s), PackFileClass::Kept);
+      inventory.MarkFile(PathFromUTF8("a.txt"s), PackFileClass::Deletable);
+      CHECK(inventory.ClassOf(PathFromUTF8("a.txt"s)) == PackFileClass::Deletable);
+      CHECK(inventory.KeptFiles().empty());
+      std::filesystem::remove_all(root, ec);
+   }
+
+   SUBCASE("unclassified reporting and dismissal")
+   {
+      const std::filesystem::path root = GetTmpDir() / "inventory-report";
+      std::filesystem::remove_all(root, ec);
+      REQUIRE(std::filesystem::create_directories(root, ec));
+      PackInventory inventory(root);
+      inventory.MarkFormatFiles({ PathFromUTF8("table.json"s) });
+      std::ofstream(root / "foreign.txt", std::ios::binary) << "foreign";
+      const std::vector<std::filesystem::path> scan = {
+         PathFromUTF8("table.json"s), // format: not reported
+         PathFromUTF8("foreign.txt"s),
+         PathFromUTF8(".git"s) / "HEAD", // hidden: not reported
+      };
+      CHECK(inventory.ReportUnclassified(scan, true) == 1);
+      REQUIRE(inventory.PendingUnclassified().size() == 1);
+      CHECK(inventory.PendingUnclassified()[0] == PathFromUTF8("foreign.txt"s));
+
+      // Dismissed files are not re-reported by watcher scans, but are by a new encounter (load/save)
+      inventory.DismissUnclassified();
+      CHECK(inventory.PendingUnclassified().empty());
+      CHECK(inventory.ReportUnclassified(scan, false) == 0);
+      // A partial scan (a watcher change set) does not forget the dismissal of a file still on disk
+      CHECK(inventory.ReportUnclassified({ PathFromUTF8("table.json"s) }, false) == 0);
+      CHECK(inventory.ReportUnclassified(scan, false) == 0);
+      CHECK(inventory.ReportUnclassified(scan, true) == 1);
+      inventory.DismissUnclassified();
+      // Once the file is gone, its dismissal is forgotten: recreating it is a new encounter
+      std::filesystem::remove(root / "foreign.txt", ec);
+      CHECK(inventory.ReportUnclassified({}, false) == 0);
+      std::ofstream(root / "foreign.txt", std::ios::binary) << "foreign again";
+      CHECK(inventory.ReportUnclassified(scan, false) == 1);
+
+      // Once marked, a file is no longer reported
+      inventory.MarkFile(PathFromUTF8("foreign.txt"s), PackFileClass::Kept);
+      inventory.DismissUnclassified();
+      CHECK(inventory.ReportUnclassified(scan, true) == 0);
+      std::filesystem::remove_all(root, ec);
+   }
+
+   SUBCASE("loading a folder pack builds its inventory")
+   {
+      CComObject<PinTable> *table;
+      CComObject<PinTable>::CreateInstance(&table);
+      table->AddRef();
+      TestFileFeedback feedback;
+      REQUIRE(SUCCEEDED(table->LoadGameFromFilename(GetAssetPath() / "test000-default-table.vpx", feedback)));
+      CHECK(table->m_packInventory == nullptr); // a .vpx has no pack inventory
+
+      const std::filesystem::path packPath = GetTmpDir() / "inventory-load.vpz";
+      std::filesystem::remove_all(packPath, ec);
+      REQUIRE(std::filesystem::create_directories(packPath, ec));
+      TestFileFeedback saveFeedback;
+      REQUIRE(SUCCEEDED(table->SaveToJSON(packPath, saveFeedback)));
+      table->Release();
+
+      // Foreign files: one at the root, one inside a format folder, one hidden
+      std::ofstream(packPath / "notes.txt", std::ios::binary) << "notes";
+      std::ofstream(packPath / "parts" / "backup.txt", std::ios::binary) << "backup";
+      std::filesystem::create_directories(packPath / ".git", ec);
+      std::ofstream(packPath / ".git" / "HEAD", std::ios::binary) << "ref";
+
+      CComObject<PinTable> *reloaded;
+      CComObject<PinTable>::CreateInstance(&reloaded);
+      reloaded->AddRef();
+      TestFileFeedback loadFeedback;
+      REQUIRE(SUCCEEDED(reloaded->LoadGameFromFilename(packPath, loadFeedback)));
+      REQUIRE(reloaded->m_packInventory != nullptr);
+      const PackInventory &inventory = *reloaded->m_packInventory;
+      // The files consumed by the load are the format files (the deletion authority)
+      CHECK(inventory.ClassOf(PathFromUTF8("table.json"s)) == PackFileClass::Format);
+      CHECK(inventory.ClassOf(PathFromUTF8("manifest.json"s)) == PackFileClass::Format);
+      // Every part file of the pack was consumed by the load: they are all format files (parts load in parallel, the recording must not lose any)
+      for (const auto &entry : std::filesystem::directory_iterator(packPath / "parts", ec))
+         if (entry.path().extension() == ".json"s)
+         {
+            INFO("part file: ", PathToUTF8(entry.path().filename()));
+            CHECK(inventory.ClassOf(std::filesystem::path("parts") / entry.path().filename()) == PackFileClass::Format);
+         }
+      // Foreign files are unclassified and reported; hidden ones are not
+      CHECK(inventory.ClassOf(PathFromUTF8("notes.txt"s)) == PackFileClass::Unknown);
+      CHECK(inventory.ClassOf(PathFromUTF8("parts/backup.txt"s)) == PackFileClass::Unknown);
+      const std::vector<std::filesystem::path> pending = inventory.PendingUnclassified();
+      CHECK(std::ranges::find(pending, PathFromUTF8("notes.txt"s)) != pending.end());
+      CHECK(std::ranges::find(pending, PathFromUTF8("parts/backup.txt"s)) != pending.end());
+      CHECK(std::ranges::find_if(pending, [](const std::filesystem::path &f) { return PackInventory::CanonicalKey(f).find(".git") != std::string::npos; }) == pending.end());
+      reloaded->Release();
+      std::filesystem::remove_all(packPath, ec);
+   }
 }

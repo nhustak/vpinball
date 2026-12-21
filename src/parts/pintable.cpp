@@ -783,6 +783,11 @@ HRESULT PinTable::SaveAs(const std::filesystem::path &target, VPXFileFeedback &f
 
 void PinTable::PrepareSave()
 {
+   // Snapshot the pack inventory now (UI thread): the save itself may run on a worker thread
+   if (m_packInventory)
+      m_packSaveSnapshot = m_packInventory->TakeSnapshot();
+   else
+      m_packSaveSnapshot.reset();
    RemoveInvalidReferences();
    // Match the in-memory order to the saved one (part groups first, see SaveToStorage)
    std::ranges::stable_partition(m_vedit.begin(), m_vedit.end(), [](IEditable *p) { return p->GetItemType() == ItemTypeEnum::eItemPartGroup; });
@@ -867,6 +872,22 @@ void PinTable::OnSaved(const std::filesystem::path &savedPath)
    if (IsLocked())
       if (unsigned int checksum; VPX::TournamentFile::TableChecksum(m_filename, checksum))
          m_loadedFileChecksum = checksum;
+
+   // The written files are the new deletion authority of the pack. On 'Save As' to another folder, the inventory follows
+   // the table (the classifications traveled with the saved sidecar); a zip save ends the folder pack session
+   if (!m_packSaveReport.writtenFiles.empty() && JSONSerializer::IsPack(savedPath) && std::filesystem::is_directory(savedPath))
+   {
+      const bool samePack = m_packInventory && SameFolder(m_packInventory->Root(), savedPath);
+      if (!samePack)
+      {
+         m_packInventory = std::make_unique<PackInventory>(savedPath);
+         m_packInventory->LoadSidecar();
+      }
+      m_packInventory->SetFormatFiles(m_packSaveReport.writtenFiles);
+      m_packInventory->SaveSidecar();
+   }
+   else if (m_packInventory && !std::filesystem::is_directory(savedPath) && JSONSerializer::IsPack(savedPath))
+      m_packInventory.reset();
 
    // Save user custom settings file (if any) along the table file, only once saved (a failed 'Save As' must not leave an orphan settings file)
    // Force saving as we may have upgraded the table version (from pre 10.8 to 10.8) or changed the file path
@@ -1499,6 +1520,7 @@ HRESULT PinTable::LoadGameFromFilename(const std::filesystem::path &filename, VP
 
    m_filename = filename;
    Logger::SetActiveTable(filename);
+   m_packInventory.reset(); // Rebuilt by the load when it is a folder pack (see LoadGameFromJSONPack)
 
    // Load user custom settings before actually loading the table for settings applying during load
    if (const std::filesystem::path iniPath = GetSettingsFileName(); !iniPath.empty())
@@ -2517,7 +2539,11 @@ static void WritePackMesh(JSONSerializer::Serializer &pack, PackFilePool &pool, 
       doc["mesh"] = PackPathToJSON(meshFile);
    }
    else
+   {
+      // E.g. a mesh which failed to load: the pack's mesh file is kept as it is (the reload looks for it by the part name)
       PLOGE << "Failed to save the mesh of \"" << part->GetName() << '"';
+      pack.KeepExisting(meshFile);
+   }
 }
 
 // Writes an image to the pack: the original file bytes alongside a JSON sidecar holding the import metadata
@@ -2625,7 +2651,21 @@ HRESULT PinTable::LoadGameFromJSONPack(VPXFileFeedback &feedback)
    const auto pack = JSONSerializer::CreateReader(m_filename);
    if (pack == nullptr)
       return E_FAIL;
-   return LoadGameFromJSONPack(*pack, feedback);
+   JSONSerializer::RecordingDeserializer recording(*pack);
+   const HRESULT hr = LoadGameFromJSONPack(recording, feedback);
+
+   // Folder packs track the files they hold: the files consumed by the load are the format files of
+   // the session (the deletion authority of a save), classified files come from the sidecar, anything
+   // else is unclassified and reported to the user (it would otherwise be at risk on save)
+   std::error_code ec;
+   if (std::filesystem::is_directory(m_filename, ec) && !ec)
+   {
+      m_packInventory = std::make_unique<PackInventory>(m_filename);
+      m_packInventory->LoadSidecar();
+      m_packInventory->MarkFormatFiles(recording.ReadFiles());
+      m_packInventory->ReportUnclassified(PackInventory::ListVisibleFiles(m_filename), true);
+   }
+   return hr;
 }
 
 // Loads a pack through the given deserializer (a decorated one may be used, e.g. to remap asset names on import)
@@ -2753,6 +2793,7 @@ HRESULT PinTable::LoadGameFromJSONPack(JSONSerializer::Deserializer &packRef, VP
          if (reader.HasError())
          {
             PLOGE << "Errors while loading material \"" << PathToUTF8(file) << '"';
+            pack->MarkUnconsumed(file);
             delete mat;
          }
          else
@@ -2761,6 +2802,7 @@ HRESULT PinTable::LoadGameFromJSONPack(JSONSerializer::Deserializer &packRef, VP
       catch (const std::exception &e)
       {
          PLOGE << "Failed to load material \"" << PathToUTF8(file) << "\": " << e.what();
+         pack->MarkUnconsumed(file);
       }
    }
 
@@ -2780,6 +2822,7 @@ HRESULT PinTable::LoadGameFromJSONPack(JSONSerializer::Deserializer &packRef, VP
          if (reader.HasError())
          {
             PLOGE << "Errors while loading render probe \"" << PathToUTF8(file) << '"';
+            pack->MarkUnconsumed(file);
             delete probe;
          }
          else
@@ -2788,6 +2831,7 @@ HRESULT PinTable::LoadGameFromJSONPack(JSONSerializer::Deserializer &packRef, VP
       catch (const std::exception &e)
       {
          PLOGE << "Failed to load render probe \"" << PathToUTF8(file) << "\": " << e.what();
+         pack->MarkUnconsumed(file);
       }
    }
 
@@ -2821,6 +2865,7 @@ HRESULT PinTable::LoadGameFromJSONPack(JSONSerializer::Deserializer &packRef, VP
       catch (const std::exception &e)
       {
          PLOGE << "Failed to load collection \"" << PathToUTF8(collectionFile) << "\": " << e.what();
+         pack->MarkUnconsumed(collectionFile);
       }
       feedback.SetProgress(++nLoadedItems);
    }
@@ -2848,6 +2893,7 @@ HRESULT PinTable::LoadGameFromJSONPack(JSONSerializer::Deserializer &packRef, VP
                   if (piedit == nullptr)
                   {
                      PLOGE << "Unsupported part type \"" << doc.value("$type", ""s) << "\" in \"" << PathToUTF8(partFile) << '"';
+                     pack->MarkUnconsumed(partFile);
                      return;
                   }
                   piedit->m_onLoadExpectedPartGroup.clear();
@@ -2856,6 +2902,7 @@ HRESULT PinTable::LoadGameFromJSONPack(JSONSerializer::Deserializer &packRef, VP
                   if (reader.HasError())
                   {
                      PLOGE << "Errors while loading part \"" << PathToUTF8(partFile) << '"';
+                     pack->MarkUnconsumed(partFile);
                      delete piedit;
                      return;
                   }
@@ -2873,6 +2920,8 @@ HRESULT PinTable::LoadGameFromJSONPack(JSONSerializer::Deserializer &packRef, VP
                         if (meshFile.empty() || !pack->ReadBinaryFile(meshFile, meshData) || !prim->m_mesh.LoadGLB(meshData.data(), meshData.size()))
 			{
                            PLOGE << "Failed to load the mesh of \"" << partName << "\" from \"" << PathToUTF8(meshFile) << '"';
+                           if (!meshFile.empty())
+                              pack->MarkUnconsumed(meshFile);
 			}
                      }
                   }
@@ -2881,6 +2930,7 @@ HRESULT PinTable::LoadGameFromJSONPack(JSONSerializer::Deserializer &packRef, VP
                catch (const std::exception &e)
                {
                   PLOGE << "Failed to load part \"" << PathToUTF8(partFile) << "\": " << e.what();
+                  pack->MarkUnconsumed(partFile);
                }
             });
       }
@@ -2920,6 +2970,7 @@ HRESULT PinTable::LoadGameFromJSONPack(JSONSerializer::Deserializer &packRef, VP
             if (imageBuffer == nullptr)
             {
                PLOGE << "Failed to load image \"" << name << "\": invalid image data";
+               pack->MarkUnconsumed(dataFile);
                return;
             }
             texDoc["width"] = imageBuffer->m_realWidth;
@@ -2943,6 +2994,8 @@ HRESULT PinTable::LoadGameFromJSONPack(JSONSerializer::Deserializer &packRef, VP
 	 }
          if (tex != nullptr)
             m_vimage.push_back(tex);
+         else
+            pack->MarkUnconsumed(dataFile);
       };
       for (const std::filesystem::path &entry : imageEntries)
       {
@@ -2956,6 +3009,7 @@ HRESULT PinTable::LoadGameFromJSONPack(JSONSerializer::Deserializer &packRef, VP
             if (dataFile.empty())
             {
                PLOGE << "Missing data file for image sidecar \"" << PathToUTF8(entry) << '"';
+               pack->MarkUnconsumed(entry);
             }
             else
                loadImage(sidecar, dataFile, PathToUTF8(entry.stem()));
@@ -2963,6 +3017,7 @@ HRESULT PinTable::LoadGameFromJSONPack(JSONSerializer::Deserializer &packRef, VP
          catch (const std::exception &e)
          {
             PLOGE << "Failed to load image \"" << PathToUTF8(entry) << "\": " << e.what();
+            pack->MarkUnconsumed(entry);
          }
          feedback.SetProgress(++nLoadedItems);
       }
@@ -3009,6 +3064,7 @@ HRESULT PinTable::LoadGameFromJSONPack(JSONSerializer::Deserializer &packRef, VP
             if (dataFile.empty())
             {
                PLOGE << "Missing data file for sound sidecar \"" << PathToUTF8(entry) << '"';
+               pack->MarkUnconsumed(entry);
             }
             else
                loadSound(sidecar, dataFile, PathToUTF8(entry.stem()));
@@ -3016,6 +3072,7 @@ HRESULT PinTable::LoadGameFromJSONPack(JSONSerializer::Deserializer &packRef, VP
          catch (const std::exception &e)
          {
             PLOGE << "Failed to load sound \"" << PathToUTF8(entry) << "\": " << e.what();
+            pack->MarkUnconsumed(entry);
          }
          feedback.SetProgress(++nLoadedItems);
       }
@@ -3059,6 +3116,7 @@ HRESULT PinTable::LoadGameFromJSONPack(JSONSerializer::Deserializer &packRef, VP
             if (dataFile.empty())
             {
                PLOGE << "Missing data file for font sidecar \"" << PathToUTF8(entry) << '"';
+               pack->MarkUnconsumed(entry);
             }
             else
                loadFont(sidecar, dataFile, PathToUTF8(entry.stem()));
@@ -3066,6 +3124,7 @@ HRESULT PinTable::LoadGameFromJSONPack(JSONSerializer::Deserializer &packRef, VP
          catch (const std::exception &e)
          {
             PLOGE << "Failed to load font \"" << PathToUTF8(entry) << "\": " << e.what();
+            pack->MarkUnconsumed(entry);
          }
          feedback.SetProgress(++nLoadedItems);
       }
@@ -3088,7 +3147,16 @@ HRESULT PinTable::SaveToJSON(const std::filesystem::path &path, VPXFileFeedback 
 {
    const SavingScope savingScope(m_savingActive);
 
-   const auto pack = JSONSerializer::CreateWriter(path, true);
+   m_packSaveReport = PackSaveReport();
+   // The inventory snapshot is taken by PrepareSave when the save runs on a worker thread; direct callers (synchronous saves) take it here
+   std::optional<PackInventory::Snapshot> snapshot;
+   if (m_packSaveSnapshot)
+      snapshot = std::move(m_packSaveSnapshot);
+   else if (m_packInventory)
+      snapshot = m_packInventory->TakeSnapshot();
+   m_packSaveSnapshot.reset();
+   const PackInventory::Snapshot *packSnapshot = snapshot ? &*snapshot : nullptr;
+   const auto pack = JSONSerializer::CreateWriter(path, true, packSnapshot, &m_packSaveReport);
    int csaveditems = 0;
    feedback.SetLength(static_cast<unsigned int>(m_vedit.size() + m_vsound.size() + m_vimage.size() + m_vfont.size() + m_vcollection.size()));
 
@@ -5011,6 +5079,78 @@ STDMETHODIMP PinTable::StopSound(BSTR soundName)
    }
 
    return S_OK;
+}
+
+void PinTable::SyncRenderProbeLookup()
+{
+   // The lookup is only built for a running session: an empty one means lookup falls back to the vector scan
+   if (m_renderprobeMap.empty())
+      return;
+   m_renderprobeMap.clear();
+   for (RenderProbe *const probe : m_vrenderprobe)
+      m_renderprobeMap[probe->GetName()] = probe;
+}
+
+RenderProbe *PinTable::NewRenderProbe()
+{
+   RenderProbe *const probe = new RenderProbe();
+   m_vrenderprobe.push_back(probe);
+   SyncRenderProbeLookup();
+   return probe;
+}
+
+bool PinTable::RenameRenderProbe(RenderProbe *const probe, const string &name)
+{
+   // Membership first: the probe is only dereferenced once known to be one of the table's
+   if (probe == nullptr || std::ranges::find(m_vrenderprobe, probe) == m_vrenderprobe.end())
+      return false;
+   // The built-in probe is essential to playfield reflections and looked up by its well-known name
+   if (StrCompareNoCase(probe->GetName(), RenderProbe::PLAYFIELD_REFLECTION_RENDERPROBE_NAME) || StrCompareNoCase(name, RenderProbe::PLAYFIELD_REFLECTION_RENDERPROBE_NAME))
+      return false;
+   if (std::ranges::any_of(m_vrenderprobe, [probe, &name](const RenderProbe *other) { return other != probe && StrCompareNoCase(other->GetName(), name); }))
+      return false;
+   probe->SetName(name);
+   SyncRenderProbeLookup();
+   return true;
+}
+
+string PinTable::GetUniqueRenderProbeName(const string &baseName) const
+{
+   const auto isUsed = [this](const string &name) { return std::ranges::any_of(m_vrenderprobe, [&name](const RenderProbe *probe) { return StrCompareNoCase(probe->GetName(), name); }); };
+   if (!isUsed(baseName))
+      return baseName;
+   for (int suffix = 2;; suffix++)
+      if (string name = baseName + ' ' + std::to_string(suffix); !isUsed(name))
+         return name;
+}
+
+void PinTable::RemoveRenderProbe(RenderProbe *const probe)
+{
+   // Membership first: the probe is only dereferenced once known to be one of the table's
+   if (probe == nullptr || std::ranges::find(m_vrenderprobe, probe) == m_vrenderprobe.end() || StrCompareNoCase(probe->GetName(), RenderProbe::PLAYFIELD_REFLECTION_RENDERPROBE_NAME))
+      return;
+   RemoveFromVectorSingle(m_vrenderprobe, probe);
+   SyncRenderProbeLookup();
+   if (g_pplayer != nullptr)
+      g_pplayer->m_infoProbeIndex = m_vrenderprobe.empty() ? 0 : min(g_pplayer->m_infoProbeIndex, static_cast<unsigned int>(m_vrenderprobe.size() - 1));
+
+   // The render thread may still be executing a frame referencing the probe's render targets:
+   // release and destroy them at the end of the frame, like renderable parts
+   if (probe->IsRenderSetup())
+   {
+      if (g_pplayer != nullptr && g_pplayer->m_renderer != nullptr)
+      {
+         g_pplayer->m_renderer->m_renderDevice->AddEndOfFrameCmd(
+            [probe]()
+            {
+               probe->RenderRelease();
+               delete probe;
+            });
+         return;
+      }
+      probe->RenderRelease();
+   }
+   delete probe;
 }
 
 RenderProbe *PinTable::GetRenderProbe(const string &szName) const

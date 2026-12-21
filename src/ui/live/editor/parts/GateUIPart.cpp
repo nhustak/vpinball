@@ -16,27 +16,31 @@ GateUIPart::GateUIPart(Gate* gate)
 
 GateUIPart::TransformMask GateUIPart::GetTransform(Matrix3D& transform)
 {
-   const Matrix3D Smatrix = Matrix3D::MatrixScale(m_part->m_d.m_length);
-   const float height = m_part->GetPTable()->GetSurfaceHeight(m_part->m_d.m_szSurface, m_part->m_d.m_vCenter.x, m_part->m_d.m_vCenter.y) + m_part->m_d.m_height;
+   const Matrix3D Smatrix = Matrix3D::MatrixScale(m_part->m_d.m_length, m_part->m_d.m_heightScale / Gate::GetReferenceHeight(m_part->m_d.m_type), m_part->m_d.m_length);
+   const float height = m_part->GetPTable()->GetSurfaceHeight(m_part->m_d.m_szSurface, m_part->m_d.m_vCenter.x, m_part->m_d.m_vCenter.y) + m_part->m_d.m_zOffset;
    const Matrix3D Tmatrix = Matrix3D::MatrixTranslate(m_part->m_d.m_vCenter.x, m_part->m_d.m_vCenter.y, height);
    const Matrix3D Rmatrix = Matrix3D::MatrixRotateZ(ANGTORAD(m_part->m_d.m_rotation));
    transform = (Smatrix * Rmatrix) * Tmatrix;
-   return static_cast<TransformMask>(static_cast<int>(TM_TransAny) | static_cast<int>(TM_ScaleAll) | static_cast<int>(TM_RotZ));
+   return static_cast<TransformMask>(static_cast<int>(TM_TransAny) | static_cast<int>(TM_ScaleX) | static_cast<int>(TM_ScaleY) | static_cast<int>(TM_RotZ));
 }
 
 void GateUIPart::SetTransform(const vec3& pos, const vec3& scale, const vec3& rot)
 {
    m_part->m_d.m_vCenter.x = pos.x;
    m_part->m_d.m_vCenter.y = pos.y;
-   m_part->m_d.m_height = pos.z - m_part->GetPTable()->GetSurfaceHeight(m_part->m_d.m_szSurface, m_part->m_d.m_vCenter.x, m_part->m_d.m_vCenter.y);
-   m_part->m_d.m_length = (scale.x + scale.y + scale.z) / 3.f;
+   m_part->m_d.m_zOffset = pos.z - m_part->GetPTable()->GetSurfaceHeight(m_part->m_d.m_szSurface, m_part->m_d.m_vCenter.x, m_part->m_d.m_vCenter.y);
+   m_part->m_d.m_length = scale.x;
+   m_part->m_d.m_heightScale = scale.y * Gate::GetReferenceHeight(m_part->m_d.m_type);
    m_part->m_d.m_rotation = rot.z;
 }
 
 void GateUIPart::RenderOverlay(const EditorRenderContext& ctx)
 {
-   ctx.DrawWireframe(m_part);
-   ctx.DrawHitObjects(m_part);
+   m_part->m_d.m_visible = GetVisibility(m_part, &Data::m_visible);
+   if (m_part->m_d.m_visible)
+      ctx.DrawWireframe(m_part);
+   else
+      ctx.DrawHitObjects(m_part);
 }
 
 void GateUIPart::RenderBlueprint(const BlueprintRenderContext& ctx)
@@ -158,8 +162,8 @@ void GateUIPart::UpdatePropertyPane(PropertyPane& props)
          [](Gate* gate, float v) { gate->m_d.m_length = v; }, PropertyPane::Unit::VPLength, 1);
       props.InputFloat<Gate>(
          m_part, "Height"s, //
-         [](const Gate* gate) { return gate->m_d.m_height; }, //
-         [](Gate* gate, float v) { gate->m_d.m_height = v; }, PropertyPane::Unit::VPLength, 1);
+         [](const Gate* gate) { return gate->m_d.m_heightScale; }, //
+         [](Gate* gate, float v) { gate->m_d.m_heightScale = v; }, PropertyPane::Unit::VPLength, 1, "Vertical size of the gate wire or plate");
       props.InputFloat<Gate>(
          m_part, "Open Angle"s, //
          [](const Gate* gate) { return RADTOANG(gate->m_d.m_angleMax); }, //
@@ -177,6 +181,10 @@ void GateUIPart::UpdatePropertyPane(PropertyPane& props)
          m_part, "Position"s, //
          [](const Gate* gate) { return gate->m_d.m_vCenter; }, //
          [](Gate* gate, const Vertex2D& v) { gate->Translate(Vertex2D(v.x - gate->m_d.m_vCenter.x, v.y - gate->m_d.m_vCenter.y)); }, PropertyPane::Unit::VPLength, 1);
+      props.InputFloat<Gate>(
+         m_part, "Z Offset"s, //
+         [](const Gate* gate) { return gate->m_d.m_zOffset; }, //
+         [](Gate* gate, float v) { gate->m_d.m_zOffset = v; }, PropertyPane::Unit::VPLength, 1, "Pivot height above its surface (the legacy Height value)");
       props.SurfaceCombo<Gate>(
          m_part, "Surface"s, //
          [](const Gate* gate) { return gate->m_d.m_szSurface; }, //

@@ -79,6 +79,7 @@ EditorUI::EditorUI(LiveUI &liveUI)
    , m_partLibrary(*this)
    , m_scriptPanel(*this)
    , m_packWatcher(*this)
+   , m_tableDataActions(*this)
    , m_undo(m_player->m_ptable)
 {
    m_table = m_player->m_ptable;
@@ -238,6 +239,8 @@ void EditorUI::SetTable(PinTable *const table)
    assert(table != nullptr);
    // The editor state is bound to the previous table's editables: drop it all, whatever the relation between the tables
    m_table = table;
+   if (table->m_liveBaseTable != m_undo.GetTable())
+      m_undo.SetTable(table);
 
    // Drop all the state bound to the previous table's editables
    m_lastOp.type = LastOperation::Type::None;
@@ -262,6 +265,7 @@ void EditorUI::SetTable(PinTable *const table)
    m_partLibrary.CancelPlacement();
    m_auditDialog.OnTableSwitch(); // Its findings reference the previous table's parts and assets
    m_elementTableDialog.OnTableSwitch();
+   m_tableDataActions.OnTableSwitch();
    m_physicsProfileWizard.OnTableSwitch();
 }
 
@@ -348,6 +352,9 @@ void EditorUI::SaveTable()
             *startup = *live;
             startup->m_name = name;
          }
+      for (RenderProbe *const live : m_liveEditedRenderProbes)
+         if (RenderProbe *const startup = m_table->GetStartupFromLive<RenderProbe>(live))
+            startup->CopySerializedStateFrom(*live);
       for (IEditable *const live : m_liveEditedParts)
       {
          IEditable *const startup = m_table->GetStartupFromLive<IEditable>(live);
@@ -361,6 +368,7 @@ void EditorUI::SaveTable()
             skipped++;
       }
       m_liveEditedMaterials.clear();
+      m_liveEditedRenderProbes.clear();
       m_liveEditedParts.clear();
       if (skipped > 0)
          m_liveUI.PushNotification(std::to_string(skipped) + " edited part(s) of types other than primitive or light were NOT copied to the startup table", 8000);
@@ -414,8 +422,11 @@ void EditorUI::SaveTableAs()
          {
             std::filesystem::path path = PathFromUTF8(filelist[0]);
             const string extension = lowerCase(PathToUTF8(path.extension()));
-            if (filter >= 0 && filter < 2 && extension != ".vpx"s && extension != ".vpz"s)
-               path += "."s + res->filters[filter].pattern;
+            if (extension != ".vpx"s && extension != ".vpz"s)
+            {
+               const int format = (filter >= 0 && filter < 2) ? filter : 0;
+               path += "."s + res->filters[format].pattern;
+            }
             *res->result = PathToUTF8(path);
          }
          delete res;
@@ -684,11 +695,17 @@ void EditorUI::FinishFileOp()
       break;
 
    case AsyncFileOp::Type::Save:
-      // Failures are already reported by PinTable::WriteTableFile
+      PinTable *const savedTable = op->saveTable != nullptr ? op->saveTable : m_table;
+      // Failures are already reported by PinTable::WriteTableFile; a partial pack save also keeps the complete copy in its temp folder
+      if (FAILED(result) && savedTable->m_packSaveReport.tempPreserved)
+         m_liveUI.PushNotification("The save partly failed: the complete saved pack is kept in '" + PathToUTF8(savedTable->m_packSaveReport.tempPath) + "'", 15000);
       if (SUCCEEDED(result))
       {
          m_liveUI.PushNotification("Saved '" + PathToUTF8(op->savedPath) + '\'', 5000);
-         (op->saveTable != nullptr ? op->saveTable : m_table)->OnSaved(op->savedPath);
+         savedTable->OnSaved(op->savedPath);
+         // Files which appeared in the pack during the save are reported for classification (a save is a new encounter)
+         if (savedTable->m_packInventory != nullptr && !savedTable->m_packSaveReport.spuriousFiles.empty())
+            savedTable->m_packInventory->ReportUnclassified(savedTable->m_packSaveReport.spuriousFiles, true);
          m_undo.SetCleanPoint(SaveDirtyState::Clean);
          // Start a new undo record on next edit (instead of merging it with the previous one), so that the table gets marked dirty again
          m_lastUndoPart = nullptr;
@@ -739,6 +756,54 @@ void EditorUI::RenderFileOpModal()
          ImGui::Text("%u / %u", progress, length);
       ImGui::EndPopup();
    }
+}
+
+// The foreign files of the edited folder pack, reported by the load, the folder watcher or the save, are classified
+// here per file: kept (integrated, preserved, copied along with the pack) or deletable. Unanswered files are never
+// deleted; 'Decide later' dismisses them until their next encounter (reload, save, or recreation)
+void EditorUI::RenderPackClassificationUI()
+{
+   if (m_table == nullptr || m_table->m_packInventory == nullptr)
+      return;
+   PackInventory *const inventory = m_table->m_packInventory.get();
+   const std::vector<std::filesystem::path> pending = inventory->PendingUnclassified();
+   if (pending.empty())
+      return;
+   ImGui::SetNextWindowPos(ImVec2(60.f, 120.f), ImGuiCond_FirstUseEver);
+   if (ImGui::Begin("Pack files to classify###PackClassify", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse))
+   {
+      ImGui::TextWrapped("These files of the pack folder are not part of the table format. They are preserved as they are, unless marked deletable.");
+      ImGui::Separator();
+      for (const std::filesystem::path &file : pending)
+      {
+         ImGui::PushID(PathToUTF8(file).c_str());
+         ImGui::TextUnformatted(PathToUTF8(file).c_str());
+         ImGui::SameLine();
+         if (ImGui::SmallButton("Keep"))
+            inventory->MarkFile(file, PackFileClass::Kept);
+         ImGui::SameLine();
+         if (ImGui::SmallButton("Deletable"))
+            inventory->MarkFile(file, PackFileClass::Deletable);
+         ImGui::PopID();
+      }
+      if (pending.size() > 1)
+      {
+         ImGui::Separator();
+         if (ImGui::Button("Keep all"))
+            for (const std::filesystem::path &file : pending)
+               inventory->MarkFile(file, PackFileClass::Kept);
+         ImGui::SameLine();
+         if (ImGui::Button("Deletable all"))
+            for (const std::filesystem::path &file : pending)
+               inventory->MarkFile(file, PackFileClass::Deletable);
+         ImGui::SameLine();
+      }
+      else
+         ImGui::Separator();
+      if (ImGui::Button("Decide later"))
+         inventory->DismissUnclassified();
+   }
+   ImGui::End();
 }
 
 bool EditorUI::CanFrameSelection() const
@@ -801,6 +866,9 @@ void EditorUI::RenderUI()
 
    // Hot-apply external edits of the folder pack being edited (suspended while a save is in progress)
    m_packWatcher.Update();
+
+   // Apply the results of the table data actions' asynchronous file dialogs, whichever pane requested them
+   m_tableDataActions.Update();
 
    // The selection may not mix parts of the desktop backdrop with parts of the 3D scene: it keeps
    // the domain of its first part (selection entry points already filter, this is the last resort)
@@ -999,6 +1067,9 @@ void EditorUI::RenderUI()
    // Add Reference Image dialog
    m_referenceImageOp.RenderModal();
 
+   // Confirmation of destructive table data actions (shared by the property panes and the outliner menus)
+   m_tableDataActions.RenderModal();
+
    // Progress feedback of the asynchronous file operation (load/save run on a worker thread): a modal popup
    // that blocks all interaction while the operation is running
    RenderFileOpModal();
@@ -1006,6 +1077,9 @@ void EditorUI::RenderUI()
    ImGui::End();
    ImGui::PopStyleVar();
    ImGui::PopStyleColor(2);
+
+   // Classification of the foreign files of the edited folder pack (kept/deletable), a floating window while some are pending
+   RenderPackClassificationUI();
 
    // 3D viewport interaction (camera moves, picking, box & point drags) and overlays (selection,
    // drag points, physic colliders): processed by the bound viewport pane through its camera
@@ -2248,16 +2322,12 @@ void EditorUI::LockElements()
 
 void EditorUI::MoveSelectionInDrawOrder(const bool toFront)
 {
-   // Draw In Front / Draw In Back of the win32 context menu (non undoable, like the win32 command)
-   int locked = 0;
+   // Draw In Front / Draw In Back of the win32 context menu (non undoable, like the win32 command).
+   // Unlike geometry edits, changing the draw order is allowed on locked parts: it controls visual
+   // stacking and click selectability without unlocking the part's shape or transform.
    for (const auto &part : m_multiSel)
    {
       IEditable *const editable = part->GetEditable();
-      if (editable->IsUILocked())
-      {
-         ++locked;
-         continue;
-      }
       if (editable->GetItemType() == eItemPartGroup)
          continue;
       if (toFront)
@@ -2265,7 +2335,6 @@ void EditorUI::MoveSelectionInDrawOrder(const bool toFront)
       else
          m_table->MovePartToBack(editable);
    }
-   NotifyLockedParts(locked);
 }
 
 void EditorUI::ToggleCollectionMembership(const int collectionIndex)

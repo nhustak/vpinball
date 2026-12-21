@@ -19,6 +19,7 @@
 #include "utils/eventproxy.h"
 #include "utils/fileio.h"
 #include "utils/JSONSerializer.h"
+#include "utils/PackInventory.h"
 #include "utils/hash.h"
 
 #include "pole/pole.h"
@@ -604,6 +605,15 @@ public:
    std::filesystem::path m_filename;
    string m_title;
 
+   // Classification of the files of a folder pack session (which files belong to the format, which are
+   // user-marked kept/deletable, which are unclassified): the deletion authority of a pack save
+   std::unique_ptr<PackInventory> m_packInventory;
+
+   // Snapshot of the inventory taken by PrepareSave (on the UI thread) for a worker thread save
+   std::optional<PackInventory::Snapshot> m_packSaveSnapshot;
+   // Outcome of the last pack save, written by the save (possibly on a worker thread), consumed after completion
+   PackSaveReport m_packSaveReport;
+
    // Flag that disables all table edition. Lock toggles are counted to identify version changes in a table (for example to guarantee untouched table for tournament)
    bool IsLocked() const { return (m_tablelocked & 1) != 0; }
    void ToggleLock() { m_tablelocked++; }
@@ -777,8 +787,13 @@ public:
    vector<VPX::Sound *> m_vsound;
 
    vector<RenderProbe *> m_vrenderprobe;
-   void RemoveRenderProbe(RenderProbe *pb) { std::erase(m_vrenderprobe, pb); }
-   RenderProbe *NewRenderProbe() { auto pb = new RenderProbe(); m_vrenderprobe.push_back(pb); return pb; }
+   void RemoveRenderProbe(RenderProbe *pb);
+   RenderProbe *NewRenderProbe();
+   // Renames a probe of the table. Refused (false) for the built-in probe, its name, and a name used by another probe:
+   // probes are looked up by name, a duplicate would make the other probe unreachable
+   bool RenameRenderProbe(RenderProbe *pb, const string &name);
+   // The first of baseName, "baseName 2", "baseName 3", ... that no probe of the table uses
+   string GetUniqueRenderProbeName(const string &baseName) const;
    const vector<RenderProbe *> &GetRenderProbeList() const { return m_vrenderprobe; }
    vector<RenderProbe *> GetRenderProbeList(RenderProbe::ProbeType type) const
    {
@@ -897,6 +912,7 @@ private:
    SaveDirtyState m_sdsDirtyScript = SaveDirtyState::Clean;
    SaveDirtyState m_sdsNonUndoableDirty = SaveDirtyState::Clean;
    void CheckDirty(SaveDirtyState prevDirtyState);
+   void SyncRenderProbeLookup();
 
    unsigned int m_tablelocked = 0;
 

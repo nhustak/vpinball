@@ -199,8 +199,9 @@ TEST_CASE("PhysicsProfileMigration: gate angle limit finding")
       table->AddPart(gate);
       gate->Release();
       gate->m_d.m_type = GateWireW;
-      gate->m_d.m_height = 50.f;
+      gate->m_d.m_zOffset = 50.f;
       gate->m_d.m_length = 100.f;
+      gate->m_d.m_heightScale = 100.f * Gate::GetReferenceHeight(GateWireW);
       gate->m_d.m_angleMin = 0.f;
       gate->m_d.m_angleMax = ANGTORAD(maxDeg);
       gate->m_d.m_showBracket = true;
@@ -210,6 +211,34 @@ TEST_CASE("PhysicsProfileMigration: gate angle limit finding")
       CHECK(found == (maxDeg < 90.f));
       table->Release();
    }
+}
+
+TEST_CASE("PhysicsProfileMigration: the gate bracket clearance only depends on the gate length")
+{
+   // The bracket is the same hardware for every wire/plate type and height: it scales with the length only, exactly as
+   // before the gate height scale existed
+   PinTable *const table = CreateTestTable();
+   Gate *const gate = Gate::COMCreate();
+   gate->Init(500.f, 1000.f, false);
+   gate->SetName("Gate1");
+   table->AddPart(gate);
+   gate->Release();
+   gate->m_d.m_zOffset = 30.f;
+   gate->m_d.m_length = 100.f;
+   gate->m_d.m_type = GateWireW;
+   gate->m_d.m_heightScale = 100.f * Gate::GetReferenceHeight(GateWireW);
+   const float reference = PhysicsProfileMigration::GateClearanceHeight(*gate);
+   CHECK(reference == ceilf((2.f * (float)PHYS_SKIN + Gate::kBracketBelowAxle * 100.f + PhysicsProfileMigration::kGateBracketClearance) * 10.f) / 10.f);
+   for (const GateType type : { GateWireRectangle, GateLongPlate, GatePlate })
+   {
+      CAPTURE(static_cast<int>(type));
+      gate->m_d.m_type = type;
+      CHECK(PhysicsProfileMigration::GateClearanceHeight(*gate) == reference);
+   }
+   gate->m_d.m_type = GateWireW;
+   gate->m_d.m_heightScale = 60.f;
+   CHECK(PhysicsProfileMigration::GateClearanceHeight(*gate) == reference);
+   table->Release();
 }
 
 TEST_CASE("PhysicsProfileMigration: gates raised so that their bracket plates clear the ball")
@@ -223,8 +252,9 @@ TEST_CASE("PhysicsProfileMigration: gates raised so that their bracket plates cl
       table->AddPart(gate);
       gate->Release();
       gate->m_d.m_type = GateWireW;
-      gate->m_d.m_height = height;
+      gate->m_d.m_zOffset = height;
       gate->m_d.m_length = 100.f;
+      gate->m_d.m_heightScale = 100.f * Gate::GetReferenceHeight(GateWireW);
       gate->m_d.m_showBracket = true;
       gate->m_d.m_visible = visible;
       return gate;
@@ -247,19 +277,19 @@ TEST_CASE("PhysicsProfileMigration: gates raised so that their bracket plates cl
    undo.BeginUndo();
    migration.Apply(*table, undo);
    undo.EndUndo();
-   CHECK(lane->m_d.m_height == 50.f);
+   CHECK(lane->m_d.m_zOffset == 50.f);
 
    migration.raiseGates = true;
    undo.BeginUndo();
    migration.Apply(*table, undo);
    undo.EndUndo();
-   CHECK(lane->m_d.m_height == 56.f);
-   CHECK(invisible->m_d.m_height == 56.f);
+   CHECK(lane->m_d.m_zOffset == 56.f);
+   CHECK(invisible->m_d.m_zOffset == 56.f);
    CHECK(PhysicsProfileMigration::Analyze(*table).gates.empty()); // Converted: nothing left to raise
 
    // Table audit of a 10.9 table: flags the visible gates with colliding plates only, its fix raises the gate
-   lane->m_d.m_height = 50.f;
-   invisible->m_d.m_height = 50.f;
+   lane->m_d.m_zOffset = 50.f;
+   invisible->m_d.m_zOffset = 50.f;
    REQUIRE(table->m_physicProfile == PhysicProfile::V10_9);
    TableAudit audit = TableAudit::Run(*table);
    const auto findGate = [&audit](const Gate *gate) { return std::ranges::find_if(audit.items, [gate](const TableAuditItem &item) { return item.part == gate && item.fix; }); };
@@ -270,9 +300,9 @@ TEST_CASE("PhysicsProfileMigration: gates raised so that their bracket plates cl
    undo.BeginUndo();
    item->fix(*table, undo);
    undo.EndUndo();
-   CHECK(lane->m_d.m_height == 56.f);
+   CHECK(lane->m_d.m_zOffset == 56.f);
    table->m_physicProfile = PhysicProfile::V10_8;
-   lane->m_d.m_height = 50.f;
+   lane->m_d.m_zOffset = 50.f;
    audit = TableAudit::Run(*table);
    CHECK(findGate(lane) == audit.items.end()); // 10.8 tables: not flagged
    table->Release();
