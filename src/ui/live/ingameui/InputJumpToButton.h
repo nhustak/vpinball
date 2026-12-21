@@ -3,9 +3,11 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace VPX::InGameUI::InputJump
@@ -30,6 +32,10 @@ inline constexpr uint16_t kScancodeRShift = 229;
 inline constexpr uint16_t kScancodeRAlt = 230;
 
 inline constexpr float kDefaultHighlightDurationS = 1.0f;
+inline constexpr float kDefaultReleaseDebounceS = 0.04f;
+inline constexpr float kMouseMoveThresholdPx = 3.f;
+inline constexpr float kPostJumpMouseMoveThresholdPx = 8.f;
+inline constexpr float kDefaultPostJumpMouseGraceS = 0.15f;
 
 constexpr bool IsKeyboardNavKey(const uint16_t scancode) noexcept
 {
@@ -57,6 +63,156 @@ constexpr bool IsKeyboardNavKey(const uint16_t scancode) noexcept
    }
 }
 
+struct DeviceUINavSuppressionInput
+{
+   bool pageIsKeyboardDevice = false;
+   bool eventIsKeyboardDevice = false;
+   bool sameDevice = false;
+   uint16_t buttonId = 0;
+   bool buttonCaptureActive = false;
+   bool textInputActive = false;
+   bool popupActive = false;
+};
+
+// Decides whether an InputAction UI-navigation callback triggered by a device
+// button/axis should be suppressed while an InputDevicePage is active:
+// - Never suppresses during button capture or text input
+// - While a Combo/modal popup is open, keeps non-keyboard cabinet buttons suppressed
+//   so they cannot fire background UI nav/save/undo/back actions behind the popup
+// - On a Keyboard device page, keeps standard keyboard nav keys working while suppressing
+//   non-nav keys (e.g. '1' Start / '5' Coin) that would otherwise Save/Undo and reset focus
+// - On a non-keyboard device page (Joystick/OpenPinDev/Gamepad), suppresses UI nav for all
+//   non-keyboard devices so multi-interface cabinet controllers (e.g. Pinscape/PinOne
+//   exposing both OpenPinDev and USB Joystick) cannot fire conflicting UI nav events on
+//   the same physical button press, while keyboard navigation always remains active
+constexpr bool ShouldSuppressUINavForDevice(const DeviceUINavSuppressionInput& in) noexcept
+{
+   if (in.buttonCaptureActive || in.textInputActive)
+      return false;
+   if (in.popupActive)
+      return !in.eventIsKeyboardDevice;
+   if (in.eventIsKeyboardDevice)
+      return in.pageIsKeyboardDevice && !IsKeyboardNavKey(in.buttonId);
+   if (!in.pageIsKeyboardDevice)
+      return true;
+   return in.sameDevice;
+}
+
+// Arbitrates mouse-pointer takeover vs keyboard/press-to-jump navigation across frames.
+// Always tracks the latest mouse position (including during active widgets/popups/capture)
+// so stale coordinates never disengage keyboard nav on the frame after a jump, and applies
+// a brief higher-threshold grace window right after a physical cabinet button jump so minor
+// cabinet vibration cannot snap hover back to the row under a stationary mouse cursor.
+class MouseNavArbitrator final
+{
+public:
+   void Reset() noexcept
+   {
+      m_hasPrevMouse = false;
+      m_prevMouseX = 0.f;
+      m_prevMouseY = 0.f;
+      m_postJumpGraceRemainingS = 0.f;
+   }
+
+   void SyncMousePosition(const float mouseX, const float mouseY) noexcept
+   {
+      m_prevMouseX = mouseX;
+      m_prevMouseY = mouseY;
+      m_hasPrevMouse = true;
+   }
+
+   void OnJumpEngaged(const float mouseX, const float mouseY, const float graceS = kDefaultPostJumpMouseGraceS) noexcept
+   {
+      SyncMousePosition(mouseX, mouseY);
+      m_postJumpGraceRemainingS = graceS > 0.f ? graceS : 0.f;
+   }
+
+   bool Update(const bool keyboardNavActive, const float mouseX, const float mouseY, const float elapsedS, const bool isVR) noexcept
+   {
+      if (m_postJumpGraceRemainingS > 0.f)
+      {
+         const float dt = elapsedS > 0.f ? elapsedS : 0.f;
+         m_postJumpGraceRemainingS = std::max(0.f, m_postJumpGraceRemainingS - dt);
+      }
+
+      const float dx = m_hasPrevMouse ? std::fabs(mouseX - m_prevMouseX) : 0.f;
+      const float dy = m_hasPrevMouse ? std::fabs(mouseY - m_prevMouseY) : 0.f;
+      m_prevMouseX = mouseX;
+      m_prevMouseY = mouseY;
+      m_hasPrevMouse = true;
+
+      if (!keyboardNavActive || isVR)
+         return keyboardNavActive;
+
+      const float threshold = m_postJumpGraceRemainingS > 0.f ? kPostJumpMouseMoveThresholdPx : kMouseMoveThresholdPx;
+      return dx <= threshold && dy <= threshold;
+   }
+
+   bool IsInPostJumpGrace() const noexcept { return m_postJumpGraceRemainingS > 0.f; }
+
+private:
+   bool m_hasPrevMouse = false;
+   float m_prevMouseX = 0.f;
+   float m_prevMouseY = 0.f;
+   float m_postJumpGraceRemainingS = 0.f;
+};
+
+struct RowFocusScrollInput
+{
+   int itemIndex = -1;
+   int selectedItemIndex = -1;
+   bool keyboardNavActive = false;
+   bool navLevelIsPageItems = true;
+   bool isMouseOver = false;
+   bool rowSelectable = true;
+   bool forceScrollToSelected = false;
+   float rowStartY = 0.f;
+   float rowHeight = 0.f;
+   float scrollY = 0.f;
+   float windowHeight = 0.f;
+};
+
+struct RowFocusScrollResult
+{
+   bool navHovered = false;
+   bool visualHovered = false;
+   bool shouldSetScrollY = false;
+   float targetScrollY = 0.f;
+};
+
+// Pure focus/hover/scroll arbitration for a rendered item row:
+// - While keyboard/jump nav is active, only the selected row receives focus highlight and
+//   a stationary mouse hovering another row cannot steal highlight or scroll
+// - On a jump frame (forceScrollToSelected), centers the jumped row in the viewport
+// - On subsequent frames, only adjusts scroll if the selected row is actually out of view
+//   (never unconditionally calls SetScrollHereY on every frame)
+constexpr RowFocusScrollResult EvaluateRowFocusAndScroll(const RowFocusScrollInput& in) noexcept
+{
+   RowFocusScrollResult out;
+   out.navHovered = in.keyboardNavActive && in.navLevelIsPageItems && in.itemIndex == in.selectedItemIndex;
+   out.visualHovered = out.navHovered || (!in.keyboardNavActive && in.isMouseOver && in.rowSelectable);
+
+   if (in.forceScrollToSelected && in.itemIndex == in.selectedItemIndex)
+   {
+      out.shouldSetScrollY = true;
+      out.targetScrollY = std::max(0.f, in.rowStartY - (in.windowHeight - in.rowHeight) * 0.5f);
+   }
+   else if (out.navHovered)
+   {
+      if (in.rowStartY - in.scrollY < 0.f)
+      {
+         out.shouldSetScrollY = true;
+         out.targetScrollY = in.rowStartY;
+      }
+      else if (in.rowStartY + in.rowHeight - in.scrollY > in.windowHeight)
+      {
+         out.shouldSetScrollY = true;
+         out.targetScrollY = std::min(in.rowStartY + in.rowHeight - in.windowHeight, in.rowStartY);
+      }
+   }
+   return out;
+}
+
 struct ButtonRow
 {
    uint16_t buttonId = 0;
@@ -69,6 +225,7 @@ struct FrameInput
    bool isKeyboardDevice = false;
    bool buttonCaptureActive = false;
    bool textInputActive = false;
+   bool popupActive = false;
    bool filterActive = false;
    std::span<const uint16_t> pressedButtons {};
    std::span<const ButtonRow> visibleRows {};
@@ -85,16 +242,19 @@ struct FrameResult
 };
 
 // Pure C++20 state machine for press-to-jump on an input device mapping page:
-// - Snapshots pre-held / stuck buttons on open and when returning from capture or text input
+// - Snapshots pre-held / stuck buttons on open and when returning from capture, popup, or text input
 // - Triggers only on rising edges of digital buttons (never analog axes)
+// - Debounces mechanical switch release chatter per button so releasing button A cannot
+//   re-trigger a jump back to A after the user jumps to button B
 // - Excludes UI navigation keys when viewing the Keyboard device page
 // - Requests clearing an active quick filter on non-keyboard devices when the pressed button is filtered out
 // - Tracks a decaying visual highlight timer on the jumped row
 class JumpToButtonController final
 {
 public:
-   explicit JumpToButtonController(const float highlightDurationS = kDefaultHighlightDurationS) noexcept
+   explicit JumpToButtonController(const float highlightDurationS = kDefaultHighlightDurationS, const float releaseDebounceS = kDefaultReleaseDebounceS) noexcept
       : m_highlightDurationS(highlightDurationS > 0.f ? highlightDurationS : kDefaultHighlightDurationS)
+      , m_releaseDebounceS(releaseDebounceS >= 0.f ? releaseDebounceS : 0.f)
    {
    }
 
@@ -103,6 +263,8 @@ public:
       m_seeded = false;
       m_wasGated = false;
       m_prevPressed.clear();
+      m_jumpedButtons.clear();
+      m_releaseCooldownS.clear();
       ClearHighlight();
    }
 
@@ -110,18 +272,33 @@ public:
    {
       m_prevPressed.clear();
       m_prevPressed.insert(pressedButtons.begin(), pressedButtons.end());
+      m_jumpedButtons.clear();
+      m_releaseCooldownS.clear();
       m_seeded = true;
       m_wasGated = false;
    }
 
    FrameResult Update(const FrameInput& in)
    {
+      const float dt = in.elapsedS > 0.f ? in.elapsedS : 0.f;
+
       if (m_highlightRemainingS > 0.f)
       {
-         const float dt = in.elapsedS > 0.f ? in.elapsedS : 0.f;
          m_highlightRemainingS = std::max(0.f, m_highlightRemainingS - dt);
          if (m_highlightRemainingS <= 0.f)
             ClearHighlight();
+      }
+
+      if (!m_releaseCooldownS.empty() && dt > 0.f)
+      {
+         for (auto it = m_releaseCooldownS.begin(); it != m_releaseCooldownS.end();)
+         {
+            it->second -= dt;
+            if (it->second <= 0.f)
+               it = m_releaseCooldownS.erase(it);
+            else
+               ++it;
+         }
       }
 
       std::unordered_set<uint16_t> currentPressed;
@@ -129,7 +306,18 @@ public:
       for (const uint16_t id : in.pressedButtons)
          currentPressed.insert(id);
 
-      if (in.buttonCaptureActive || in.textInputActive)
+      // Start a per-button release cooldown when a button that previously triggered a jump
+      // transitions from pressed to released, suppressing mechanical switch chatter on release
+      if (m_releaseDebounceS > 0.f && !m_jumpedButtons.empty())
+      {
+         for (const uint16_t prevId : m_prevPressed)
+         {
+            if (!currentPressed.contains(prevId) && m_jumpedButtons.erase(prevId) > 0)
+               m_releaseCooldownS[prevId] = m_releaseDebounceS;
+         }
+      }
+
+      if (in.buttonCaptureActive || in.textInputActive || in.popupActive)
       {
          m_prevPressed = std::move(currentPressed);
          m_seeded = true;
@@ -153,11 +341,20 @@ public:
          if (in.isKeyboardDevice && IsKeyboardNavKey(buttonId))
             continue;
 
+         if (m_releaseCooldownS.contains(buttonId))
+         {
+            // Contact bounce during release cooldown: swallow without jumping and re-arm
+            // cooldown when the bounced contact opens again
+            m_jumpedButtons.insert(buttonId);
+            continue;
+         }
+
          if (const int visibleIndex = FindVisibleRow(in.visibleRows, buttonId); visibleIndex >= 0)
          {
             result.jumped = true;
             result.buttonId = buttonId;
             result.targetItemIndex = visibleIndex;
+            m_jumpedButtons.insert(buttonId);
             StartHighlight(buttonId, visibleIndex);
             break;
          }
@@ -168,12 +365,16 @@ public:
             result.clearFilter = true;
             result.buttonId = buttonId;
             result.targetItemIndex = -1;
+            m_jumpedButtons.insert(buttonId);
             break;
          }
 
          if (!result.unmatchedRisingEdge.has_value())
             result.unmatchedRisingEdge = buttonId;
       }
+
+      if (!result.jumped && result.unmatchedRisingEdge.has_value())
+         m_jumpedButtons.insert(*result.unmatchedRisingEdge);
 
       m_prevPressed = std::move(currentPressed);
       return result;
@@ -244,10 +445,13 @@ private:
    bool m_seeded = false;
    bool m_wasGated = false;
    std::unordered_set<uint16_t> m_prevPressed;
+   std::unordered_set<uint16_t> m_jumpedButtons;
+   std::unordered_map<uint16_t, float> m_releaseCooldownS;
    std::optional<uint16_t> m_highlightedButtonId;
    int m_highlightedItemIndex = -1;
    float m_highlightRemainingS = 0.f;
    float m_highlightDurationS = kDefaultHighlightDurationS;
+   float m_releaseDebounceS = kDefaultReleaseDebounceS;
 };
 
 }

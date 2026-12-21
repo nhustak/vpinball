@@ -73,18 +73,21 @@ void InputDevicePage::Open(bool isBackwardAnimation)
    m_jumpController.Seed(pressed);
 }
 
-bool InputDevicePage::ShouldSuppressDeviceUINav(uint16_t deviceId) const
+bool InputDevicePage::ShouldSuppressDeviceUINav(uint16_t deviceId, uint16_t buttonId) const
 {
-   if (deviceId != m_deviceId)
-      return false;
    const InputManager& input = m_player->m_pininput;
-   if (input.GetDeviceType(m_deviceId) == InputManager::DeviceType::Keyboard)
-      return false;
-   if (input.IsButtonCaptureActive())
-      return false;
-   if (ImGui::IsAnyItemActive() || ImGui::GetIO().WantTextInput)
-      return false;
-   return true;
+   const bool hasImGui = ImGui::GetCurrentContext() != nullptr;
+   const bool textInputActive = hasImGui && (ImGui::GetIO().WantTextInput || ImGui::IsAnyItemActive());
+   const bool popupActive = hasImGui && ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup);
+   return InputJump::ShouldSuppressUINavForDevice({
+      .pageIsKeyboardDevice = input.GetDeviceType(m_deviceId) == InputManager::DeviceType::Keyboard,
+      .eventIsKeyboardDevice = input.GetDeviceType(deviceId) == InputManager::DeviceType::Keyboard,
+      .sameDevice = deviceId == m_deviceId,
+      .buttonId = buttonId,
+      .buttonCaptureActive = input.IsButtonCaptureActive(),
+      .textInputActive = textInputActive,
+      .popupActive = popupActive,
+   });
 }
 
 void InputDevicePage::Update(float elapsedS)
@@ -102,6 +105,7 @@ void InputDevicePage::Update(float elapsedS)
    InputManager& input = m_player->m_pininput;
    const bool isKeyboard = input.GetDeviceType(m_deviceId) == InputManager::DeviceType::Keyboard;
    const bool textInputActive = ImGui::GetIO().WantTextInput || ImGui::IsAnyItemActive();
+   const bool popupActive = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup);
    const vector<uint16_t> pressedButtons = input.GetPressedButtons(m_deviceId);
 
    const InputJump::FrameResult jump = m_jumpController.Update({
@@ -109,6 +113,7 @@ void InputDevicePage::Update(float elapsedS)
       .isKeyboardDevice = isKeyboard,
       .buttonCaptureActive = input.IsButtonCaptureActive(),
       .textInputActive = textInputActive,
+      .popupActive = popupActive,
       .filterActive = !m_filter.empty(),
       .pressedButtons = pressedButtons,
       .visibleRows = m_visibleButtonRows,
@@ -129,8 +134,14 @@ void InputDevicePage::Update(float elapsedS)
       if (targetItemIndex >= 0 && targetItemIndex < static_cast<int>(GetItems().size()))
       {
          SelectItem(targetItemIndex);
+         if (m_layout != nullptr)
+         {
+            const string elementName = input.GetDeviceElementName(m_deviceId, jump.buttonId);
+            if (const DeviceLayoutAnchor* anchor = FindDeviceAnchor(*m_layout, jump.buttonId, elementName); anchor != nullptr)
+               m_selectedAnchorIndex = static_cast<int>(anchor - m_layout->anchors.data());
+         }
          RequestScrollToSelectedItem();
-         m_player->m_liveUI->m_inGameUI.EngageKeyboardNav();
+         m_player->m_liveUI->m_inGameUI.EngageKeyboardNav(true);
       }
    }
    else if (jump.unmatchedRisingEdge.has_value() && m_layout != nullptr)
@@ -147,7 +158,7 @@ void InputDevicePage::Update(float elapsedS)
             SelectItem(1);
             m_jumpController.StartHighlight(buttonId, 1);
             RequestScrollToSelectedItem();
-            m_player->m_liveUI->m_inGameUI.EngageKeyboardNav();
+            m_player->m_liveUI->m_inGameUI.EngageKeyboardNav(true);
          }
       }
    }

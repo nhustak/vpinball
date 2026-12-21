@@ -479,12 +479,12 @@ vector<uint16_t> InputManager::GetPressedButtons(uint16_t deviceId) const
    return pressed;
 }
 
-bool InputManager::IsDeviceUINavSuppressed(uint16_t deviceId) const
+bool InputManager::IsDeviceUINavSuppressed(uint16_t deviceId, uint16_t buttonId) const
 {
    if (m_player == nullptr || m_player->m_liveUI == nullptr || !m_player->m_liveUI->IsInGameUIOpened())
       return false;
    const VPX::InGameUI::InGameUIPage* const activePage = m_player->m_liveUI->m_inGameUI.GetActivePage();
-   return activePage != nullptr && activePage->ShouldSuppressDeviceUINav(deviceId);
+   return activePage != nullptr && activePage->ShouldSuppressDeviceUINav(deviceId, buttonId);
 }
 
 std::optional<float> InputManager::GetAxisPosition(uint16_t deviceId, uint16_t axisId) const
@@ -724,7 +724,7 @@ void InputManager::PushButtonEvent(uint16_t deviceId, uint16_t buttonId, uint64_
       if (auto it = m_buttonMappings.find(id); it != m_buttonMappings.end())
       {
          const bool prevSuppressUINav = m_suppressCurrentButtonEventUINav;
-         m_suppressCurrentButtonEventUINav = IsDeviceUINavSuppressed(deviceId);
+         m_suppressCurrentButtonEventUINav = IsDeviceUINavSuppressed(deviceId, buttonId);
          const auto isAllowedMapping
             = [filterEditorPress, perfOverlayAction](const ButtonMapping* mapping) { return !filterEditorPress || mapping->GetMappingHandler() == perfOverlayAction; };
          // A press completing a chord wins over shorter bindings it also completes (longest binding wins)
@@ -910,12 +910,15 @@ void InputManager::PushAxisEvent(uint16_t deviceId, uint16_t axisId, uint64_t ti
 
       if (auto it = m_buttonMappings.find(id); it != m_buttonMappings.end())
       {
+         const bool prevSuppressUINav = m_suppressCurrentButtonEventUINav;
+         m_suppressCurrentButtonEventUINav = IsDeviceUINavSuppressed(deviceId, axisId);
          // Same longest-binding-wins priority as PushButtonEvent, with the per-mapping threshold state
          if (!captureInputOnly && std::ranges::any_of(it->second, [position](const ButtonMapping* m) { return !m->IsPressed() && m->ComputeAxisPressed(position); }))
             InputAction::ResolveChordPriority(m_inputActions, id, [position](const ButtonMapping& m) { return m.ComputeAxisPressed(position); });
          for (ButtonMapping* mapping : it->second)
             if (!captureInputOnly || mapping->GetMappingHandler() == captureCancelAction)
                mapping->SetAxisPosition(position);
+         m_suppressCurrentButtonEventUINav = prevSuppressUINav;
       }
    }
 

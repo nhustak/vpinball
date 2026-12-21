@@ -42,6 +42,27 @@
 namespace VPX::InGameUI
 {
 
+namespace
+{
+   bool IsAnyWidgetOrPopupActive()
+   {
+      return ImGui::GetCurrentContext() != nullptr && (ImGui::IsAnyItemActive() || ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup));
+   }
+}
+
+void InGameUI::EngageKeyboardNav(bool fromInputJump)
+{
+   m_useFlipperNav = true;
+   if (ImGui::GetCurrentContext() != nullptr)
+   {
+      const ImVec2 mousePos = ImGui::GetMousePos();
+      if (fromInputJump)
+         m_mouseNavArbitrator.OnJumpEngaged(mousePos.x, mousePos.y);
+      else
+         m_mouseNavArbitrator.SyncMousePosition(mousePos.x, mousePos.y);
+   }
+}
+
 InGameUI::InGameUI(LiveUI &liveUI)
    : m_player(g_pplayer)
    , m_renderer(InGameUIRenderer::Create(*this))
@@ -186,8 +207,8 @@ void InGameUI::Open(const string& page)
    Navigate(page);
    // Always start with keyboard/focus navigation engaged so cabinet & keyboard users immediately
    // see focus on a default control; moving the mouse still smoothly switches to pointer mode
-   m_useFlipperNav = true;
-   m_prevMousePos = ImGui::GetMousePos();
+   m_mouseNavArbitrator.Reset();
+   EngageKeyboardNav();
    m_leftFlipperModGuard.Reset();
    m_rightFlipperModGuard.Reset();
    m_leftMagnaModGuard.Reset();
@@ -200,6 +221,7 @@ void InGameUI::Close()
 {
    m_navigationHistory.clear();
    m_focusStack.Clear();
+   m_mouseNavArbitrator.Reset();
    m_leftFlipperModGuard.Reset();
    m_rightFlipperModGuard.Reset();
    m_leftMagnaModGuard.Reset();
@@ -270,7 +292,7 @@ void InGameUI::Update()
          m_player->SetPlayState(true);
       }
 
-      HandlePageInput();
+      HandlePageInput(elapsed);
    }
 
    // Copy list as it may be modified when the page is updated (for example when a navigation event is triggered)
@@ -286,11 +308,11 @@ void InGameUI::Update()
 
 void InGameUI::OnUIUpAction()
 {
-   if (ImGui::IsAnyItemActive())
+   if (IsAnyWidgetOrPopupActive())
       return;
 
    const bool wasFlipperNav = m_useFlipperNav;
-   m_useFlipperNav = true;
+   EngageKeyboardNav();
    m_flipperNavStart = SDL_GetTicks();
    m_flipperNavRepeatCount = 0;
    if (m_player->ShouldHideDesktopCursor())
@@ -304,11 +326,11 @@ void InGameUI::OnUIUpAction()
 
 void InGameUI::OnUIDownAction()
 {
-   if (ImGui::IsAnyItemActive())
+   if (IsAnyWidgetOrPopupActive())
       return;
 
    const bool wasFlipperNav = m_useFlipperNav;
-   m_useFlipperNav = true;
+   EngageKeyboardNav();
    m_flipperNavStart = SDL_GetTicks();
    m_flipperNavRepeatCount = 0;
    if (m_player->ShouldHideDesktopCursor())
@@ -322,11 +344,11 @@ void InGameUI::OnUIDownAction()
 
 void InGameUI::OnUIKeyboardUpAction()
 {
-   if (ImGui::IsAnyItemActive())
+   if (IsAnyWidgetOrPopupActive())
       return;
 
    const bool wasFlipperNav = m_useFlipperNav;
-   m_useFlipperNav = true;
+   EngageKeyboardNav();
    m_flipperNavStart = SDL_GetTicks();
    m_flipperNavRepeatCount = 0;
    if (m_player->ShouldHideDesktopCursor())
@@ -340,11 +362,11 @@ void InGameUI::OnUIKeyboardUpAction()
 
 void InGameUI::OnUIKeyboardDownAction()
 {
-   if (ImGui::IsAnyItemActive())
+   if (IsAnyWidgetOrPopupActive())
       return;
 
    const bool wasFlipperNav = m_useFlipperNav;
-   m_useFlipperNav = true;
+   EngageKeyboardNav();
    m_flipperNavStart = SDL_GetTicks();
    m_flipperNavRepeatCount = 0;
    if (m_player->ShouldHideDesktopCursor())
@@ -358,10 +380,10 @@ void InGameUI::OnUIKeyboardDownAction()
 
 void InGameUI::OnUISwitchTabAction(int direction)
 {
-   if (ImGui::IsAnyItemActive())
+   if (IsAnyWidgetOrPopupActive())
       return;
 
-   m_useFlipperNav = true;
+   EngageKeyboardNav();
    m_keyboardContinuousAdjustAllowed = false;
    if (m_player->ShouldHideDesktopCursor())
       SDL_HideCursor();
@@ -370,10 +392,10 @@ void InGameUI::OnUISwitchTabAction(int direction)
 
 void InGameUI::OnUILeftAction()
 {
-   if (ImGui::IsAnyItemActive())
+   if (IsAnyWidgetOrPopupActive())
       return;
 
-   m_useFlipperNav = true;
+   EngageKeyboardNav();
    if (m_player->ShouldHideDesktopCursor())
       SDL_HideCursor();
    if (!m_renderer->OnUIAdjust(GetActivePage(), -1.f, true))
@@ -382,10 +404,10 @@ void InGameUI::OnUILeftAction()
 
 void InGameUI::OnUIRightAction()
 {
-   if (ImGui::IsAnyItemActive())
+   if (IsAnyWidgetOrPopupActive())
       return;
 
-   m_useFlipperNav = true;
+   EngageKeyboardNav();
    if (m_player->ShouldHideDesktopCursor())
       SDL_HideCursor();
    if (!m_renderer->OnUIAdjust(GetActivePage(), 1.f, true))
@@ -394,10 +416,10 @@ void InGameUI::OnUIRightAction()
 
 void InGameUI::OnUIKeyboardLeftAction()
 {
-   if (ImGui::IsAnyItemActive())
+   if (IsAnyWidgetOrPopupActive())
       return;
 
-   m_useFlipperNav = true;
+   EngageKeyboardNav();
    if (m_player->ShouldHideDesktopCursor())
       SDL_HideCursor();
    const bool canContinue = m_renderer->CanKeyboardContinuousAdjust(GetActivePage());
@@ -408,10 +430,10 @@ void InGameUI::OnUIKeyboardLeftAction()
 
 void InGameUI::OnUIKeyboardRightAction()
 {
-   if (ImGui::IsAnyItemActive())
+   if (IsAnyWidgetOrPopupActive())
       return;
 
-   m_useFlipperNav = true;
+   EngageKeyboardNav();
    if (m_player->ShouldHideDesktopCursor())
       SDL_HideCursor();
    const bool canContinue = m_renderer->CanKeyboardContinuousAdjust(GetActivePage());
@@ -422,10 +444,10 @@ void InGameUI::OnUIKeyboardRightAction()
 
 void InGameUI::OnUIActivateAction()
 {
-   if (ImGui::IsAnyItemActive())
+   if (IsAnyWidgetOrPopupActive())
       return;
 
-   m_useFlipperNav = true;
+   EngageKeyboardNav();
    m_keyboardContinuousAdjustAllowed = false;
    if (m_player->ShouldHideDesktopCursor())
       SDL_HideCursor();
@@ -435,7 +457,7 @@ void InGameUI::OnUIActivateAction()
 
 void InGameUI::OnKeyboardModifierNavAction(ModifierNavAction action, bool isPressed)
 {
-   if (ImGui::IsAnyItemActive() || m_player->m_pininput.IsButtonCaptureActive())
+   if (IsAnyWidgetOrPopupActive() || m_player->m_pininput.IsButtonCaptureActive())
    {
       if (!isPressed)
       {
@@ -532,7 +554,7 @@ bool InGameUI::IsKeyBoundToUIActiveAction(SDL_Scancode scancode) const
 
 void InGameUI::OnUIResetToDefaults()
 {
-   if (ImGui::IsAnyItemActive())
+   if (IsAnyWidgetOrPopupActive())
       return;
 
    GetActivePage()->ResetToDefaults();
@@ -540,7 +562,7 @@ void InGameUI::OnUIResetToDefaults()
 
 void InGameUI::OnUICancelChanges()
 {
-   if (ImGui::IsAnyItemActive())
+   if (IsAnyWidgetOrPopupActive())
       return;
 
    GetActivePage()->ResetToStoredValues();
@@ -548,7 +570,7 @@ void InGameUI::OnUICancelChanges()
 
 void InGameUI::OnUISaveChanges()
 {
-   if (ImGui::IsAnyItemActive())
+   if (IsAnyWidgetOrPopupActive())
       return;
 
    GetActivePage()->Save();
@@ -556,7 +578,7 @@ void InGameUI::OnUISaveChanges()
 
 void InGameUI::OnUINavigateBack()
 {
-   if (ImGui::IsAnyItemActive())
+   if (IsAnyWidgetOrPopupActive())
       return;
 
    // Back is a plain navigation request: it must not engage flipper navigation by
@@ -571,22 +593,21 @@ void InGameUI::OnUINavigateBack()
    NavigateBack();
 }
 
-void InGameUI::HandlePageInput()
+void InGameUI::HandlePageInput(float elapsedS)
 {
-   // Disable command input while a control or the input-mapping capture owns input
-   if (ImGui::IsAnyItemActive() || m_player->m_pininput.IsButtonCaptureActive())
+   const ImVec2 mousePos = ImGui::GetMousePos();
+
+   // Disable command input while a control, popup (e.g. Combo dropdown), or input-mapping capture owns input.
+   // Always keep the tracked mouse position current so exiting the widget/popup does not falsely disengage keyboard nav.
+   if (IsAnyWidgetOrPopupActive() || m_player->m_pininput.IsButtonCaptureActive())
    {
+      m_mouseNavArbitrator.SyncMousePosition(mousePos.x, mousePos.y);
       SuppressKeyLatches();
       return;
    }
 
    // If user has moved the mouse, disable command/focus navigation
-   if (m_useFlipperNav && !m_player->m_vrDevice)
-   {
-      ImVec2 delta = m_prevMousePos - ImGui::GetMousePos();
-      m_useFlipperNav &= fabs(delta.x) <= 3.f && fabs(delta.y) <= 3.f;
-   }
-   m_prevMousePos = ImGui::GetMousePos();
+   m_useFlipperNav = m_mouseNavArbitrator.Update(m_useFlipperNav, mousePos.x, mousePos.y, elapsedS, m_player->m_vrDevice != nullptr);
 
    InputManager &input = m_player->m_pininput;
 
@@ -709,7 +730,7 @@ void InGameUI::HandlePageInput()
             if (b.suppressed || b.buttons.empty() || !std::ranges::all_of(b.buttons, [](const ButtonMapping &m) { return m.IsPressed(); }))
                return false;
             if (activePage != nullptr
-               && std::ranges::any_of(b.buttons, [activePage](const ButtonMapping &m) { return activePage->ShouldSuppressDeviceUINav(m.GetDeviceId()); }))
+               && std::ranges::any_of(b.buttons, [activePage](const ButtonMapping &m) { return activePage->ShouldSuppressDeviceUINav(m.GetDeviceId(), m.GetAxisOrButtonId()); }))
                return false;
             if (b.buttons.size() == 1 && b.buttons[0].GetDeviceId() == kbDev)
             {
@@ -732,7 +753,7 @@ void InGameUI::HandlePageInput()
             if (b.suppressed || b.buttons.empty() || !std::ranges::all_of(b.buttons, [](const ButtonMapping &m) { return m.IsPressed(); }))
                return false;
             if (activePage != nullptr
-               && std::ranges::any_of(b.buttons, [activePage](const ButtonMapping &m) { return activePage->ShouldSuppressDeviceUINav(m.GetDeviceId()); }))
+               && std::ranges::any_of(b.buttons, [activePage](const ButtonMapping &m) { return activePage->ShouldSuppressDeviceUINav(m.GetDeviceId(), m.GetAxisOrButtonId()); }))
                return false;
             return true;
          });

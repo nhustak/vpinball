@@ -367,8 +367,9 @@ void InGameUIDefaultRenderer::RenderPage(InGameUIPage& page, float elapsedS)
       ImGui::Dummy(box);
    };
    const bool forceScrollToSelected = page.ConsumeScrollToSelectedItemRequest();
+   bool scrolledToSelected = false;
    if (forceScrollToSelected)
-      m_inGameUI.EngageKeyboardNav();
+      m_inGameUI.EngageKeyboardNav(true);
    for (int i = 0; i < (int)items.size(); i++)
    {
       // A value change handled while rendering a previous item may have requested a page rebuild (e.g.
@@ -376,7 +377,11 @@ void InGameUIDefaultRenderer::RenderPage(InGameUIPage& page, float elapsedS)
       // rebuild is deferred to the next frame, so stop here to avoid evaluating the now-stale items
       // (their live getters would dereference freed state).
       if (page.IsRebuildRequested())
+      {
+         if (forceScrollToSelected && !scrolledToSelected)
+            page.RequestScrollToSelectedItem();
          break;
+      }
 
       using enum InGameUIItem::Type;
       const auto& item = items[i];
@@ -461,6 +466,7 @@ void InGameUIDefaultRenderer::RenderPage(InGameUIPage& page, float elapsedS)
                sameLineToScreenX(labelEndScreenX);
             if (IconButtonInk(ICON_LC_X, std::format("##Item{:d}", i).c_str()))
             {
+               page.SelectItem(i);
                item->m_inputAction->ClearMapping();
             }
             ImGui::SameLine();
@@ -476,7 +482,10 @@ void InGameUIDefaultRenderer::RenderPage(InGameUIPage& page, float elapsedS)
          const string mappingLabel = item->m_inputAction->GetMappingLabel();
          const float mapButtonWidth = itemFieldEndScreenX - ImGui::GetCursorScreenPos().x - circleTextWidth - style.ItemSpacing.x;
          if (ImGui::Button(std::format("{}##Item{}", mappingLabel, i).c_str(), ImVec2(mapButtonWidth, 0)))
+         {
+            page.SelectItem(i);
             page.RequestInputActionPopup(*item);
+         }
          if (ImGui::CalcTextSize(mappingLabel.c_str()).x >= mapButtonWidth - style.ItemSpacing.x * 2.f)
             ImGui::SetItemTooltip("%s", mappingLabel.c_str());
          {
@@ -507,6 +516,8 @@ void InGameUIDefaultRenderer::RenderPage(InGameUIPage& page, float elapsedS)
             ImGui::SliderFloat(std::format("##Item{}", i).c_str(), &v, prop->m_min * item->m_floatValueDisplayScale, prop->m_max * item->m_floatValueDisplayScale, item->m_format.c_str(),
                ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_NoRoundToFormat);
             const bool sliderActive = ImGui::IsItemActive();
+            if (sliderActive || ImGui::IsItemActivated())
+               page.SelectItem(i);
             if (item->IsModified())
             {
                itemMarker(ICON_LC_PENCIL);
@@ -548,6 +559,8 @@ void InGameUIDefaultRenderer::RenderPage(InGameUIPage& page, float elapsedS)
                ImGui::SliderInt(std::format("##Item{}", i).c_str(), &v, prop->m_min, prop->m_max, item->m_format.c_str(), ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_NoRoundToFormat);
             }
             const bool sliderActive = ImGui::IsItemActive();
+            if (sliderActive || ImGui::IsItemActivated())
+               page.SelectItem(i);
             if (item->IsModified())
             {
                itemMarker(ICON_LC_PENCIL);
@@ -572,7 +585,8 @@ void InGameUIDefaultRenderer::RenderPage(InGameUIPage& page, float elapsedS)
                sameLineToScreenX(labelEndScreenX);
             int v = item->GetIntValue() - prop->m_min;
             ImGui::SetNextItemWidth(itemFieldEndScreenX - ImGui::GetCursorScreenPos().x);
-            ImGui::Combo(
+            const bool prevPopupOpen = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup);
+            const bool comboChanged = ImGui::Combo(
                std::format("##Item{}", i).c_str(), &v,
                [](void* data, int idx)
                {
@@ -582,6 +596,9 @@ void InGameUIDefaultRenderer::RenderPage(InGameUIPage& page, float elapsedS)
                   return vec->at(idx).c_str();
                },
                (void*)&prop->m_values, (int)prop->m_values.size());
+            const bool comboOpened = !prevPopupOpen && ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup);
+            if (comboChanged || comboOpened || ImGui::IsItemActivated())
+               page.SelectItem(i);
             if (item->IsModified())
             {
                itemMarker(ICON_LC_PENCIL);
@@ -605,7 +622,10 @@ void InGameUIDefaultRenderer::RenderPage(InGameUIPage& page, float elapsedS)
             else
                sameLineToScreenX(labelEndScreenX);
             bool v = item->GetBoolValue();
+            const bool prevV = v;
             RenderToggle(m_player, std::format("{}##Item{}", prop->m_label, i), ImVec2(itemFieldEndScreenX - ImGui::GetCursorScreenPos().x, ImGui::GetFrameHeight()), v);
+            if (v != prevV)
+               page.SelectItem(i);
             if (item->IsModified())
             {
                itemMarker(ICON_LC_PENCIL);
@@ -637,11 +657,16 @@ void InGameUIDefaultRenderer::RenderPage(InGameUIPage& page, float elapsedS)
                const float browseButtonWidth = IconButtonInkSize(browseIcon).x;
                ImGui::SetNextItemWidth(itemFieldEndScreenX - ImGui::GetCursorScreenPos().x - browseButtonWidth - style.ItemSpacing.x);
                ImGui::InputTextWithHint(std::format("##Item{}", i).c_str(), hint, &v);
+               if (ImGui::IsItemActivated())
+                  page.SelectItem(i);
                if (ImGui::IsItemActive() && (ImGui::IsKeyPressed(ImGuiKey_DownArrow) || ImGui::IsKeyPressed(ImGuiKey_UpArrow) || ImGui::IsKeyPressed(ImGuiKey_Tab)))
                   ImGui::ClearActiveID();
                ImGui::SameLine();
                if (IconButtonInk(browseIcon, std::format("##BrowseItem{}", i).c_str()))
+               {
+                  page.SelectItem(i);
                   page.BrowseForPath(*item);
+               }
                if (ImGui::IsItemHovered())
                   ImGui::SetTooltip("%s", hint);
             }
@@ -649,6 +674,8 @@ void InGameUIDefaultRenderer::RenderPage(InGameUIPage& page, float elapsedS)
             {
                ImGui::SetNextItemWidth(itemFieldEndScreenX - ImGui::GetCursorScreenPos().x);
                ImGui::InputText(std::format("##Item{}", i).c_str(), &v);
+               if (ImGui::IsItemActivated())
+                  page.SelectItem(i);
                if (ImGui::IsItemActive() && (ImGui::IsKeyPressed(ImGuiKey_DownArrow) || ImGui::IsKeyPressed(ImGuiKey_UpArrow) || ImGui::IsKeyPressed(ImGuiKey_Tab)))
                   ImGui::ClearActiveID();
             }
@@ -679,7 +706,20 @@ void InGameUIDefaultRenderer::RenderPage(InGameUIPage& page, float elapsedS)
       itemDrawList->ChannelsSetCurrent(0);
       const float itemHeight = ImGui::GetCursorPosY() - itemStartY - style.ItemSpacing.y;
       const bool isMouseOver = ImGui::IsWindowHovered() && (ImGui::GetMousePos().y >= itemScreenPos.y - itemPadding.y - 1.f) && (ImGui::GetMousePos().y <= itemScreenPos.y + itemHeight);
-      const bool hovered = navHovered || (!m_inGameUI.IsFlipperNav() && isMouseOver && item->IsSelectable());
+      const InputJump::RowFocusScrollResult rowFocusScroll = InputJump::EvaluateRowFocusAndScroll({
+         .itemIndex = i,
+         .selectedItemIndex = page.GetSelectedItemIndex(),
+         .keyboardNavActive = m_inGameUI.IsFlipperNav(),
+         .navLevelIsPageItems = true,
+         .isMouseOver = isMouseOver,
+         .rowSelectable = item->IsSelectable(),
+         .forceScrollToSelected = forceScrollToSelected,
+         .rowStartY = itemStartY,
+         .rowHeight = itemHeight,
+         .scrollY = ImGui::GetScrollY(),
+         .windowHeight = ImGui::GetWindowHeight(),
+      });
+      const bool hovered = rowFocusScroll.visualHovered;
       if (hovered)
       {
          hoveredItem = item.get();
@@ -687,24 +727,18 @@ void InGameUIDefaultRenderer::RenderPage(InGameUIPage& page, float elapsedS)
          const ImVec2 itemEndScreen(itemEndScreenX, itemStartScreen.y + itemHeight);
          itemDrawList->AddRectFilled(itemStartScreen, itemEndScreen, hoveredBackgroundColor, 3.f * m_player->m_liveUI->GetDPI());
          itemDrawList->AddRect(itemStartScreen, itemEndScreen, hoveredBorderColor, 3.f * m_player->m_liveUI->GetDPI(), 2.f * m_player->m_liveUI->GetDPI());
+         if (navHovered && item->m_type == Label && item->m_labelType == InGameUIItem::LabelType::Markdown && itemHeight > ImGui::GetWindowHeight())
+         {
+            // Scrollable markdown item: scroll within its bounds (item scroll is adjusted by AdjustItem)
+            page.SetItemScroll(clamp(page.GetItemScroll(), 0.f, itemHeight - ImGui::GetWindowHeight()));
+            ImGui::SetScrollY(itemStartY + page.GetItemScroll());
+         }
+         else if (rowFocusScroll.shouldSetScrollY)
+         {
+            ImGui::SetScrollY(rowFocusScroll.targetScrollY);
+         }
          if (forceScrollToSelected && i == page.GetSelectedItemIndex())
-         {
-            const float targetY = std::max(0.f, itemStartY - (ImGui::GetWindowHeight() - itemHeight) * 0.5f);
-            ImGui::SetScrollY(targetY);
-         }
-         else if (navHovered)
-         {
-            if (item->m_type == Label && item->m_labelType == InGameUIItem::LabelType::Markdown && itemHeight > ImGui::GetWindowHeight())
-            {
-               // Scrollable markdown item: scroll within its bounds (item scroll is adjusted by AdjustItem)
-               page.SetItemScroll(clamp(page.GetItemScroll(), 0.f, itemHeight - ImGui::GetWindowHeight()));
-               ImGui::SetScrollY(itemStartY + page.GetItemScroll());
-            }
-            else if (itemStartY - ImGui::GetScrollY() < 0.f)
-               ImGui::SetScrollY(itemStartY);
-            else if (itemStartY + itemHeight - ImGui::GetScrollY() > ImGui::GetWindowHeight())
-               ImGui::SetScrollY(itemStartY + itemHeight - ImGui::GetWindowHeight());
-         }
+            scrolledToSelected = true;
       }
       else if (!m_inGameUI.IsFlipperNav() && isMouseOver)
       {

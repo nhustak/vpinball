@@ -6,6 +6,7 @@
 #include "input/InputUiGatePolicy.h"
 #include "InGameUIPage.h"
 #include "InGameUIRenderer.h"
+#include "InputJumpToButton.h"
 #include "UIKeyboardNav.h"
 
 class LiveUI;
@@ -66,7 +67,7 @@ public:
    InGameUIPage* GetActivePage() const { return m_activePages.empty() ? nullptr : m_activePages.back().get(); }
 
    bool IsFlipperNav() const { return m_useFlipperNav; }
-   void EngageKeyboardNav() { m_useFlipperNav = true; }
+   void EngageKeyboardNav(bool fromInputJump = false);
    bool UsesDesktopRenderer() const;
    void OnUIUpAction();
    void OnUIDownAction();
@@ -93,13 +94,13 @@ public:
    void OnKeyboardModifierNavAction(ModifierNavAction action, bool isPressed);
 
 private:
-   void HandlePageInput();
+   void HandlePageInput(float elapsedS);
    void SuppressKeyLatches();
    void ConsumeModifierChords();
    bool IsKeyBoundToUIActiveAction(SDL_Scancode scancode) const;
 
    Player *m_player;
-   ImVec2 m_prevMousePos;
+   InputJump::MouseNavArbitrator m_mouseNavArbitrator;
    bool m_useFlipperNav = false;
    bool m_itemAdjustWasPressed = false;
    bool m_keyboardContinuousAdjustAllowed = false;
