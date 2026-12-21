@@ -321,7 +321,7 @@ private:
    // Latest reported digital button state per (deviceId << 16 | buttonId), updated by PushButtonEvent
    ankerl::unordered_dense::map<uint32_t, bool> m_buttonStates;
    bool m_suppressCurrentButtonEventUINav = false;
-   bool IsDeviceUINavSuppressed(uint16_t deviceId) const;
+   bool IsDeviceUINavSuppressed(uint16_t deviceId, uint16_t buttonId) const;
 
    // Gating and held/swallowed release tracking across In-Game UI, close animation, button capture, and Live Editor
    VPX::InputUiGateTracker m_uiGateTracker;

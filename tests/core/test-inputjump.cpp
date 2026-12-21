@@ -454,3 +454,447 @@ TEST_CASE("InputJump highlight timer decay, remapping, and reset")
    CHECK_FALSE(ctrl.IsHighlightActive());
    CHECK(ctrl.GetHighlightAlphaForItem(16) == doctest::Approx(0.0f));
 }
+
+TEST_CASE("InputJump cabinet map-A-then-press-B stays locked on B without bounce-back")
+{
+   const std::vector<ButtonRow> initialRows = {
+      { 3, 5 },  // Button A -> row 5
+      { 11, 13 }, // Button B -> row 13
+      { 18, 20 }, // Button C -> row 20
+   };
+   const std::vector<ButtonRow> rebuiltRows = {
+      { 3, 6 },  // Button A shifted after mapping/rebuild
+      { 11, 14 }, // Button B shifted after mapping/rebuild
+      { 18, 21 }, // Button C shifted after mapping/rebuild
+   };
+   const std::vector<uint16_t> allIds = { 3, 11, 18 };
+
+   SUBCASE("Press A -> map A via Combo popup + rebuild -> press B -> stays locked on B across subsequent frames")
+   {
+      JumpToButtonController ctrl;
+      ctrl.Seed({});
+      MouseNavArbitrator mouseArb;
+      mouseArb.SyncMousePosition(100.f, 200.f);
+
+      int selectedItem = 2;
+      bool keyboardNavActive = true;
+
+      // 1. Press Button A -> jump to row 5
+      const std::array<uint16_t, 1> btnA = { 3 };
+      const FrameResult jumpA = ctrl.Update({
+         .elapsedS = 0.016f,
+         .pressedButtons = btnA,
+         .visibleRows = initialRows,
+         .allButtonIds = allIds,
+      });
+      REQUIRE(jumpA.jumped);
+      CHECK(jumpA.buttonId == 3);
+      CHECK(jumpA.targetItemIndex == 5);
+      selectedItem = jumpA.targetItemIndex;
+      mouseArb.OnJumpEngaged(100.f, 200.f);
+
+      // Release Button A
+      CHECK_FALSE(ctrl.Update({
+         .elapsedS = 0.016f,
+         .pressedButtons = {},
+         .visibleRows = initialRows,
+         .allButtonIds = allIds,
+      }).jumped);
+
+      // 2. User moves mouse over row A and opens Combo dropdown popup to map Button A
+      keyboardNavActive = mouseArb.Update(keyboardNavActive, 350.f, 240.f, 0.20f, false);
+      CHECK_FALSE(keyboardNavActive);
+
+      // While Combo popup is open, accidental presses are gated and mouse stays synced
+      mouseArb.SyncMousePosition(360.f, 320.f);
+      CHECK_FALSE(ctrl.Update({
+         .elapsedS = 0.016f,
+         .popupActive = true,
+         .pressedButtons = btnA,
+         .visibleRows = initialRows,
+         .allButtonIds = allIds,
+      }).jumped);
+
+      // User selects an action in Combo -> page rebuilds (row indices shift) and popup closes
+      ctrl.RemapHighlightIndex(rebuiltRows);
+      selectedItem = 6; // Focus preserved on row A after rebuild
+      mouseArb.SyncMousePosition(360.f, 320.f);
+
+      // First ungated frame after popup closes re-seeds cleanly even if Button A is still down
+      CHECK_FALSE(ctrl.Update({
+         .elapsedS = 0.016f,
+         .popupActive = false,
+         .pressedButtons = btnA,
+         .visibleRows = rebuiltRows,
+         .allButtonIds = allIds,
+      }).jumped);
+
+      // Release Button A
+      CHECK_FALSE(ctrl.Update({
+         .elapsedS = 0.016f,
+         .pressedButtons = {},
+         .visibleRows = rebuiltRows,
+         .allButtonIds = allIds,
+      }).jumped);
+
+      // 3. Press Button B -> jump to row 14 (rebuilt row B)
+      const std::array<uint16_t, 1> btnB = { 11 };
+      const FrameResult jumpB = ctrl.Update({
+         .elapsedS = 0.016f,
+         .pressedButtons = btnB,
+         .visibleRows = rebuiltRows,
+         .allButtonIds = allIds,
+      });
+      REQUIRE(jumpB.jumped);
+      CHECK(jumpB.buttonId == 11);
+      CHECK(jumpB.targetItemIndex == 14);
+      selectedItem = jumpB.targetItemIndex;
+      keyboardNavActive = true;
+      mouseArb.OnJumpEngaged(360.f, 320.f);
+
+      // Simulate scroll centering on jump frame, then verify subsequent frames stay locked on B
+      float scrollY = 120.f;
+      constexpr float kWindowH = 400.f;
+      constexpr float kRowH = 36.f;
+      const float rowAY = 6.f * kRowH;
+      const float rowBY = 14.f * kRowH;
+
+      const RowFocusScrollResult jumpFrameB = EvaluateRowFocusAndScroll({
+         .itemIndex = 14,
+         .selectedItemIndex = selectedItem,
+         .keyboardNavActive = keyboardNavActive,
+         .navLevelIsPageItems = true,
+         .isMouseOver = false,
+         .rowSelectable = true,
+         .forceScrollToSelected = true,
+         .rowStartY = rowBY,
+         .rowHeight = kRowH,
+         .scrollY = scrollY,
+         .windowHeight = kWindowH,
+      });
+      CHECK(jumpFrameB.navHovered);
+      CHECK(jumpFrameB.visualHovered);
+      CHECK(jumpFrameB.shouldSetScrollY);
+      scrollY = jumpFrameB.targetScrollY;
+
+      // Subsequent frames: Button B held then released; mouse still hovering over row A
+      for (int frame = 0; frame < 10; ++frame)
+      {
+         const std::span<const uint16_t> pressed = (frame < 3) ? std::span<const uint16_t>(btnB) : std::span<const uint16_t> {};
+         const FrameResult next = ctrl.Update({
+            .elapsedS = 0.016f,
+            .pressedButtons = pressed,
+            .visibleRows = rebuiltRows,
+            .allButtonIds = allIds,
+         });
+         CHECK_FALSE(next.jumped);
+
+         keyboardNavActive = mouseArb.Update(keyboardNavActive, 360.f, 320.f, 0.016f, false);
+         CHECK(keyboardNavActive);
+         CHECK(selectedItem == 14);
+
+         const RowFocusScrollResult rowAState = EvaluateRowFocusAndScroll({
+            .itemIndex = 6,
+            .selectedItemIndex = selectedItem,
+            .keyboardNavActive = keyboardNavActive,
+            .navLevelIsPageItems = true,
+            .isMouseOver = true, // mouse is still hovering row A
+            .rowSelectable = true,
+            .forceScrollToSelected = false,
+            .rowStartY = rowAY,
+            .rowHeight = kRowH,
+            .scrollY = scrollY,
+            .windowHeight = kWindowH,
+         });
+         CHECK_FALSE(rowAState.navHovered);
+         CHECK_FALSE(rowAState.visualHovered);
+         CHECK_FALSE(rowAState.shouldSetScrollY);
+
+         const RowFocusScrollResult rowBState = EvaluateRowFocusAndScroll({
+            .itemIndex = 14,
+            .selectedItemIndex = selectedItem,
+            .keyboardNavActive = keyboardNavActive,
+            .navLevelIsPageItems = true,
+            .isMouseOver = false,
+            .rowSelectable = true,
+            .forceScrollToSelected = false,
+            .rowStartY = rowBY,
+            .rowHeight = kRowH,
+            .scrollY = scrollY,
+            .windowHeight = kWindowH,
+         });
+         CHECK(rowBState.navHovered);
+         CHECK(rowBState.visualHovered);
+         CHECK_FALSE(rowBState.shouldSetScrollY);
+      }
+   }
+
+   SUBCASE("Press A -> bind via capture end + rebuild -> press B -> switch bounce on A does not jump back to A")
+   {
+      JumpToButtonController ctrl;
+      ctrl.Seed({});
+
+      const std::array<uint16_t, 1> btnA = { 3 };
+      const std::array<uint16_t, 1> btnB = { 11 };
+
+      // Jump to A
+      const FrameResult jumpA = ctrl.Update({
+         .elapsedS = 0.016f,
+         .pressedButtons = btnA,
+         .visibleRows = initialRows,
+         .allButtonIds = allIds,
+      });
+      REQUIRE(jumpA.jumped);
+      CHECK(jumpA.targetItemIndex == 5);
+
+      // Capture starts while A is held, then capture ends and page rebuilds
+      CHECK_FALSE(ctrl.Update({
+         .elapsedS = 0.016f,
+         .buttonCaptureActive = true,
+         .pressedButtons = btnA,
+         .visibleRows = initialRows,
+         .allButtonIds = allIds,
+      }).jumped);
+      CHECK_FALSE(ctrl.Update({
+         .elapsedS = 0.016f,
+         .buttonCaptureActive = false,
+         .pressedButtons = btnA,
+         .visibleRows = rebuiltRows,
+         .allButtonIds = allIds,
+      }).jumped);
+
+      // Release A -> arms release bounce cooldown for A
+      CHECK_FALSE(ctrl.Update({
+         .elapsedS = 0.016f,
+         .pressedButtons = {},
+         .visibleRows = rebuiltRows,
+         .allButtonIds = allIds,
+      }).jumped);
+
+      // Immediately press B -> jumps cleanly to B with zero delay
+      const FrameResult jumpB = ctrl.Update({
+         .elapsedS = 0.016f,
+         .pressedButtons = btnB,
+         .visibleRows = rebuiltRows,
+         .allButtonIds = allIds,
+      });
+      REQUIRE(jumpB.jumped);
+      CHECK(jumpB.buttonId == 11);
+      CHECK(jumpB.targetItemIndex == 14);
+
+      // Mechanical leaf-switch chatter on A 16ms later MUST NOT bounce selection back to A
+      const std::array<uint16_t, 2> bounceAB = { 3, 11 };
+      const FrameResult bounceFrame = ctrl.Update({
+         .elapsedS = 0.016f,
+         .pressedButtons = bounceAB,
+         .visibleRows = rebuiltRows,
+         .allButtonIds = allIds,
+      });
+      CHECK_FALSE(bounceFrame.jumped);
+      CHECK(ctrl.GetHighlightedItemIndex() == 14);
+   }
+}
+
+TEST_CASE("InputJump mouse hover on row A and stale mouse coordinates do not steal focus from row B")
+{
+   MouseNavArbitrator mouseArb;
+
+   // Mouse previously sat at (50, 50), then moved to (400, 300) over Row A while a widget/popup was active
+   mouseArb.SyncMousePosition(50.f, 50.f);
+   // Widget/popup active -> mouse position synced before jump
+   mouseArb.SyncMousePosition(400.f, 300.f);
+
+   // Physical Button B is pressed -> jump engages keyboard nav at current mouse position
+   mouseArb.OnJumpEngaged(400.f, 300.f);
+   bool keyboardNav = true;
+
+   // Frame 1: Stationary mouse over Row A must keep keyboard nav active
+   keyboardNav = mouseArb.Update(keyboardNav, 400.f, 300.f, 0.016f, false);
+   CHECK(keyboardNav);
+
+   // Frame 2: Minor cabinet button thump vibration (5px jitter within 150ms post-jump grace) must NOT snap back to Row A
+   keyboardNav = mouseArb.Update(keyboardNav, 405.f, 304.f, 0.016f, false);
+   CHECK(keyboardNav);
+   CHECK(mouseArb.IsInPostJumpGrace());
+
+   // Verify row A (under mouse) does NOT highlight while row B stays highlighted
+   const RowFocusScrollResult rowA = EvaluateRowFocusAndScroll({
+      .itemIndex = 5,
+      .selectedItemIndex = 14,
+      .keyboardNavActive = keyboardNav,
+      .navLevelIsPageItems = true,
+      .isMouseOver = true,
+      .rowSelectable = true,
+      .forceScrollToSelected = false,
+      .rowStartY = 180.f,
+      .rowHeight = 36.f,
+      .scrollY = 320.f,
+      .windowHeight = 400.f,
+   });
+   CHECK_FALSE(rowA.navHovered);
+   CHECK_FALSE(rowA.visualHovered);
+
+   const RowFocusScrollResult rowB = EvaluateRowFocusAndScroll({
+      .itemIndex = 14,
+      .selectedItemIndex = 14,
+      .keyboardNavActive = keyboardNav,
+      .navLevelIsPageItems = true,
+      .isMouseOver = false,
+      .rowSelectable = true,
+      .forceScrollToSelected = false,
+      .rowStartY = 504.f,
+      .rowHeight = 36.f,
+      .scrollY = 320.f,
+      .windowHeight = 400.f,
+   });
+   CHECK(rowB.navHovered);
+   CHECK(rowB.visualHovered);
+   CHECK_FALSE(rowB.shouldSetScrollY);
+
+   // After grace window expires, deliberate mouse movement (> 3px) cleanly returns to pointer mode
+   keyboardNav = mouseArb.Update(keyboardNav, 405.f, 304.f, 0.20f, false);
+   CHECK(keyboardNav);
+   CHECK_FALSE(mouseArb.IsInPostJumpGrace());
+   keyboardNav = mouseArb.Update(keyboardNav, 420.f, 304.f, 0.016f, false);
+   CHECK_FALSE(keyboardNav);
+}
+
+TEST_CASE("InputJump rapid sequence A -> B -> C -> A jumps cleanly once per press with no bounce-back")
+{
+   const std::vector<ButtonRow> rows = {
+      { 1, 2 },
+      { 2, 5 },
+      { 3, 9 },
+   };
+   const std::vector<uint16_t> allIds = { 1, 2, 3 };
+
+   JumpToButtonController ctrl;
+   ctrl.Seed({});
+
+   const auto pressOnce = [&](const uint16_t btn, const int expectedRow)
+   {
+      const std::array<uint16_t, 1> down = { btn };
+      const FrameResult rDown = ctrl.Update({
+         .elapsedS = 0.016f,
+         .pressedButtons = down,
+         .visibleRows = rows,
+         .allButtonIds = allIds,
+      });
+      CHECK(rDown.jumped);
+      CHECK(rDown.buttonId == btn);
+      CHECK(rDown.targetItemIndex == expectedRow);
+      CHECK(ctrl.GetHighlightedItemIndex() == expectedRow);
+
+      // Held one extra frame -> must NOT re-trigger
+      const FrameResult rHeld = ctrl.Update({
+         .elapsedS = 0.016f,
+         .pressedButtons = down,
+         .visibleRows = rows,
+         .allButtonIds = allIds,
+      });
+      CHECK_FALSE(rHeld.jumped);
+
+      // Release -> must NOT trigger
+      const FrameResult rUp = ctrl.Update({
+         .elapsedS = 0.016f,
+         .pressedButtons = {},
+         .visibleRows = rows,
+         .allButtonIds = allIds,
+      });
+      CHECK_FALSE(rUp.jumped);
+   };
+
+   pressOnce(1, 2); // A
+   pressOnce(2, 5); // B
+   pressOnce(3, 9); // C
+   pressOnce(1, 2); // A again (A has been stably released > 40ms across B and C)
+}
+
+TEST_CASE("InputJump device UI navigation suppression policy")
+{
+   SUBCASE("Non-keyboard device page suppresses both viewed device and sibling cabinet HID devices, while allowing keyboard")
+   {
+      CHECK(ShouldSuppressUINavForDevice({
+         .pageIsKeyboardDevice = false,
+         .eventIsKeyboardDevice = false,
+         .sameDevice = true,
+         .buttonId = 9,
+      }));
+      // Sibling non-keyboard device (e.g. OpenPinDev alongside Joystick on Pinscape/PinOne) is also suppressed
+      CHECK(ShouldSuppressUINavForDevice({
+         .pageIsKeyboardDevice = false,
+         .eventIsKeyboardDevice = false,
+         .sameDevice = false,
+         .buttonId = 9,
+      }));
+      // Keyboard navigation always stays enabled on non-keyboard device pages
+      CHECK_FALSE(ShouldSuppressUINavForDevice({
+         .pageIsKeyboardDevice = false,
+         .eventIsKeyboardDevice = true,
+         .sameDevice = false,
+         .buttonId = kScancodeDown,
+      }));
+   }
+
+   SUBCASE("Keyboard device page suppresses non-nav keys like Start/Credit while preserving keyboard nav keys")
+   {
+      // Non-nav keys (SDL_SCANCODE_1 = 30, SDL_SCANCODE_5 = 34) are suppressed so they jump instead of Save/Undo
+      CHECK(ShouldSuppressUINavForDevice({
+         .pageIsKeyboardDevice = true,
+         .eventIsKeyboardDevice = true,
+         .sameDevice = true,
+         .buttonId = 30,
+      }));
+      CHECK(ShouldSuppressUINavForDevice({
+         .pageIsKeyboardDevice = true,
+         .eventIsKeyboardDevice = true,
+         .sameDevice = true,
+         .buttonId = 34,
+      }));
+      // Navigation keys remain active
+      CHECK_FALSE(ShouldSuppressUINavForDevice({
+         .pageIsKeyboardDevice = true,
+         .eventIsKeyboardDevice = true,
+         .sameDevice = true,
+         .buttonId = kScancodeUp,
+      }));
+      CHECK_FALSE(ShouldSuppressUINavForDevice({
+         .pageIsKeyboardDevice = true,
+         .eventIsKeyboardDevice = true,
+         .sameDevice = true,
+         .buttonId = kScancodeEscape,
+      }));
+   }
+
+   SUBCASE("Capture and text input disable suppression; open Combo popup keeps cabinet buttons suppressed")
+   {
+      CHECK_FALSE(ShouldSuppressUINavForDevice({
+         .pageIsKeyboardDevice = false,
+         .eventIsKeyboardDevice = false,
+         .sameDevice = true,
+         .buttonId = 9,
+         .buttonCaptureActive = true,
+      }));
+      CHECK_FALSE(ShouldSuppressUINavForDevice({
+         .pageIsKeyboardDevice = false,
+         .eventIsKeyboardDevice = false,
+         .sameDevice = true,
+         .buttonId = 9,
+         .textInputActive = true,
+      }));
+      CHECK(ShouldSuppressUINavForDevice({
+         .pageIsKeyboardDevice = false,
+         .eventIsKeyboardDevice = false,
+         .sameDevice = true,
+         .buttonId = 9,
+         .popupActive = true,
+      }));
+      CHECK_FALSE(ShouldSuppressUINavForDevice({
+         .pageIsKeyboardDevice = false,
+         .eventIsKeyboardDevice = true,
+         .sameDevice = false,
+         .buttonId = kScancodeEscape,
+         .popupActive = true,
+      }));
+   }
+}

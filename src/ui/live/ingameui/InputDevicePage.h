@@ -26,7 +26,7 @@ public:
    bool HasQuickFilter() const override { return true; }
    void RequestQuickFilterFocus() override { m_focusFilterRequested = true; }
    float GetItemHighlightAlpha(int itemIndex) const override { return m_jumpController.GetHighlightAlphaForItem(itemIndex); }
-   bool ShouldSuppressDeviceUINav(uint16_t deviceId) const override;
+   bool ShouldSuppressDeviceUINav(uint16_t deviceId, uint16_t buttonId) const override;
 
 private:
    // One bound device element (a button, or an axis qualified by its direction

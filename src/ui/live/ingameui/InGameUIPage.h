@@ -82,7 +82,7 @@ public:
       return false;
    }
    virtual float GetItemHighlightAlpha(int itemIndex) const { return 0.f; }
-   virtual bool ShouldSuppressDeviceUINav(uint16_t deviceId) const { return false; }
+   virtual bool ShouldSuppressDeviceUINav(uint16_t deviceId, uint16_t buttonId) const { return false; }
 
    InGameUIItem* GetItem(const string& label) const;
 
