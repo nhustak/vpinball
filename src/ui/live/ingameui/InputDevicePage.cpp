@@ -10,6 +10,7 @@
 #include "physics/cabinet/CabinetNudgeSensor.h"
 #include "physics/cabinet/GamepadNudge.h"
 #include "renderer/RenderDevice.h"
+#include "ui/live/IconsLucide.h"
 #include "ui/live/LiveUI.h"
 #include "ui/live/ingameui/DeviceLayouts.h"
 #include "ui/live/ingameui/InGameUIWidgets.h"
@@ -192,8 +193,6 @@ void InputDevicePage::BuildPage()
 
    bool hasActionMapping = false;
    AddItem(std::make_unique<InGameUIItem>(InGameUIItem::LabelType::Header, "Action mappings"s));
-   if (input.IsDeviceConnected(m_deviceId))
-      AddItem(std::make_unique<InGameUIItem>(InGameUIItem::LabelType::Info, "Press any button on this device to jump to it."s));
    const bool hasActionRows = BuildActionMappingItems(hasActionMapping, actions, storedMappings);
    bool hasSensorMapping = false;
    const bool hasSensorRows = BuildSensorMappingItems(hasSensorMapping);
@@ -682,6 +681,101 @@ void InputDevicePage::CollectPanes(vector<InGameUIPane>& panes)
       }
    };
    panes.push_back(std::move(filterPane));
+
+   if (m_player->m_pininput.IsDeviceConnected(m_deviceId))
+   {
+      InGameUIPane statusPane;
+      statusPane.placement = InGameUIPane::Placement::Header;
+      statusPane.id = "inputDeviceLiveStatus"s;
+      statusPane.measure = [this](float availW, float)
+      {
+         const float dpi = m_player->m_liveUI->GetDPI();
+         const float lineH = ImGui::GetTextLineHeight() + 8.f * dpi;
+         const bool hasChatter = !m_jumpController.GetChatteringButtons().empty();
+         return ImVec2(availW, hasChatter ? (lineH * 2.f + 4.f * dpi) : lineH);
+      };
+      statusPane.render = [this](const ImVec4& rect) { RenderLiveButtonStatus(rect); };
+      panes.push_back(std::move(statusPane));
+   }
+}
+
+void InputDevicePage::RenderLiveButtonStatus(const ImVec4& rect)
+{
+   const InputManager& input = m_player->m_pininput;
+   const float dpi = m_player->m_liveUI->GetDPI();
+   ImDrawList* const dl = ImGui::GetWindowDrawList();
+   const float textH = ImGui::GetTextLineHeight();
+   const float padX = 8.f * dpi;
+   const float padY = 4.f * dpi;
+   const float lineH = textH + padY * 2.f;
+
+   const auto formatButtonList = [this, &input](const vector<uint16_t>& buttonIds) -> string
+   {
+      string joined;
+      for (const uint16_t buttonId : buttonIds)
+      {
+         if (!joined.empty())
+            joined += ", "s;
+         joined += ElementLabel(input, m_deviceId, buttonId, 0.f, false);
+      }
+      return joined;
+   };
+
+   // Row 1: press-to-jump hint on the left, live currently-held button pill next to it
+   const char* hintText = "Press any button on this device to jump to it.";
+   const float hintW = ImGui::CalcTextSize(hintText).x;
+   const float row1Y = rect.y;
+
+   const vector<uint16_t>& pressed = m_jumpController.GetCurrentPressedButtons();
+   const string activeText = pressed.empty() ? "Held: None"s : ("Held: "s + formatButtonList(pressed));
+   const float activeTextW = ImGui::CalcTextSize(activeText.c_str()).x;
+   const float pillW = std::min(rect.z, activeTextW + padX * 2.f);
+   const float pillX = std::min(rect.x + hintW + 12.f * dpi, std::max(rect.x, rect.x + rect.z - pillW));
+
+   if (pillX > rect.x + 8.f * dpi)
+   {
+      dl->PushClipRect(ImVec2(rect.x, row1Y), ImVec2(pillX - 8.f * dpi, row1Y + lineH), true);
+      dl->AddText(ImVec2(rect.x, row1Y + padY), ImGui::GetColorU32(ImGuiCol_TextDisabled), hintText);
+      dl->PopClipRect();
+   }
+
+   const ImVec2 pillMin(pillX, row1Y);
+   const ImVec2 pillMax(pillX + pillW, row1Y + lineH);
+   if (!pressed.empty())
+   {
+      dl->AddRectFilled(pillMin, pillMax, IM_COL32(70, 155, 245, 55), lineH * 0.5f);
+      dl->AddRect(pillMin, pillMax, IM_COL32(110, 185, 255, 220), lineH * 0.5f, 0, 1.5f * dpi);
+      dl->PushClipRect(pillMin, pillMax, true);
+      dl->AddText(ImVec2(pillMin.x + padX, pillMin.y + padY), IM_COL32(180, 220, 255, 255), activeText.c_str());
+      dl->PopClipRect();
+   }
+   else
+   {
+      dl->AddRectFilled(pillMin, pillMax, IM_COL32(255, 255, 255, 18), lineH * 0.5f);
+      dl->PushClipRect(pillMin, pillMax, true);
+      dl->AddText(ImVec2(pillMin.x + padX, pillMin.y + padY), ImGui::GetColorU32(ImGuiCol_TextDisabled), activeText.c_str());
+      dl->PopClipRect();
+   }
+
+   // Row 2 (when active): amber chatter/stuck warning pill
+   const vector<uint16_t> chattering = m_jumpController.GetChatteringButtons();
+   if (!chattering.empty())
+   {
+      const string names = formatButtonList(chattering);
+      const string warningText = chattering.size() == 1
+         ? std::format("{} {} is chattering/stuck — auto-jump paused for {}", ICON_LC_TRIANGLE_ALERT, names, names)
+         : std::format("{} {} are chattering/stuck — auto-jump paused", ICON_LC_TRIANGLE_ALERT, names);
+      const float warnTextW = ImGui::CalcTextSize(warningText.c_str()).x;
+      const float warnPillW = std::min(rect.z, warnTextW + padX * 2.f);
+      const float row2Y = row1Y + lineH + 4.f * dpi;
+      const ImVec2 warnMin(rect.x, row2Y);
+      const ImVec2 warnMax(rect.x + warnPillW, row2Y + lineH);
+      dl->AddRectFilled(warnMin, warnMax, IM_COL32(235, 165, 35, 52), lineH * 0.5f);
+      dl->AddRect(warnMin, warnMax, IM_COL32(245, 185, 55, 225), lineH * 0.5f, 0, 1.5f * dpi);
+      dl->PushClipRect(warnMin, warnMax, true);
+      dl->AddText(ImVec2(warnMin.x + padX, warnMin.y + padY), IM_COL32(255, 218, 115, 255), warningText.c_str());
+      dl->PopClipRect();
+   }
 }
 
 void InputDevicePage::RenderDeviceLayout(const ImVec4& rect)

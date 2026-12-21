@@ -64,6 +64,7 @@ private:
    void EnsureSelectedElement();
    bool AddElementComboItem(const ElementMapping& element, const vector<InputAction*>& actions, const StoredMappingSnapshot& storedMappings, bool applyFilter = false);
    void RenderDeviceLayout(const ImVec4& rect);
+   void RenderLiveButtonStatus(const ImVec4& rect);
 
    const uint16_t m_deviceId;
    const string m_deviceSettingId;

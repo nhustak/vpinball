@@ -9,6 +9,7 @@
 #include <span>
 #include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
 namespace VPX::InGameUI::InputJump
 {
@@ -33,6 +34,9 @@ inline constexpr uint16_t kScancodeRAlt = 230;
 
 inline constexpr float kDefaultHighlightDurationS = 1.0f;
 inline constexpr float kDefaultReleaseDebounceS = 0.04f;
+inline constexpr int kDefaultChatterEdgeThreshold = 3;
+inline constexpr float kDefaultChatterWindowS = 1.5f;
+inline constexpr float kDefaultChatterSettleS = 2.0f;
 inline constexpr float kMouseMoveThresholdPx = 3.f;
 inline constexpr float kPostJumpMouseMoveThresholdPx = 8.f;
 inline constexpr float kDefaultPostJumpMouseGraceS = 0.15f;
@@ -246,15 +250,22 @@ struct FrameResult
 // - Triggers only on rising edges of digital buttons (never analog axes)
 // - Debounces mechanical switch release chatter per button so releasing button A cannot
 //   re-trigger a jump back to A after the user jumps to button B
+// - Detects chattering / pulsing switches (>= 3 rising edges within 1.5s) and suppresses
+//   auto-jump for that button until it stays quiet for 2.0s, while other buttons keep jumping
+// - Exposes live pressed and chattering button lists for real-time on-screen diagnostics
 // - Excludes UI navigation keys when viewing the Keyboard device page
 // - Requests clearing an active quick filter on non-keyboard devices when the pressed button is filtered out
 // - Tracks a decaying visual highlight timer on the jumped row
 class JumpToButtonController final
 {
 public:
-   explicit JumpToButtonController(const float highlightDurationS = kDefaultHighlightDurationS, const float releaseDebounceS = kDefaultReleaseDebounceS) noexcept
+   explicit JumpToButtonController(const float highlightDurationS = kDefaultHighlightDurationS, const float releaseDebounceS = kDefaultReleaseDebounceS,
+      const int chatterEdgeThreshold = kDefaultChatterEdgeThreshold, const float chatterWindowS = kDefaultChatterWindowS, const float chatterSettleS = kDefaultChatterSettleS) noexcept
       : m_highlightDurationS(highlightDurationS > 0.f ? highlightDurationS : kDefaultHighlightDurationS)
       , m_releaseDebounceS(releaseDebounceS >= 0.f ? releaseDebounceS : 0.f)
+      , m_chatterEdgeThreshold(chatterEdgeThreshold >= 2 ? chatterEdgeThreshold : kDefaultChatterEdgeThreshold)
+      , m_chatterWindowS(chatterWindowS > 0.f ? chatterWindowS : kDefaultChatterWindowS)
+      , m_chatterSettleS(chatterSettleS > 0.f ? chatterSettleS : kDefaultChatterSettleS)
    {
    }
 
@@ -262,9 +273,12 @@ public:
    {
       m_seeded = false;
       m_wasGated = false;
+      m_clockS = 0.0;
       m_prevPressed.clear();
+      m_currentPressed.clear();
       m_jumpedButtons.clear();
       m_releaseCooldownS.clear();
+      m_chatterTrackers.clear();
       ClearHighlight();
    }
 
@@ -272,8 +286,10 @@ public:
    {
       m_prevPressed.clear();
       m_prevPressed.insert(pressedButtons.begin(), pressedButtons.end());
+      UpdateCurrentPressedSnapshot(pressedButtons);
       m_jumpedButtons.clear();
       m_releaseCooldownS.clear();
+      m_chatterTrackers.clear();
       m_seeded = true;
       m_wasGated = false;
    }
@@ -281,6 +297,7 @@ public:
    FrameResult Update(const FrameInput& in)
    {
       const float dt = in.elapsedS > 0.f ? in.elapsedS : 0.f;
+      m_clockS += static_cast<double>(dt);
 
       if (m_highlightRemainingS > 0.f)
       {
@@ -305,6 +322,33 @@ public:
       currentPressed.reserve(in.pressedButtons.size());
       for (const uint16_t id : in.pressedButtons)
          currentPressed.insert(id);
+      UpdateCurrentPressedSnapshot(in.pressedButtons);
+
+      // Update chatter settle timers on falling edges of already-suppressed buttons and clear settled trackers
+      if (!m_chatterTrackers.empty())
+      {
+         for (auto it = m_chatterTrackers.begin(); it != m_chatterTrackers.end();)
+         {
+            ChatterTracker& tracker = it->second;
+            const uint16_t buttonId = it->first;
+            if (tracker.suppressed && m_prevPressed.contains(buttonId) && !currentPressed.contains(buttonId))
+               tracker.lastActivityS = m_clockS;
+
+            const double windowCutoff = m_clockS - static_cast<double>(m_chatterWindowS);
+            std::erase_if(tracker.recentRisingEdgesS, [windowCutoff](const double t) { return t < windowCutoff; });
+
+            if (tracker.suppressed && (m_clockS - tracker.lastActivityS) >= static_cast<double>(m_chatterSettleS))
+            {
+               tracker.suppressed = false;
+               tracker.recentRisingEdgesS.clear();
+            }
+
+            if (!tracker.suppressed && tracker.recentRisingEdgesS.empty())
+               it = m_chatterTrackers.erase(it);
+            else
+               ++it;
+         }
+      }
 
       // Start a per-button release cooldown when a button that previously triggered a jump
       // transitions from pressed to released, suppressing mechanical switch chatter on release
@@ -333,12 +377,30 @@ public:
          return {};
       }
 
+      // Record all rising edges for chatter detection before jump evaluation so the
+      // threshold-crossing bounce itself is immediately suppressed.
+      for (const uint16_t buttonId : m_currentPressed)
+      {
+         if (m_prevPressed.contains(buttonId))
+            continue;
+         if (in.isKeyboardDevice && IsKeyboardNavKey(buttonId))
+            continue;
+
+         ChatterTracker& tracker = m_chatterTrackers[buttonId];
+         tracker.recentRisingEdgesS.push_back(m_clockS);
+         tracker.lastActivityS = m_clockS;
+         if (static_cast<int>(tracker.recentRisingEdgesS.size()) >= m_chatterEdgeThreshold)
+            tracker.suppressed = true;
+      }
+
       FrameResult result;
       for (const uint16_t buttonId : in.pressedButtons)
       {
          if (m_prevPressed.contains(buttonId))
             continue;
          if (in.isKeyboardDevice && IsKeyboardNavKey(buttonId))
+            continue;
+         if (IsButtonChattering(buttonId))
             continue;
 
          if (m_releaseCooldownS.contains(buttonId))
@@ -377,6 +439,24 @@ public:
          m_jumpedButtons.insert(*result.unmatchedRisingEdge);
 
       m_prevPressed = std::move(currentPressed);
+      return result;
+   }
+
+   const std::vector<uint16_t>& GetCurrentPressedButtons() const noexcept { return m_currentPressed; }
+
+   bool IsButtonChattering(const uint16_t buttonId) const noexcept
+   {
+      const auto it = m_chatterTrackers.find(buttonId);
+      return it != m_chatterTrackers.end() && it->second.suppressed;
+   }
+
+   std::vector<uint16_t> GetChatteringButtons() const
+   {
+      std::vector<uint16_t> result;
+      for (const auto& [buttonId, tracker] : m_chatterTrackers)
+         if (tracker.suppressed)
+            result.push_back(buttonId);
+      std::ranges::sort(result);
       return result;
    }
 
@@ -442,16 +522,36 @@ private:
       return std::ranges::find(buttonIds, buttonId) != buttonIds.end();
    }
 
+   void UpdateCurrentPressedSnapshot(const std::span<const uint16_t> pressedButtons)
+   {
+      m_currentPressed.assign(pressedButtons.begin(), pressedButtons.end());
+      std::ranges::sort(m_currentPressed);
+      m_currentPressed.erase(std::unique(m_currentPressed.begin(), m_currentPressed.end()), m_currentPressed.end());
+   }
+
+   struct ChatterTracker
+   {
+      std::vector<double> recentRisingEdgesS;
+      bool suppressed = false;
+      double lastActivityS = 0.0;
+   };
+
    bool m_seeded = false;
    bool m_wasGated = false;
+   double m_clockS = 0.0;
    std::unordered_set<uint16_t> m_prevPressed;
+   std::vector<uint16_t> m_currentPressed;
    std::unordered_set<uint16_t> m_jumpedButtons;
    std::unordered_map<uint16_t, float> m_releaseCooldownS;
+   std::unordered_map<uint16_t, ChatterTracker> m_chatterTrackers;
    std::optional<uint16_t> m_highlightedButtonId;
    int m_highlightedItemIndex = -1;
    float m_highlightRemainingS = 0.f;
    float m_highlightDurationS = kDefaultHighlightDurationS;
    float m_releaseDebounceS = kDefaultReleaseDebounceS;
+   int m_chatterEdgeThreshold = kDefaultChatterEdgeThreshold;
+   float m_chatterWindowS = kDefaultChatterWindowS;
+   float m_chatterSettleS = kDefaultChatterSettleS;
 };
 
 }

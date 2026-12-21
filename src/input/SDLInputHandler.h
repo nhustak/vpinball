@@ -114,19 +114,28 @@ public:
       case SDL_EVENT_JOYSTICK_REMOVED: OnJoystickRemoved(e.jdevice.which); break;
 
       case SDL_EVENT_JOYSTICK_BUTTON_DOWN:
-      case SDL_EVENT_JOYSTICK_BUTTON_UP: m_pininput.PushButtonEvent(m_joystickIds[e.jbutton.which], e.jbutton.button, e.jbutton.timestamp, e.jbutton.down); break;
+      case SDL_EVENT_JOYSTICK_BUTTON_UP:
+         if (const auto it = m_joystickIds.find(e.jbutton.which); it != m_joystickIds.end())
+            m_pininput.PushButtonEvent(it->second, e.jbutton.button, e.jbutton.timestamp, e.jbutton.down);
+         break;
 
       case SDL_EVENT_JOYSTICK_HAT_MOTION:
       {
-         const uint16_t hatId = e.jhat.hat * 4;
-         m_pininput.PushButtonEvent(m_joystickIds[e.jhat.which], 0x0100 | hatId, e.jhat.timestamp, (e.jhat.value & SDL_HAT_LEFT) != 0);
-         m_pininput.PushButtonEvent(m_joystickIds[e.jhat.which], 0x0101 | hatId, e.jhat.timestamp, (e.jhat.value & SDL_HAT_RIGHT) != 0);
-         m_pininput.PushButtonEvent(m_joystickIds[e.jhat.which], 0x0102 | hatId, e.jhat.timestamp, (e.jhat.value & SDL_HAT_UP) != 0);
-         m_pininput.PushButtonEvent(m_joystickIds[e.jhat.which], 0x0103 | hatId, e.jhat.timestamp, (e.jhat.value & SDL_HAT_DOWN) != 0);
+         if (const auto it = m_joystickIds.find(e.jhat.which); it != m_joystickIds.end())
+         {
+            const uint16_t hatId = e.jhat.hat * 4;
+            m_pininput.PushButtonEvent(it->second, 0x0100 | hatId, e.jhat.timestamp, (e.jhat.value & SDL_HAT_LEFT) != 0);
+            m_pininput.PushButtonEvent(it->second, 0x0101 | hatId, e.jhat.timestamp, (e.jhat.value & SDL_HAT_RIGHT) != 0);
+            m_pininput.PushButtonEvent(it->second, 0x0102 | hatId, e.jhat.timestamp, (e.jhat.value & SDL_HAT_UP) != 0);
+            m_pininput.PushButtonEvent(it->second, 0x0103 | hatId, e.jhat.timestamp, (e.jhat.value & SDL_HAT_DOWN) != 0);
+         }
          break;
       }
 
-      case SDL_EVENT_JOYSTICK_AXIS_MOTION: m_pininput.PushAxisEvent(m_joystickIds[e.jaxis.which], 0x0200 | e.jaxis.axis, e.jaxis.timestamp, static_cast<float>(e.jaxis.value) / 32768.f); break;
+      case SDL_EVENT_JOYSTICK_AXIS_MOTION:
+         if (const auto it = m_joystickIds.find(e.jaxis.which); it != m_joystickIds.end())
+            m_pininput.PushAxisEvent(it->second, 0x0200 | e.jaxis.axis, e.jaxis.timestamp, static_cast<float>(e.jaxis.value) / 32768.f);
+         break;
 
       case SDL_EVENT_FINGER_DOWN:
       case SDL_EVENT_FINGER_UP:
