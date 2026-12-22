@@ -48,6 +48,7 @@ TEST_CASE("Settings")
       CHECK(settings.GetFrontend_NavFilterValue().empty());
       CHECK(settings.GetFrontend_NavSort() == 0);
       CHECK(settings.GetFrontend_NavSortAscending() == true);
+      CHECK(settings.GetFrontend_CapturePlayfieldViewMode() == 2);
 
       CHECK(settings.GetFrontend_Display().empty());
       settings.SetFrontend_Display("ScoreView"s, false);

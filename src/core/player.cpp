@@ -375,31 +375,7 @@ Player::Player(PinTable *const table, const PlayMode playMode, LoadProgress &loa
             m_trayIcon.Create(std::move(trayCallbacks), IsUnattendedMode());
          }
 
-         const float pfRefreshRate = m_playfieldWnd->GetRefreshRate();
-         m_maxFramerate = m_ptable->GetSettings().GetPlayer_MaxFramerate();
-         if (m_maxFramerate > 0.f && m_maxFramerate < 24.f) // at least 24 fps
-            m_maxFramerate = 24.f;
-         if (m_maxFramerate < 0.f) // Negative is display refresh rate
-            m_maxFramerate = pfRefreshRate;
-         if (m_maxFramerate == 0.f) // 0 is unbound refresh rate
-            m_maxFramerate = 10000.f;
-         m_videoSyncMode = static_cast<VideoSyncMode>(m_ptable->GetSettings().GetPlayer_SyncMode());
-         if (m_videoSyncMode != VideoSyncMode::VSM_NONE)
-         {
-            if (m_maxFramerate > pfRefreshRate)
-               // User requested a max framerate above display rate but using VSync => limit to display refresh rate
-               m_maxFramerate = pfRefreshRate;
-            else if (m_maxFramerate < pfRefreshRate)
-            {
-               // User requested a max framerate below display rate but using VSync => limit to an integral division of the display refresh rate (keeping the FPS above 24FPS)
-               float divider = 1.f;
-               while ((m_maxFramerate * divider > pfRefreshRate) && (24.f * divider <= pfRefreshRate))
-                  divider += 1.f;
-               m_maxFramerate = pfRefreshRate / divider;
-            }
-         }
-         assert(24.f <= m_maxFramerate && m_maxFramerate <= 10000.f); // We guarantee a target framerate from 24 FPS to unbound, expressed as 10000 FPS
-         PLOGI << "Synchronization mode: " << m_videoSyncMode << " with maximum FPS: " << m_maxFramerate << ", display FPS: " << pfRefreshRate;
+         ApplyFramePacingSettings();
       }
    }
 
@@ -421,6 +397,7 @@ Player::Player(PinTable *const table, const PlayMode playMode, LoadProgress &loa
    try
    {
       m_renderer = std::make_unique<Renderer>(m_ptable, m_playfieldWnd, m_videoSyncMode, stereo3D);
+      m_deviceSyncMode = m_videoSyncMode; // As adjusted by the render device (see ApplyFramePacingSettings)
       if (m_playMode == PlayMode::CaptureAttract)
          m_renderer->EnableCapturePlayfieldOutput(m_captureOptions.playfieldWidth, m_captureOptions.playfieldHeight, m_captureOptions.uiRotationQuarterTurns);
    }
@@ -534,6 +511,46 @@ Player::Player(PinTable *const table, const PlayMode playMode, LoadProgress &loa
       ShowTouchControlsHint();
 
    SetPlayState(true);
+}
+
+void Player::ApplyFramePacingSettings()
+{
+   const float pfRefreshRate = m_playfieldWnd->GetRefreshRate();
+   m_maxFramerate = m_ptable->GetSettings().GetPlayer_MaxFramerate();
+   if (m_maxFramerate > 0.f && m_maxFramerate < 24.f) // at least 24 fps
+      m_maxFramerate = 24.f;
+   if (m_maxFramerate < 0.f) // Negative is display refresh rate
+      m_maxFramerate = pfRefreshRate;
+   if (m_maxFramerate == 0.f) // 0 is unbound refresh rate
+      m_maxFramerate = 10000.f;
+   m_videoSyncMode = static_cast<VideoSyncMode>(m_ptable->GetSettings().GetPlayer_SyncMode());
+   if (m_renderer)
+   {
+      // In-place table switch: limited to what the render device supports (see its constructor). BGFX selects the synchronization on
+      // each frame but has no adaptive VSync. OpenGL and DX9 set it at device creation, so the session keeps its first table's mode
+#if defined(ENABLE_BGFX)
+      if (m_videoSyncMode == VideoSyncMode::VSM_ADAPTIVE_VSYNC)
+         m_videoSyncMode = VideoSyncMode::VSM_VSYNC;
+#else
+      m_videoSyncMode = m_deviceSyncMode;
+#endif
+   }
+   if (m_videoSyncMode != VideoSyncMode::VSM_NONE)
+   {
+      if (m_maxFramerate > pfRefreshRate)
+         // User requested a max framerate above display rate but using VSync => limit to display refresh rate
+         m_maxFramerate = pfRefreshRate;
+      else if (m_maxFramerate < pfRefreshRate)
+      {
+         // User requested a max framerate below display rate but using VSync => limit to an integral division of the display refresh rate (keeping the FPS above 24FPS)
+         float divider = 1.f;
+         while ((m_maxFramerate * divider > pfRefreshRate) && (24.f * divider <= pfRefreshRate))
+            divider += 1.f;
+         m_maxFramerate = pfRefreshRate / divider;
+      }
+   }
+   assert(24.f <= m_maxFramerate && m_maxFramerate <= 10000.f); // We guarantee a target framerate from 24 FPS to unbound, expressed as 10000 FPS
+   PLOGI << "Synchronization mode: " << m_videoSyncMode << " with maximum FPS: " << m_maxFramerate << ", display FPS: " << pfRefreshRate;
 }
 
 // First launches: present the touch controls by briefly showing their overlay (unless always shown)
@@ -1223,6 +1240,8 @@ void Player::ApplyTableTransition(PinTable *const newTable, const bool stackTabl
    assert(newTable != m_ptable); // Switching to the same table is pointless and would break the reference handling below
    PinTable *const oldTable = m_ptable;
    const PlayMode previousPlayMode = m_playMode;
+   const PinTable *const oldBaseTable = oldTable->m_liveBaseTable ? oldTable->m_liveBaseTable : oldTable;
+   const bool sharedBaseTable = (newTable == oldBaseTable) || (newTable->m_liveBaseTable == oldBaseTable);
 
    // Restoring a suspended session whose VR state differs from the current one can not be done
    // in-place (the render device configuration is bound at player creation): reroute the restore
@@ -1293,6 +1312,16 @@ void Player::ApplyTableTransition(PinTable *const newTable, const bool stackTabl
    m_pluginAPI.PluginUI().ReloadSettings();
    m_playMode = restore ? restore->playMode : playModeOverride ? *playModeOverride : (newTable->m_liveBaseTable ? PlayMode::Play : PlayMode::FullEdit);
    Logger::SetActiveTable(m_playMode == PlayMode::Frontend ? std::filesystem::path {} : m_ptable->m_filename);
+   if (!IsVR())
+      ApplyFramePacingSettings();
+   if (!sharedBaseTable)
+   {
+      // Renderer priorities are live session state seeded from the active table settings. Across unrelated tables
+      // they must be seeded again, not carried over (within a base table/live copy chain, live unsaved adjustments are kept).
+      for (auto &priorities : m_ancillaryWndRendererPriorities)
+         priorities.clear();
+      OnAuxRendererChanged(m_onAuxRendererChgId, this, nullptr);
+   }
 
    // Track the frontend table of the session chain: it is kept alive while playing so that ending a play
    // session can switch back to it in-place instead of ending the session chain (see SetCloseState)
@@ -1319,11 +1348,9 @@ void Player::ApplyTableTransition(PinTable *const newTable, const bool stackTabl
 
    // Texture preparation (preload, compression) is only needed when the image content changes: base tables and their
    // live copies share it, keeping their swap fast; unrelated tables get the full preparation, covered by the loading screen
-   const PinTable *const oldBaseTable = oldTable->m_liveBaseTable ? oldTable->m_liveBaseTable : oldTable;
-   const bool sharedImages = (newTable == oldBaseTable) || (newTable->m_liveBaseTable == oldBaseTable);
-   if (!sharedImages && newTable->m_vimage.empty())
+   if (!sharedBaseTable && newTable->m_vimage.empty())
       LoadUsedTextures(); // Not done by the preload (no images): the cache saved at the end of the session must be the new table's
-   m_gameSession.InitTableSession(*this, false, !sharedImages && !newTable->m_vimage.empty());
+   m_gameSession.InitTableSession(*this, false, !sharedBaseTable && !newTable->m_vimage.empty());
 #ifdef ENABLE_XR
    if (m_vrDevice)
       m_vrDevice->SetTable(m_ptable->GetSettings());
@@ -2942,7 +2969,7 @@ void Player::OnAuxRendererChanged(const unsigned int msgId, void* userData, void
       for (const auto& renderer : me->m_ancillaryWndRenderers[window])
       {
          Settings::GetRegistry().Register(std::make_unique<VPX::Properties::IntPropertyDef>(section, "Priority."s.append(renderer.id), renderer.name,
-            "A value that will be used to select if the '"s + renderer.name + "' renderer should be used on the " + section + " display. Higher values are priorized other lower ones.",
+            "A value that will be used to select if the '"s + renderer.name + "' renderer should be used on the " + section + " display. Higher values are prioritized over lower ones.",
             false, 0, 100, 0));
          // Seed the live priority from settings, keeping any live (unsaved) adjustment made through the in game UI
          priorities.try_emplace(renderer.id, g_settingsService.GetActiveSettings().GetInt(Settings::GetRegistry().GetPropertyId(section, "Priority."s.append(renderer.id)).value()));
