@@ -984,6 +984,7 @@
     <ClCompile Include="$(SolutionDir)/../../src/ui/live/editor/ops/CircleWallOp.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/ui/live/editor/ops/CurveEditOp.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/ui/live/editor/parts/DecalUIPart.cpp" />
+    <ClCompile Include="$(SolutionDir)/../../src/ui/live/editor/DimensionManagerDialog.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/ui/live/editor/parts/DispReelUIPart.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/ui/live/editor/EditorChrome.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/ui/live/editor/parts/EditorUIPart.cpp" />
@@ -1888,6 +1889,7 @@
     <ClInclude Include="$(SolutionDir)/../../src/input/InputAction.h" />
     <ClInclude Include="$(SolutionDir)/../../src/input/InputManager.h" />
     <ClInclude Include="$(SolutionDir)/../../src/input/InputUiGatePolicy.h" />
+    <ClInclude Include="$(SolutionDir)/../../src/input/JoystickElementNaming.h" />
     <ClInclude Include="$(SolutionDir)/../../src/input/HIDEnumeration.h" />
     <ClInclude Include="$(SolutionDir)/../../src/input/OpenPinDevHandler.h" />
     <ClInclude Include="$(SolutionDir)/../../src/input/PhysicsSensor.h" />
@@ -2050,6 +2052,7 @@
     <ClInclude Include="$(SolutionDir)/../../src/ui/live/editor/ops/CircleWallOp.h" />
     <ClInclude Include="$(SolutionDir)/../../src/ui/live/editor/ops/CurveEditOp.h" />
     <ClInclude Include="$(SolutionDir)/../../src/ui/live/editor/parts/DecalUIPart.h" />
+    <ClInclude Include="$(SolutionDir)/../../src/ui/live/editor/DimensionManagerDialog.h" />
     <ClInclude Include="$(SolutionDir)/../../src/ui/live/editor/parts/DispReelUIPart.h" />
     <ClInclude Include="$(SolutionDir)/../../src/ui/live/editor/EditorAreaView.h" />
     <ClInclude Include="$(SolutionDir)/../../src/ui/live/editor/EditorChrome.h" />

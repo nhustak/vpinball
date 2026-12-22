@@ -355,6 +355,8 @@ private:
       string m_name;
       DeviceType m_type = DeviceType::Unknown;
       bool m_connected = false;
+      // A device only known from a mapping has no type until it is connected, but its settings id tells its SDL origin
+      bool IsJoystick() const { return m_type == DeviceType::Joystick || (m_type == DeviceType::Unknown && m_settingsId.starts_with("SDLJoy_")); }
       struct ElementDef
       {
          bool isAxis;

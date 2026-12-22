@@ -7,6 +7,7 @@
 #include "core/TournamentFile.h"
 #include "core/VPApp.h"
 #include "core/VPXPluginAPIImpl.h"
+#include "input/JoystickElementNaming.h"
 #include "input/PlungerHandler.h"
 #include "input/WindowsKeyHookPolicy.h"
 #include "math/bbox.h"
@@ -346,10 +347,13 @@ void InputManager::LoadDevicesFromSettings()
          if (size_t pos = inputName.find(';'); pos != std::string::npos)
             if (int button; try_parse_int(inputName.substr(0, pos), button) && inputName.length() > pos + 3)
             {
+               string elementName = trim_string(inputName.substr(pos + 3));
+               if (device.IsJoystick())
+                  elementName = VPX::JoystickElementNaming::UpgradeStoredName(static_cast<uint16_t>(button), elementName);
                if (inputName[pos + 1] == 'A')
-                  device.m_buttonOrAxisNames[button] = { true, trim_string(inputName.substr(pos + 3)) };
+                  device.m_buttonOrAxisNames[button] = { true, elementName };
                else if (inputName[pos + 1] == 'B')
-                  device.m_buttonOrAxisNames[button] = { false, trim_string(inputName.substr(pos + 3)) };
+                  device.m_buttonOrAxisNames[button] = { false, elementName };
             }
          index++;
       }
@@ -451,7 +455,10 @@ string InputManager::GetDeviceElementName(uint16_t deviceId, uint16_t buttonOrAx
       default: break;
       }
       break;
-   default: break;
+   default:
+      if (device.IsJoystick())
+         return VPX::JoystickElementNaming::GetGenericName(buttonOrAxisId);
+      break;
    }
    return "Button #" + std::to_string(buttonOrAxisId);
 }
