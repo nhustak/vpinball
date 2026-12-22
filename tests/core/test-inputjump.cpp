@@ -899,6 +899,7 @@ TEST_CASE("InputJump device UI navigation suppression policy")
    }
 }
 
+// Button numbers are the raw 0-based element ids: the UI labels id 7 as "Button #8" (see JoystickElementNaming.h)
 TEST_CASE("InputJump Button 7 held-button stability, chatter suppression, and live pressed readout")
 {
    const std::vector<ButtonRow> rows = {

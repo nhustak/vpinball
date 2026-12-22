@@ -3194,6 +3194,9 @@
     <ClInclude Include="$(SolutionDir)/../../src/input/InputUiGatePolicy.h">
       <Filter>input</Filter>
     </ClInclude>
+    <ClInclude Include="$(SolutionDir)/../../src/input/JoystickElementNaming.h">
+      <Filter>input</Filter>
+    </ClInclude>
     <ClInclude Include="$(SolutionDir)/../../src/input/SDLInputHandler.h">
       <Filter>input</Filter>
     </ClInclude>
