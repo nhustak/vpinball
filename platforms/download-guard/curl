@@ -1,0 +1,75 @@
+#!/bin/bash
+#
+# Drop-in 'curl' that makes the dependency downloads of the external.sh scripts reliable. Put this folder first on PATH.
+#
+# The scripts (ours, and those of the dependencies they download and run, e.g. libdmdutil's, that can not be edited here)
+# use 'curl -sL <url> -o <file>': an HTTP error exits with 0 and leaves the error page in <file>, so a passing server error
+# only shows up later as 'gzip: stdin: not in gzip format'. For calls with an output file, this wrapper fails on HTTP
+# errors, checks that .tar.gz/.tgz files are complete archives, and retries. Other calls go to the real curl unchanged.
+#
+#   DOWNLOAD_GUARD_ATTEMPTS  number of attempts (default 6)
+#   DOWNLOAD_GUARD_DELAY     seconds before the first retry, doubled for each following one up to 60 (default 5)
+
+SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ATTEMPTS="${DOWNLOAD_GUARD_ATTEMPTS:-6}"
+DELAY="${DOWNLOAD_GUARD_DELAY:-5}"
+
+log() { echo "download-guard: $*" >&2; }
+
+REAL_CURL=""
+while IFS= read -r candidate; do
+   if [ ! "$(dirname "${candidate}")" -ef "${SELF_DIR}" ]; then
+      REAL_CURL="${candidate}"
+      break
+   fi
+done < <(type -aP curl)
+if [ -z "${REAL_CURL}" ]; then
+   log "no curl found on PATH"
+   exit 127
+fi
+
+OUTPUT=""
+URL=""
+PREVIOUS=""
+for arg in "$@"; do
+   if [ "${PREVIOUS}" = "-o" ] || [ "${PREVIOUS}" = "--output" ]; then
+      OUTPUT="${arg}"
+   elif [[ "${arg}" =~ ^[a-z]+:// ]]; then
+      URL="${arg}"
+   fi
+   PREVIOUS="${arg}"
+done
+if [ -z "${OUTPUT}" ]; then
+   exec "${REAL_CURL}" "$@"
+fi
+
+attempt=1
+while true; do
+   rm -f "${OUTPUT}"
+   http_code="$("${REAL_CURL}" "$@" --fail --show-error --connect-timeout 30 --speed-limit 1024 --speed-time 60 --write-out '%{http_code}')"
+   status=$?
+   problem=""
+   if [ ${status} -ne 0 ]; then
+      problem="curl exit code ${status}"
+   elif [ ! -s "${OUTPUT}" ]; then
+      status=1
+      problem="empty file"
+   elif [[ "${OUTPUT}" =~ \.(tar\.gz|tgz)$ ]] && ! gzip -t < "${OUTPUT}" 2>/dev/null; then
+      status=1
+      problem="not a complete gzip archive, starts with: $(head -c 120 "${OUTPUT}" | tr -c '[:print:]' ' ')"
+   fi
+   if [ -z "${problem}" ]; then
+      exit 0
+   fi
+
+   # Never leave a bad file behind for the caller to use
+   rm -f "${OUTPUT}"
+   log "attempt ${attempt}/${ATTEMPTS} failed for ${URL} (HTTP ${http_code:-000}, ${problem})"
+   if [ "${attempt}" -ge "${ATTEMPTS}" ]; then
+      log "giving up on ${URL}"
+      exit ${status}
+   fi
+   sleep "${DELAY}"
+   attempt=$((attempt + 1))
+   DELAY=$((DELAY * 2 > 60 ? 60 : DELAY * 2))
+done
