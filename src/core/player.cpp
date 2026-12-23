@@ -122,6 +122,26 @@ using namespace VPX;
 #endif
 #endif
 
+namespace
+{
+constexpr uint64_t WINDOW_TITLE_UPDATE_INTERVAL_NS = 100'000'000;
+
+void UpdatePlayerWindowTitle(Player *player, const bool force = false)
+{
+   if ((player->m_playfieldWnd == nullptr) || (player->m_ptable == nullptr))
+      return;
+
+   static uint64_t nextUpdate = 0;
+   const uint64_t now = SDL_GetTicksNS();
+   if (!force && (now < nextUpdate))
+      return;
+   nextUpdate = now + WINDOW_TITLE_UPDATE_INTERVAL_NS;
+
+   const bool hasDocument = player->m_playMode != Player::PlayMode::Frontend;
+   player->m_playfieldWnd->SetTitle(VPX::GetDocumentWindowTitle(
+      hasDocument ? player->m_ptable->GetFileDisplayName() : string(), hasDocument && player->m_ptable->GetDirtyState() > SaveDirtyState::Clean, "Visual Pinball X"sv));
+}
+}
 
 Player::Player(PinTable *const table, const PlayMode playMode, LoadProgress &loadProgress, const VROverride vrOverride, const CaptureRuntimeOptions *captureOptions)
    : m_ptable(table)
@@ -378,6 +398,7 @@ Player::Player(PinTable *const table, const PlayMode playMode, LoadProgress &loa
          ApplyFramePacingSettings();
       }
    }
+   UpdatePlayerWindowTitle(this, true);
 
    // FIXME remove or at least move legacy ushock to a plugin
    ushock_output_init();
@@ -1993,6 +2014,8 @@ void Player::ProcessOSMessages(const bool isInitialized)
    if (m_renderer)
       m_renderer->m_renderDevice->OnInputSampled();
    #endif
+
+   UpdatePlayerWindowTitle(this);
 };
 
 void Player::UpdateGameLogic()

@@ -108,7 +108,9 @@ jobs:
       - name: Build and stage external third-party libraries
         shell: bash
         run: |
-          BUILD_TYPE=Release ./platforms/windows-x64/external.sh
+          # The guard retries and checks the downloads, including those of the dependencies' own build scripts
+          ./platforms/download-guard/test.sh
+          PATH="$PWD/platforms/download-guard:$PATH" BUILD_TYPE=Release ./platforms/windows-x64/external.sh
 
       - name: Clean external cache
         if: steps.cache.outputs.cache-hit != 'true'

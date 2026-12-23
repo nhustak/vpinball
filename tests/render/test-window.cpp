@@ -17,4 +17,6 @@ TEST_CASE("VR output window")
    CHECK(wnd.IsFocused());
    CHECK(wnd.IsVisible());
    CHECK(!wnd.IsMinimized());
+   wnd.SetTitle("table.vpx - Visual Pinball X"s); // No SDL window to update
+   CHECK(wnd.GetCore() == nullptr);
 }
