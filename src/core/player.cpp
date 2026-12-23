@@ -137,15 +137,9 @@ void UpdatePlayerWindowTitle(Player *player, const bool force = false)
       return;
    nextUpdate = now + WINDOW_TITLE_UPDATE_INTERVAL_NS;
 
-   string title = "Visual Pinball Player"s;
-   if (player->m_playMode != Player::PlayMode::Frontend)
-   {
-      title = player->m_ptable->GetFileDisplayName();
-      if (player->m_ptable->GetDirtyState() > SaveDirtyState::Clean)
-         title += '*';
-      title += " - Visual Pinball"s;
-   }
-   player->m_playfieldWnd->SetTitle(title);
+   const bool hasDocument = player->m_playMode != Player::PlayMode::Frontend;
+   player->m_playfieldWnd->SetTitle(VPX::GetDocumentWindowTitle(
+      hasDocument ? player->m_ptable->GetFileDisplayName() : string(), hasDocument && player->m_ptable->GetDirtyState() > SaveDirtyState::Clean, "Visual Pinball X"sv));
 }
 }
 

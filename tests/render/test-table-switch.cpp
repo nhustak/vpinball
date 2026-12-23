@@ -9,6 +9,8 @@
 #include "core/VPApp.h"
 #include "parts/pintable.h"
 #include "physics/PhysicsEngine.h"
+#include "renderer/Window.h"
+#include "utils/ForkVersionDisplay.h"
 
 #include "plugins/MsgPluginManager.h"
 using namespace MsgPI;
@@ -31,6 +33,8 @@ struct SwitchTestState
    uint32_t timeAfterSwitch = 0;
    bool sawTimeAdvance = false;
 };
+
+string GetPlayerWindowTitle(const Player* const player) { return SDL_GetWindowTitle(player->m_playfieldWnd->GetCore()); }
 
 int MSGPIAPI NullAncillaryRender(VPXRenderContext2D*, void*) { return 0; }
 
@@ -60,6 +64,8 @@ TEST_CASE("In-place table switch across unrelated tables [render]")
    tableB->AddRef(); // Reference owned by the test
    TestFileFeedback feedbackB;
    CHECK(SUCCEEDED(tableB->LoadGameFromFilename(GetAssetPath() / "test000-default-table.vpx", feedbackB)));
+
+   tableB->m_filename.replace_filename("switched.vpx"); // Told apart from the first table in the window title
 
    // Table overrides must be re-evaluated by each in-place session instead of surviving in player runtime caches
    // Contextual placeholder, redefined with its UI metadata when the ancillary renderer is collected
@@ -107,6 +113,7 @@ TEST_CASE("In-place table switch across unrelated tables [render]")
          if (frame < 30)
             break;
          CHECK(player->m_ptable == state->tableA);
+         CHECK(GetPlayerWindowTitle(player) == VPX::GetDocumentWindowTitle("test000-default-table.vpx", false, "Visual Pinball X"));
          CHECK(player->GetAncillaryRendererPriority(VPXWindowId::VPXWINDOW_ScoreView, "VPX.SwitchTest"s) == 20);
          CHECK(player->m_backglassVolume == doctest::Approx(0.2f));
          CHECK(player->m_playfieldVolume == doctest::Approx(0.4f));
@@ -138,6 +145,7 @@ TEST_CASE("In-place table switch across unrelated tables [render]")
          if (frame < state->phaseFrame + 30)
             break;
          CHECK(state->sawTimeAdvance);
+         CHECK(GetPlayerWindowTitle(player) == VPX::GetDocumentWindowTitle("switched.vpx", false, "Visual Pinball X")); // Followed the switch
          player->SetAncillaryRendererPriority(VPXWindowId::VPXWINDOW_ScoreView, "VPX.SwitchTest"s, 42);
          state->tableA->AddRef(); // Reference adopted by the session switch
          player->RequestSessionRestart(state->tableA, Player::PlayMode::Play, Player::VROverride::Auto, false, nullptr);

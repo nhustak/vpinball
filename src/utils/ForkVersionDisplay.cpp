@@ -187,6 +187,23 @@ std::string FormatWindowTitle(std::string_view baseTitle, std::string_view tag, 
    return result;
 }
 
+std::string FormatDocumentWindowTitle(
+   std::string_view documentName, bool isDirty, std::string_view baseTitle, std::string_view tag, int revision, std::string_view sha)
+{
+   // The version is added to the application part only: a document name that contains it must not suppress it
+   const std::string appTitle = FormatWindowTitle(baseTitle, tag, revision, sha);
+   const std::string_view cleanName = TrimAscii(documentName);
+   if (cleanName.empty())
+      return appTitle;
+
+   std::string result(cleanName);
+   if (isDirty)
+      result.push_back('*');
+   result.append(" - ");
+   result.append(appTitle);
+   return result;
+}
+
 std::string FormatTrayMenuHeader(std::string_view tag, int revision, std::string_view sha)
 {
    return FormatWindowTitle(kDefaultAppTitle, tag, revision, sha);
@@ -205,6 +222,11 @@ std::string GetForkVersionShort()
 std::string GetWindowTitle(std::string_view baseTitle)
 {
    return FormatWindowTitle(baseTitle, VP_FORK_RELEASE_TAG, GIT_REVISION, GIT_SHA);
+}
+
+std::string GetDocumentWindowTitle(std::string_view documentName, bool isDirty, std::string_view baseTitle)
+{
+   return FormatDocumentWindowTitle(documentName, isDirty, baseTitle, VP_FORK_RELEASE_TAG, GIT_REVISION, GIT_SHA);
 }
 
 std::string GetTrayMenuHeader()

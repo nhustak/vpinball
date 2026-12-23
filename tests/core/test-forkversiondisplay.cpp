@@ -146,6 +146,42 @@ TEST_CASE("ForkVersionDisplay::FormatWindowTitle")
    }
 }
 
+TEST_CASE("ForkVersionDisplay::FormatDocumentWindowTitle")
+{
+   SUBCASE("Shows the document, its unsaved state and the fork version")
+   {
+      CHECK(VPX::FormatDocumentWindowTitle("table.vpx", false, "Visual Pinball X", "v10.9.0-nh.6", 1234, "abcd123") == "table.vpx - Visual Pinball X v10.9.0-nh.6");
+      CHECK(VPX::FormatDocumentWindowTitle("table.vpx", true, "Visual Pinball X", "v10.9.0-nh.6", 1234, "abcd123") == "table.vpx* - Visual Pinball X v10.9.0-nh.6");
+      CHECK(VPX::FormatDocumentWindowTitle("table.vpx", false, "Visual Pinball X", "dev", 1234, "abcd123") == "table.vpx - Visual Pinball X dev (r1234 / abcd123)");
+      CHECK(VPX::FormatDocumentWindowTitle("pack.vpz [READ ONLY]", true, "Visual Pinball", "v10.9.0-nh.6", 0, "") == "pack.vpz [READ ONLY]* - Visual Pinball v10.9.0-nh.6");
+   }
+
+   SUBCASE("Without a document, only shows the application, even if dirty")
+   {
+      const std::string app = VPX::FormatWindowTitle("Visual Pinball X", "v10.9.0-nh.6", 0, "");
+      CHECK(VPX::FormatDocumentWindowTitle("", false, "Visual Pinball X", "v10.9.0-nh.6", 0, "") == app);
+      CHECK(VPX::FormatDocumentWindowTitle("", true, "Visual Pinball X", "v10.9.0-nh.6", 0, "") == app);
+      CHECK(VPX::FormatDocumentWindowTitle(" \t ", true, "Visual Pinball X", "v10.9.0-nh.6", 0, "") == app);
+   }
+
+   SUBCASE("Handles an empty application title")
+   {
+      CHECK(VPX::FormatDocumentWindowTitle("table.vpx", false, "", "v10.9.0-nh.6", 0, "") == "table.vpx - Visual Pinball X v10.9.0-nh.6");
+   }
+
+   SUBCASE("A document name containing the version does not suppress it")
+   {
+      CHECK(VPX::FormatDocumentWindowTitle("table - v10.9.0-nh.6", false, "Visual Pinball X", "v10.9.0-nh.6", 0, "") == "table - v10.9.0-nh.6 - Visual Pinball X v10.9.0-nh.6");
+      CHECK(VPX::FormatDocumentWindowTitle("dev", true, "Visual Pinball X", "dev", 9999, "unknown") == "dev* - Visual Pinball X dev");
+   }
+
+   SUBCASE("Keeps UTF-8 document names")
+   {
+      CHECK(VPX::FormatDocumentWindowTitle("\xE2\x98\x85 t\xC3\xA9st.vpx", true, "Visual Pinball X", "v10.9.0-nh.6", 0, "")
+         == "\xE2\x98\x85 t\xC3\xA9st.vpx* - Visual Pinball X v10.9.0-nh.6");
+   }
+}
+
 TEST_CASE("ForkVersionDisplay::FormatTrayMenuHeader")
 {
    CHECK(VPX::FormatTrayMenuHeader("v10.9.0-nh.6", 1234, "abcd123") == "Visual Pinball X v10.9.0-nh.6");
@@ -219,6 +255,9 @@ TEST_CASE("ForkVersionDisplay compiled convenience wrappers")
 
    const std::string title = VPX::GetWindowTitle("Visual Pinball X");
    CHECK(title.find(shortVer) != std::string::npos);
+
+   CHECK(VPX::GetDocumentWindowTitle("table.vpx", true, "Visual Pinball X") == "table.vpx* - " + title);
+   CHECK(VPX::GetDocumentWindowTitle("", false, "Visual Pinball X") == title);
 
    const std::string header = VPX::GetTrayMenuHeader();
    CHECK(header == title);

@@ -159,16 +159,13 @@ WinEditor::~WinEditor()
 
 string WinEditor::GetWindowTitleText()
 {
-   string title = LocalString(IDS_PROJNAME).m_szbuffer;
+   const LocalString appName(IDS_PROJNAME);
    if (const PinTableWnd *const tableEditor = GetActiveTableEditor(); tableEditor != nullptr)
    {
       const PinTable *const table = tableEditor->m_table;
-      string documentTitle = table->GetFileDisplayName();
-      if (table->GetDirtyState() > SaveDirtyState::Clean)
-         documentTitle += '*';
-      title = documentTitle + " - " + title;
+      return VPX::GetDocumentWindowTitle(table->GetFileDisplayName(), table->GetDirtyState() > SaveDirtyState::Clean, appName.m_szbuffer);
    }
-   return title;
+   return VPX::GetWindowTitle(appName.m_szbuffer);
 }
 
 void WinEditor::ApplyWindowTitle()
