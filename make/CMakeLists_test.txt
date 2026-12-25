@@ -21,6 +21,7 @@ set(VPX_TEST_SOURCES
    tests/core/test-editablereg.cpp
    tests/core/test-filelocator.cpp
    tests/core/test-forkversiondisplay.cpp
+   tests/core/test-upstream-merge.cpp
    tests/core/test-githubupdater.cpp
    tests/core/test-inputjump.cpp
    tests/core/test-layeredinipropertystore.cpp

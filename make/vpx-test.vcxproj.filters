@@ -65,6 +65,9 @@
     <ClCompile Include="../../tests/core/test-forkversiondisplay.cpp">
       <Filter>core</Filter>
     </ClCompile>
+    <ClCompile Include="../../tests/core/test-upstream-merge.cpp">
+      <Filter>core</Filter>
+    </ClCompile>
     <ClCompile Include="../../tests/core/test-githubupdater.cpp">
       <Filter>core</Filter>
     </ClCompile>
