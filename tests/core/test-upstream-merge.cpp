@@ -359,3 +359,121 @@ TEST_CASE("Upstream merge 60138bc76: PinMAME update and warning fix came in")
    const std::string capture = ReadRepoFile("src/core/CaptureSpec.cpp");
    CHECK(capture.find("if (!playfieldViewMode.empty() && playfieldViewMode != \"default\"s && playfieldViewMode != \"system\"s)\n      {\n") != std::string::npos);
 }
+
+TEST_CASE("Upstream merge e1e5aeae: AO shader comments use the corrected wording")
+{
+   struct ShaderExpectation
+   {
+      const char* path;
+      std::size_t corrected;
+   };
+   const ShaderExpectation shaders[] = {
+      { "src/shaders/bgfx/fs_pp_ao.sc", 1 },
+      { "src/shaders/bgfx/fs_pp_ao_display.sc", 1 },
+      { "src/shaders/bgfx/fs_pp_tonemap.sc", 1 },
+      { "src/shaders/hlsl_glsl/FBShader.glfx", 11 },
+      { "src/shaders/hlsl_glsl/FBShader.hlsl", 11 },
+   };
+
+   for (const ShaderExpectation& shader : shaders)
+   {
+      CAPTURE(shader.path);
+      const std::string text = ReadRepoFile(shader.path);
+      // Upstream e0291377 fixed "blurs" to "blur" in every AO half-texel comment.
+      CHECK(CountOccurrences(text, "shift half a texel to blur over 2x2 window") == shader.corrected);
+      CHECK(text.find("blurs over") == std::string::npos);
+      // The comment-only change must leave the half-texel AO sampling itself in place.
+      CHECK(CountOccurrences(text, "0.5*w_h_height.xy") >= shader.corrected);
+   }
+
+   SUBCASE("Whitespace-only alignment changes in fs_pp_ao_display.sc came in")
+   {
+      const std::string display = ReadRepoFile("src/shaders/bgfx/fs_pp_ao_display.sc");
+      CHECK(display.find("uniform vec4 w_h_height;    // w_h_height.xy contains inverse size of source texture (1/w, 1/h)\n") != std::string::npos);
+      CHECK(display.find("SAMPLER2DSTEREO(tex_ao, 3); // Ambient Occlusion\n") != std::string::npos);
+      CHECK(display.find("SAMPLER2DSTEREO(tex_ao,              3)") == std::string::npos);
+      CHECK(display.find("uniform vec4 w_h_height; // w_h_height") == std::string::npos);
+   }
+
+   SUBCASE("Comment fix does not change the AO sampling expressions")
+   {
+      const std::string ao = ReadRepoFile("src/shaders/bgfx/fs_pp_ao.sc");
+      CHECK(ao.find("texStereoNoLod(tex_ao, v_texcoord0 - 0.5*w_h_height.xy).x") != std::string::npos);
+      const std::string tonemap = ReadRepoFile("src/shaders/bgfx/fs_pp_tonemap.sc");
+      CHECK(tonemap.find("result *= texStereoNoLod(tex_ao, v_texcoord0 - 0.5*w_h_height.xy).x; // shift half a texel to blur over 2x2 window") != std::string::npos);
+      for (const char* path : { "src/shaders/hlsl_glsl/FBShader.glfx", "src/shaders/hlsl_glsl/FBShader.hlsl" })
+      {
+         CAPTURE(path);
+         const std::string fb = ReadRepoFile(path);
+         // The GL shader samples tex0 with texStereoNoLod; the HLSL shader samples IN.tex0 with texNoLod.
+         const bool glSampling = fb.find("float result = texStereoNoLod(tex_ao, tex0 - 0.5*w_h_height.xy).x; // shift half a texel to blur over 2x2 window") != std::string::npos;
+         const bool hlslSampling = fb.find("float result = texNoLod(tex_ao, IN.tex0 - 0.5*w_h_height.xy).x; // shift half a texel to blur over 2x2 window") != std::string::npos;
+         CHECK((glSampling != hlslSampling));
+      }
+   }
+}
+
+TEST_CASE("Upstream merge e1e5aeae: LiveUI debug leftovers are removed and fork updater UI remains")
+{
+   const std::string cpp = ReadRepoFile("src/ui/live/LiveUI.cpp");
+   const std::string header = ReadRepoFile("src/ui/live/LiveUI.h");
+
+   SUBCASE("Debug logging added for #4525 is gone (upstream c2d648b4)")
+   {
+      for (const std::string& text : { cpp, header })
+      {
+         CHECK(text.find("REMOVE AGAIN") == std::string::npos);
+         CHECK(text.find("m_lastUILayout") == std::string::npos);
+         CHECK(text.find("diagnoses #4525") == std::string::npos);
+      }
+      CHECK(cpp.find("UI rotation {} for render target") == std::string::npos);
+      CHECK(header.find("std::array<int, 11>") == std::string::npos);
+   }
+
+   SUBCASE("Orientation handling in NewFrame is intact and ends right after the swap")
+   {
+      const std::string body = FunctionBody(cpp, "void LiveUI::NewFrame()");
+      REQUIRE_FALSE(body.empty());
+      const std::string expected =
+         "      m_rotate = uiView->GetOutputOrientation();\n"
+         "      if (m_rotate == 1 || m_rotate == 3)\n"
+         "      {\n"
+         "         std::swap(io.DisplaySize.x, io.DisplaySize.y);\n"
+         "         std::swap(io.DisplayFramebufferScale.x, io.DisplayFramebufferScale.y);\n"
+         "      }\n"
+         "   }\n";
+      CHECK(body.find(expected) != std::string::npos);
+      CHECK(body.find("SDL_GetWindowSizeInPixels") == std::string::npos);
+      CHECK(header.find("   int m_rotate = 0;\n   void HandleTrackpadFingers(const SDL_TouchFingerEvent &e);\n") != std::string::npos);
+      CHECK(header.find("int GetUIOrientation() const { return m_rotate; }") != std::string::npos);
+   }
+
+   SUBCASE("Fork auto-updater UI in LiveUI survives the merge")
+   {
+      CHECK(cpp.find("#include \"utils/GitHubUpdater.h\"") != std::string::npos);
+      CHECK(cpp.find("void LiveUI::UpdateAutoUpdaterUI()") != std::string::npos);
+      CHECK(cpp.find("VPX::GitHubUpdater::GetInstance()") != std::string::npos);
+      CHECK(CountOccurrences(cpp, "UpdateAutoUpdaterUI()") >= 2);
+      CHECK(header.find("void UpdateAutoUpdaterUI();") != std::string::npos);
+      CHECK(header.find("bool IsUpdatePromptOpen() const { return m_updatePromptOpen; }") != std::string::npos);
+      CHECK(header.find("bool IsInGameUISessionActive() const { return m_inGameUI.IsUISessionActive(); }") != std::string::npos);
+      CHECK(header.find("bool m_updateToastShown = false;") != std::string::npos);
+      CHECK(header.find("bool m_updatePromptOpen = false;") != std::string::npos);
+      CHECK(header.find("int m_updatePromptFocusIndex = 0;") != std::string::npos);
+      CHECK(header.find("static void LogNotificationIfError(const string &message);") != std::string::npos);
+   }
+
+   SUBCASE("Earlier merge results and fork versioning are still present")
+   {
+      const std::string editor = ReadRepoFile("src/ui/win/WinEditor.cpp");
+      const std::string apply = FunctionBody(editor, "void WinEditor::ApplyWindowTitle()");
+      REQUIRE_FALSE(apply.empty());
+      CHECK(apply.find("::RedrawWindow(hwnd, nullptr, nonClient, RDW_FRAME | RDW_INVALIDATE | RDW_UPDATENOW | RDW_NOCHILDREN);") != std::string::npos);
+      CHECK(editor.find("#include \"utils/ForkVersionDisplay.h\"") != std::string::npos);
+
+      const std::string version = VPX::GetForkVersionShort();
+      REQUIRE_FALSE(version.empty());
+      CHECK(VPX::FormatDocumentWindowTitle("table.vpx", true, "Visual Pinball X", version, 0, "") == "table.vpx* - Visual Pinball X " + version);
+      CHECK(VPX::FormatDocumentWindowTitle("table.vpx", false, "Visual Pinball X", version, 0, "") == "table.vpx - Visual Pinball X " + version);
+   }
+}
