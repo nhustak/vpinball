@@ -1207,6 +1207,272 @@ void LiveUI::BuildMainUI(const int width, const int height)
    ImGui::PopFont();
 }
 
+void LiveUI::ProcessUpdateInstallFlow()
+{
+   auto& updater = VPX::GitHubUpdater::GetInstance();
+   const double now = GetUpdateFlowTimeS();
+   const auto status = updater.GetStatus();
+
+   // A verified installer outside of a tracked install session (should not happen as every Install entry point goes
+   // through BeginUpdateInstall): adopt it so it is still launched visibly behind the blocking install screen
+   if (!m_updateInstallFlow.IsActive() && status.state == VPX::GitHubUpdater::State::ReadyToInstall)
+      m_updateInstallFlow.Begin(status.release.tagName, status.pendingInstallMode, now);
+
+   if (!m_updateInstallFlow.IsActive())
+      return;
+
+   m_updateInstallFlow.Observe(VPX::UpdateInstall::Observation::FromStatus(status), now);
+   if (m_updateInstallFlow.ShouldLaunchInstaller(now))
+   {
+      g_settingsService.GetAppSettings().Save();
+      std::string error;
+      const bool launched = updater.LaunchDownloadedInstaller(error);
+      m_updateInstallFlow.OnLaunchAttempt(launched, error, GetUpdateFlowTimeS());
+      if (launched)
+         m_player->SetCloseState(Player::CloseState::CS_CLOSE_APP);
+      else
+         PLOGE << "Update installer launch failed: " << error;
+   }
+}
+
+double LiveUI::GetUpdateFlowTimeS() { return static_cast<double>(SDL_GetTicks()) / 1000.0; }
+
+bool LiveUI::IsUpdateInstallBlockingInput() const { return m_updateInstallFlow.ShouldBlockUnderlyingInput(GetUpdateFlowTimeS()); }
+
+bool LiveUI::BeginUpdateInstall(VPX::GitHubUpdater::InstallMode mode)
+{
+   auto& updater = VPX::GitHubUpdater::GetInstance();
+   const double now = GetUpdateFlowTimeS();
+   const auto status = updater.GetStatus();
+   if (!m_updateInstallFlow.Begin(status.release.tagName, mode, now))
+      return false; // Already installing: ignore duplicate Install triggers
+   m_updatePromptFocusIndex = 0;
+   updater.DismissStartupPrompt();
+   updater.StartDownloadAsync(mode == VPX::GitHubUpdater::InstallMode::Wizard ? VPX::GitHubUpdater::InstallMode::Wizard : VPX::GitHubUpdater::InstallMode::SilentRelaunch);
+   m_updateInstallFlow.Observe(VPX::UpdateInstall::Observation::FromStatus(updater.GetStatus()), now);
+   return true;
+}
+
+void LiveUI::OnUpdateInstallOverlayInput(VPX::UpdateInstall::OverlayInput input)
+{
+   ExecuteUpdateOverlayCommand(VPX::UpdateInstall::MapOverlayInput(m_updateInstallFlow.GetStage(), input));
+}
+
+void LiveUI::ExecuteUpdateOverlayCommand(VPX::UpdateInstall::OverlayCommand command)
+{
+   using VPX::UpdateInstall::OverlayButton;
+   using VPX::UpdateInstall::OverlayCommand;
+   auto& updater = VPX::GitHubUpdater::GetInstance();
+   const double now = GetUpdateFlowTimeS();
+   std::optional<OverlayButton> pressed;
+   switch (command)
+   {
+   case OverlayCommand::None: return;
+   case OverlayCommand::SelectRetry: m_updateInstallFlow.Select(OverlayButton::Retry); return;
+   case OverlayCommand::SelectClose: m_updateInstallFlow.Select(OverlayButton::Close); return;
+   case OverlayCommand::Dismiss: pressed = OverlayButton::Close; break;
+   case OverlayCommand::Activate: pressed = m_updateInstallFlow.Activate(); break;
+   }
+   if (!pressed.has_value())
+      return;
+   if (*pressed == OverlayButton::Retry)
+   {
+      const auto retry = m_updateInstallFlow.Retry(VPX::UpdateInstall::Observation::FromStatus(updater.GetStatus()), now);
+      if (retry == VPX::UpdateInstall::RetryAction::RestartDownload)
+      {
+         updater.StartDownloadAsync(m_updateInstallFlow.GetInstallMode());
+         m_updateInstallFlow.Observe(VPX::UpdateInstall::Observation::FromStatus(updater.GetStatus()), now);
+      }
+   }
+   else if (m_updateInstallFlow.Dismiss(now))
+   {
+      // Back to "Update available" so the Updates page offers Install again
+      updater.ReturnToUpdateAvailable();
+      m_inGameUI.RequestRebuildAll();
+   }
+}
+
+void LiveUI::RenderUpdateInstallOverlay()
+{
+   using VPX::UpdateInstall::BuildOverlayView;
+   using VPX::UpdateInstall::IndeterminateSegmentStart;
+   using VPX::UpdateInstall::MapOverlayInput;
+   using VPX::UpdateInstall::OverlayButton;
+   using VPX::UpdateInstall::OverlayCommand;
+   using VPX::UpdateInstall::OverlayInput;
+   using VPX::UpdateInstall::OverlayView;
+   using VPX::UpdateInstall::SpinnerAngle;
+   if (!m_updateInstallFlow.IsActive())
+      return;
+   const OverlayView view = BuildOverlayView(m_updateInstallFlow);
+   const ImGuiIO& io = ImGui::GetIO();
+   const ImVec2 size = io.DisplaySize;
+   if (size.x <= 0.f || size.y <= 0.f)
+      return;
+   const double now = GetUpdateFlowTimeS();
+
+   // Full-screen modal window, forced on top and focused every frame so nothing below can be clicked or navigated
+   ImGui::SetNextWindowPos(ImVec2(0.f, 0.f), ImGuiCond_Always);
+   ImGui::SetNextWindowSize(size, ImGuiCond_Always);
+   ImGui::SetNextWindowFocus();
+   const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove
+      | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoNav;
+   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.f, 0.f));
+   ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.f);
+   if (ImGui::Begin("##VPXUpdateInstallOverlay", nullptr, flags))
+   {
+      ImDrawList* const dl = ImGui::GetWindowDrawList();
+      ImFont* const font = ImGui::GetFont();
+      const ImU32 textCol = IM_COL32(240, 240, 245, 255);
+      const ImU32 dimCol = IM_COL32(170, 172, 182, 255);
+      const ImU32 accentCol = view.isError ? IM_COL32(235, 87, 87, 255) : IM_COL32(64, 156, 255, 255);
+
+      // Dim everything below (the settings page stays faintly visible so the user knows where they are)
+      dl->AddRectFilled(ImVec2(0.f, 0.f), size, IM_COL32(0, 0, 0, 215));
+
+      const float unit = std::min(size.x, size.y);
+      const float titleSize = unit * 0.05f;
+      const float bodySize = unit * 0.03f;
+      const float smallSize = unit * 0.022f;
+      const float panelW = std::min(size.x * 0.92f, std::max(unit * 1.1f, size.x * 0.5f));
+      const float pad = bodySize * 1.2f;
+      const float innerW = panelW - 2.f * pad;
+      const float barH = bodySize * 0.9f;
+      const float btnH = bodySize * 2.2f;
+      const float gap = bodySize * 0.6f;
+      const ImVec2 messageSize = font->CalcTextSizeA(bodySize * 0.85f, FLT_MAX, innerW, view.message.c_str());
+      const ImVec2 hintSize = font->CalcTextSizeA(smallSize, FLT_MAX, innerW, view.hint.c_str());
+
+      float panelH = pad + titleSize * 1.15f + bodySize * 1.2f + gap + bodySize * 1.3f + gap;
+      if (view.showProgressBar)
+         panelH += barH + gap + smallSize * 1.3f + gap;
+      panelH += messageSize.y + gap;
+      if (view.showButtons)
+         panelH += btnH + gap;
+      panelH += hintSize.y + pad;
+
+      const ImVec2 pMin((size.x - panelW) * 0.5f, std::max(0.f, (size.y - panelH) * 0.5f));
+      const ImVec2 pMax(pMin.x + panelW, pMin.y + panelH);
+      const float rounding = bodySize * 0.5f;
+      dl->AddRectFilled(pMin, pMax, IM_COL32(24, 26, 34, 245), rounding);
+      dl->AddRect(pMin, pMax, accentCol, rounding, std::max(2.f, unit * 0.003f));
+
+      const auto centered = [&](const std::string& text, float fontSize, float y, ImU32 col)
+      {
+         const ImVec2 ts = font->CalcTextSizeA(fontSize, FLT_MAX, 0.f, text.c_str());
+         dl->AddText(font, fontSize, ImVec2(pMin.x + (panelW - ts.x) * 0.5f, y), col, text.c_str());
+      };
+
+      float y = pMin.y + pad;
+      centered(view.title, titleSize, y, textCol);
+      y += titleSize * 1.15f;
+      centered(view.subtitle, bodySize, y, dimCol);
+      y += bodySize * 1.2f + gap;
+
+      // Stage label, with a spinner in front of it while busy
+      {
+         const ImVec2 ts = font->CalcTextSizeA(bodySize, FLT_MAX, 0.f, view.stageLabel.c_str());
+         const float spinnerR = bodySize * 0.45f;
+         const float spinnerW = view.showSpinner ? spinnerR * 2.f + bodySize * 0.5f : 0.f;
+         const float x = pMin.x + (panelW - ts.x - spinnerW) * 0.5f;
+         if (view.showSpinner)
+         {
+            const float a0 = SpinnerAngle(now);
+            const ImVec2 c(x + spinnerR, y + bodySize * 0.55f);
+            dl->AddCircle(c, spinnerR, IM_COL32(255, 255, 255, 40), 32, spinnerR * 0.3f);
+            dl->PathArcTo(c, spinnerR, a0, a0 + 4.2f, 32);
+            dl->PathStroke(accentCol, spinnerR * 0.3f);
+         }
+         dl->AddText(font, bodySize, ImVec2(x + spinnerW, y), view.isError ? accentCol : textCol, view.stageLabel.c_str());
+         y += bodySize * 1.3f + gap;
+      }
+
+      if (view.showProgressBar)
+      {
+         const ImVec2 bMin(pMin.x + pad, y);
+         const ImVec2 bMax(pMax.x - pad, y + barH);
+         dl->AddRectFilled(bMin, bMax, IM_COL32(255, 255, 255, 30), barH * 0.5f);
+         if (view.progress.indeterminate)
+         {
+            constexpr float segment = 0.3f;
+            const float start = IndeterminateSegmentStart(now, segment);
+            const float x0 = std::clamp(start, 0.f, 1.f);
+            const float x1 = std::clamp(start + segment, 0.f, 1.f);
+            if (x1 > x0)
+               dl->AddRectFilled(ImVec2(bMin.x + innerW * x0, bMin.y), ImVec2(bMin.x + innerW * x1, bMax.y), accentCol, barH * 0.5f);
+         }
+         else if (view.progress.fraction > 0.f)
+         {
+            dl->AddRectFilled(bMin, ImVec2(bMin.x + innerW * view.progress.fraction, bMax.y), accentCol, barH * 0.5f);
+         }
+         y += barH + gap;
+         // Size on the left, percentage on the right
+         dl->AddText(font, smallSize, ImVec2(bMin.x, y), dimCol, view.progressText.c_str());
+         if (!view.percentText.empty())
+         {
+            const ImVec2 ps = font->CalcTextSizeA(smallSize, FLT_MAX, 0.f, view.percentText.c_str());
+            dl->AddText(font, smallSize, ImVec2(bMax.x - ps.x, y), textCol, view.percentText.c_str());
+         }
+         y += smallSize * 1.3f + gap;
+      }
+
+      dl->AddText(font, bodySize * 0.85f, ImVec2(pMin.x + pad, y), view.isError ? textCol : IM_COL32(255, 214, 102, 255), view.message.c_str(), nullptr, innerW);
+      y += messageSize.y + gap;
+
+      if (view.showButtons)
+      {
+         const float btnW = (innerW - gap) * 0.5f;
+         const auto button = [&](const char* id, const char* label, OverlayButton which, float x)
+         {
+            const ImVec2 bMin(x, y);
+            const ImVec2 bMax(x + btnW, y + btnH);
+            ImGui::SetCursorScreenPos(bMin);
+            const bool clicked = ImGui::InvisibleButton(id, ImVec2(btnW, btnH));
+            if (ImGui::IsItemHovered() && (io.MouseDelta.x != 0.f || io.MouseDelta.y != 0.f))
+               m_updateInstallFlow.Select(which);
+            const bool selected = m_updateInstallFlow.GetSelectedButton() == which;
+            dl->AddRectFilled(bMin, bMax, selected ? accentCol : IM_COL32(60, 63, 75, 255), rounding);
+            if (selected)
+               dl->AddRect(bMin, bMax, IM_COL32(255, 255, 255, 230), rounding, std::max(2.f, unit * 0.003f));
+            const ImVec2 ts = font->CalcTextSizeA(bodySize, FLT_MAX, 0.f, label);
+            dl->AddText(font, bodySize, ImVec2(bMin.x + (btnW - ts.x) * 0.5f, bMin.y + (btnH - ts.y) * 0.5f), textCol, label);
+            return clicked;
+         };
+         const bool retryClicked = button("##UpdateRetry", "Retry", OverlayButton::Retry, pMin.x + pad);
+         const bool closeClicked = button("##UpdateClose", "Close", OverlayButton::Close, pMin.x + pad + btnW + gap);
+         y += btnH + gap;
+
+         // Keyboard: arrows select, Tab toggles, Enter/Space confirm, Escape closes
+         OverlayCommand command = OverlayCommand::None;
+         if (retryClicked)
+         {
+            m_updateInstallFlow.Select(OverlayButton::Retry);
+            command = OverlayCommand::Activate;
+         }
+         else if (closeClicked)
+         {
+            m_updateInstallFlow.Select(OverlayButton::Close);
+            command = OverlayCommand::Activate;
+         }
+         else if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow, false) || ImGui::IsKeyPressed(ImGuiKey_UpArrow, false))
+            command = MapOverlayInput(m_updateInstallFlow.GetStage(), OverlayInput::Left);
+         else if (ImGui::IsKeyPressed(ImGuiKey_RightArrow, false) || ImGui::IsKeyPressed(ImGuiKey_DownArrow, false))
+            command = MapOverlayInput(m_updateInstallFlow.GetStage(), OverlayInput::Right);
+         else if (ImGui::IsKeyPressed(ImGuiKey_Tab, false))
+            command = m_updateInstallFlow.GetSelectedButton() == OverlayButton::Retry ? OverlayCommand::SelectClose : OverlayCommand::SelectRetry;
+         else if (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false) || ImGui::IsKeyPressed(ImGuiKey_Space, false))
+            command = OverlayCommand::Activate;
+         else if (ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+            command = OverlayCommand::Dismiss;
+         ExecuteUpdateOverlayCommand(command);
+      }
+
+      dl->AddText(font, smallSize, ImVec2(pMin.x + (panelW - hintSize.x) * 0.5f, y), dimCol, view.hint.c_str(), nullptr, innerW);
+   }
+   ImGui::End();
+   ImGui::PopStyleVar(2);
+}
+
 void LiveUI::UpdateAutoUpdaterUI()
 {
    m_updatePromptOpen = false;
@@ -1219,23 +1485,15 @@ void LiveUI::UpdateAutoUpdaterUI()
 
    updater.MaybeStartAutoCheck(appSettings.GetGlobal_CheckUpdatesOnStartup(), skippedVersion, IsUnattendedMode());
 
-   const auto status = updater.GetStatus();
-   if (status.state == VPX::GitHubUpdater::State::ReadyToInstall && !m_inGameUI.IsOpened("settings/updates"s))
+   // Blocking install screen: drawn last (on top of settings pages and the update prompt), owns all input while shown
+   ProcessUpdateInstallFlow();
+   if (m_updateInstallFlow.IsActive())
    {
-      appSettings.Save();
-      std::string error;
-      if (updater.LaunchDownloadedInstaller(error))
-      {
-         PushNotification("Launching update installer..."s, 3000, 0, false);
-         m_player->SetCloseState(Player::CloseState::CS_CLOSE_APP);
-      }
-      else
-      {
-         PushNotification("Failed to launch installer: " + error, 6000, 0, true);
-      }
+      RenderUpdateInstallOverlay();
       return;
    }
 
+   const auto status = updater.GetStatus();
    if (!updater.HasPendingStartupPrompt(skippedVersion))
       return;
 
@@ -1296,6 +1554,7 @@ void LiveUI::UpdateAutoUpdaterUI()
          return clicked || (focused && activateFocused);
       };
 
+      bool installStarted = false;
       if (promptButton("Install Update", 0))
       {
          updater.DismissStartupPrompt();
@@ -1303,9 +1562,9 @@ void LiveUI::UpdateAutoUpdaterUI()
          OpenInGameUI("settings/updates"s);
          const int mode = appSettings.GetGlobal_UpdateInstallMode();
          if (mode == static_cast<int>(VPX::GitHubUpdater::InstallMode::SilentRelaunch))
-            updater.StartDownloadAsync(VPX::GitHubUpdater::InstallMode::SilentRelaunch);
+            installStarted = BeginUpdateInstall(VPX::GitHubUpdater::InstallMode::SilentRelaunch);
          else if (mode == static_cast<int>(VPX::GitHubUpdater::InstallMode::Wizard))
-            updater.StartDownloadAsync(VPX::GitHubUpdater::InstallMode::Wizard);
+            installStarted = BeginUpdateInstall(VPX::GitHubUpdater::InstallMode::Wizard);
          else
             m_inGameUI.OpenUpdateInstallModePrompt(tag);
       }
@@ -1331,8 +1590,14 @@ void LiveUI::UpdateAutoUpdaterUI()
          updater.DismissStartupPrompt();
          m_updatePromptFocusIndex = 0;
       }
+      if (installStarted)
+         m_updatePromptOpen = false;
    }
    ImGui::End();
+
+   // Install confirmed from the prompt: show the blocking install screen on this very frame
+   if (m_updateInstallFlow.IsActive())
+      RenderUpdateInstallOverlay();
 }
 
 void LiveUI::BuildOverlayUI()

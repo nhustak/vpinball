@@ -610,6 +610,8 @@ set(VPX_SOURCES
    src/utils/ForkVersionDisplay.h
    src/utils/GitHubUpdater.cpp
    src/utils/GitHubUpdater.h
+   src/utils/UpdateInstallFlow.cpp
+   src/utils/UpdateInstallFlow.h
    src/utils/PackInventory.cpp
    src/utils/PackInventory.h
    src/utils/SingleInstanceGuard.cpp

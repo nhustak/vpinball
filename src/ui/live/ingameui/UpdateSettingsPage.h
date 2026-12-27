@@ -22,7 +22,6 @@ private:
    void BuildPage() override;
 
    uint64_t m_displayedRevision = 0;
-   bool m_installerLaunched = false;
 };
 
 class UpdateInstallModePage final : public InGameUIPage

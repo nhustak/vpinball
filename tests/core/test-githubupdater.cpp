@@ -180,3 +180,54 @@ TEST_CASE("GitHubUpdater release JSON parsing")
    CHECK_FALSE(GitHubUpdater::ParseReleaseJson("{not valid json", badInfo, error));
    CHECK_FALSE(GitHubUpdater::ParseReleaseJson("{}", badInfo, error));
 }
+
+TEST_CASE("GitHubUpdater install screen support: download phase and ReturnToUpdateAvailable")
+{
+   GitHubUpdater::StatusSnapshot defaults;
+   CHECK(defaults.downloadPhase == GitHubUpdater::DownloadPhase::None);
+   CHECK(static_cast<int>(GitHubUpdater::DownloadPhase::None) == 0);
+   CHECK(static_cast<int>(GitHubUpdater::DownloadPhase::Checksums) == 1);
+   CHECK(static_cast<int>(GitHubUpdater::DownloadPhase::Installer) == 2);
+
+   auto& updater = GitHubUpdater::GetInstance();
+   const auto initial = updater.GetStatus();
+   REQUIRE(initial.state != GitHubUpdater::State::Checking);
+   REQUIRE(initial.state != GitHubUpdater::State::Downloading);
+   REQUIRE(initial.state != GitHubUpdater::State::Verifying);
+   REQUIRE(initial.release.installerAsset.downloadUrl.empty());
+
+   SUBCASE("ReturnToUpdateAvailable is a no-op outside Error / ReadyToInstall")
+   {
+      if (initial.state != GitHubUpdater::State::Error && initial.state != GitHubUpdater::State::ReadyToInstall)
+      {
+         const uint64_t rev = updater.GetStateRevision();
+         updater.ReturnToUpdateAvailable();
+         CHECK(updater.GetStateRevision() == rev);
+         CHECK(updater.GetStatus().state == initial.state);
+      }
+   }
+
+   SUBCASE("A failed install start (no installable release) goes to Error, then back to Idle with everything cleared")
+   {
+      updater.StartDownloadAsync(GitHubUpdater::InstallMode::SilentRelaunch);
+      const auto failed = updater.GetStatus();
+      CHECK(failed.state == GitHubUpdater::State::Error);
+      CHECK_FALSE(failed.errorMessage.empty());
+      CHECK(failed.downloadPhase == GitHubUpdater::DownloadPhase::None);
+
+      const uint64_t rev = updater.GetStateRevision();
+      updater.ReturnToUpdateAvailable();
+      const auto recovered = updater.GetStatus();
+      CHECK(recovered.state == GitHubUpdater::State::Idle); // no release known: nothing to offer
+      CHECK(recovered.errorMessage.empty());
+      CHECK(recovered.downloadedInstallerPath.empty());
+      CHECK(recovered.downloadPhase == GitHubUpdater::DownloadPhase::None);
+      CHECK(recovered.bytesDownloaded == 0);
+      CHECK(updater.GetStateRevision() > rev);
+
+      // Calling it again is harmless
+      const uint64_t rev2 = updater.GetStateRevision();
+      updater.ReturnToUpdateAvailable();
+      CHECK(updater.GetStateRevision() == rev2);
+   }
+}

@@ -70,25 +70,7 @@ void UpdateSettingsPage::Update(float elapsedS)
    if (rev != m_displayedRevision)
       RequestRebuild();
 
-   const auto status = updater.GetStatus();
-   if (status.state == VPX::GitHubUpdater::State::ReadyToInstall && !m_installerLaunched)
-   {
-      m_installerLaunched = true;
-      g_settingsService.GetAppSettings().Save();
-      std::string error;
-      if (updater.LaunchDownloadedInstaller(error))
-      {
-         m_player->m_liveUI->PushNotification("Launching update installer..."s, 3000, 0, false);
-         m_player->SetCloseState(Player::CloseState::CS_CLOSE_APP);
-      }
-      else
-      {
-         m_installerLaunched = false;
-         m_player->m_liveUI->PushNotification("Failed to launch installer: " + error, 6000, 0, true);
-         RequestRebuild();
-      }
-   }
-
+   // Launching the verified installer is owned by LiveUI's blocking install screen (see LiveUI::UpdateAutoUpdaterUI)
    InGameUIPage::Update(elapsedS);
 }
 
@@ -102,14 +84,13 @@ void UpdateSettingsPage::TriggerInstall()
    const int mode = g_settingsService.GetActiveSettings().GetGlobal_UpdateInstallMode();
    if (mode == static_cast<int>(VPX::GitHubUpdater::InstallMode::SilentRelaunch))
    {
-      m_installerLaunched = false;
-      updater.StartDownloadAsync(VPX::GitHubUpdater::InstallMode::SilentRelaunch);
+      // Immediately switches to the full-screen blocking install screen (same frame)
+      m_player->m_liveUI->BeginUpdateInstall(VPX::GitHubUpdater::InstallMode::SilentRelaunch);
       RequestRebuild();
    }
    else if (mode == static_cast<int>(VPX::GitHubUpdater::InstallMode::Wizard))
    {
-      m_installerLaunched = false;
-      updater.StartDownloadAsync(VPX::GitHubUpdater::InstallMode::Wizard);
+      m_player->m_liveUI->BeginUpdateInstall(VPX::GitHubUpdater::InstallMode::Wizard);
       RequestRebuild();
    }
    else
@@ -151,21 +132,13 @@ void UpdateSettingsPage::BuildPage()
       AddItem(std::make_unique<InGameUIItem>("Check for Updates Now"s, "Query GitHub Releases for the latest nhustak/vpinball release."s,
          [this]()
          {
-            m_installerLaunched = false;
             VPX::GitHubUpdater::GetInstance().CheckForUpdatesAsync(true);
             RequestRebuild();
          }));
    }
 
-   if (status.state == VPX::GitHubUpdater::State::Downloading || status.state == VPX::GitHubUpdater::State::Verifying)
-   {
-      AddItem(std::make_unique<InGameUIItem>("Cancel"s, "Cancel the active download or verification."s,
-         [this]()
-         {
-            VPX::GitHubUpdater::GetInstance().CancelOperation();
-            RequestRebuild();
-         }));
-   }
+   // No Cancel item while downloading/verifying: the install runs behind LiveUI's blocking install screen,
+   // which locks input so the update cannot be cancelled or interrupted by an accidental button press.
 
    const bool canInstall = status.state == VPX::GitHubUpdater::State::UpdateAvailable
       && !status.release.tagName.empty()
@@ -284,8 +257,9 @@ void UpdateInstallModePage::ConfirmMode(int modeValue)
    }
 
    const auto installMode = static_cast<VPX::GitHubUpdater::InstallMode>(modeValue);
-   VPX::GitHubUpdater::GetInstance().StartDownloadAsync(installMode);
    m_player->m_liveUI->m_inGameUI.NavigateBack();
+   // Immediately switches to the full-screen blocking install screen (same frame)
+   m_player->m_liveUI->BeginUpdateInstall(installMode);
 }
 
 void UpdateInstallModePage::BuildPage()

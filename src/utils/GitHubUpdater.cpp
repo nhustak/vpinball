@@ -328,6 +328,7 @@ void GitHubUpdater::BumpRevision()
 void GitHubUpdater::SetErrorLocked(const std::string& message)
 {
    m_state = State::Error;
+   m_downloadPhase.store(static_cast<int>(DownloadPhase::None), std::memory_order_release);
    m_errorMessage = message;
    BumpRevision();
 }
@@ -682,6 +683,7 @@ void GitHubUpdater::StartDownloadAsync(InstallMode installMode)
       m_downloadedInstallerPath.clear();
       m_bytesDownloaded.store(0, std::memory_order_release);
       m_totalBytes.store(releaseCopy.installerAsset.size, std::memory_order_release);
+      m_downloadPhase.store(static_cast<int>(DownloadPhase::Checksums), std::memory_order_release);
       m_cancelRequested.store(false, std::memory_order_release);
       BumpRevision();
    }
@@ -800,6 +802,20 @@ void GitHubUpdater::DismissStartupPrompt()
    BumpRevision();
 }
 
+void GitHubUpdater::ReturnToUpdateAvailable()
+{
+   std::lock_guard<std::mutex> lock(m_mutex);
+   if (m_state != State::Error && m_state != State::ReadyToInstall)
+      return;
+   const bool hasInstallableRelease = !m_release.tagName.empty() && !m_release.installerAsset.downloadUrl.empty();
+   m_state = hasInstallableRelease ? State::UpdateAvailable : State::Idle;
+   m_errorMessage.clear();
+   m_downloadedInstallerPath.clear();
+   m_downloadPhase.store(static_cast<int>(DownloadPhase::None), std::memory_order_release);
+   m_bytesDownloaded.store(0, std::memory_order_release);
+   BumpRevision();
+}
+
 GitHubUpdater::StatusSnapshot GitHubUpdater::GetStatus() const
 {
    std::lock_guard<std::mutex> lock(m_mutex);
@@ -817,6 +833,7 @@ GitHubUpdater::StatusSnapshot GitHubUpdater::GetStatus() const
    snap.pendingInstallMode = m_pendingInstallMode;
    snap.bytesDownloaded = m_bytesDownloaded.load(std::memory_order_acquire);
    snap.totalBytes = m_totalBytes.load(std::memory_order_acquire);
+   snap.downloadPhase = static_cast<DownloadPhase>(m_downloadPhase.load(std::memory_order_acquire));
    snap.revision = m_revision.load(std::memory_order_acquire);
    return snap;
 }
@@ -1199,6 +1216,11 @@ void GitHubUpdater::RunDownloadWorker(ReleaseInfo release, InstallMode installMo
    }
 
    // 2. Download Setup.exe to a .part file
+   {
+      std::lock_guard<std::mutex> lock(m_mutex);
+      m_downloadPhase.store(static_cast<int>(DownloadPhase::Installer), std::memory_order_release);
+      BumpRevision();
+   }
    const std::filesystem::path finalPath = updateDir / release.installerAsset.name;
    const std::filesystem::path partPath = updateDir / (release.installerAsset.name + ".part");
    std::filesystem::remove(partPath, ec);
@@ -1272,6 +1294,7 @@ void GitHubUpdater::RunDownloadWorker(ReleaseInfo release, InstallMode installMo
    std::lock_guard<std::mutex> lock(m_mutex);
    m_downloadedInstallerPath = finalPath;
    m_pendingInstallMode = installMode;
+   m_downloadPhase.store(static_cast<int>(DownloadPhase::None), std::memory_order_release);
    m_state = State::ReadyToInstall;
    m_errorMessage.clear();
    BumpRevision();
