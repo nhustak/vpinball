@@ -35,6 +35,14 @@ public:
       Error
    };
 
+   // Which file the download worker is currently fetching (reported to the install progress screen)
+   enum class DownloadPhase : int
+   {
+      None = 0,
+      Checksums = 1,
+      Installer = 2
+   };
+
    struct ForkVersion
    {
       int major = 0;
@@ -74,6 +82,7 @@ public:
       InstallMode pendingInstallMode = InstallMode::Ask;
       uint64_t bytesDownloaded = 0;
       uint64_t totalBytes = 0;
+      DownloadPhase downloadPhase = DownloadPhase::None;
       uint64_t revision = 0;
    };
 
@@ -98,6 +107,9 @@ public:
    void StartDownloadAsync(InstallMode installMode);
    void CancelOperation();
    bool LaunchDownloadedInstaller(std::string& outError);
+   // Leaves a failed / abandoned install (Error or ReadyToInstall) and goes back to UpdateAvailable
+   // (or Idle when no installable release is known) so the Updates page offers Install again.
+   void ReturnToUpdateAvailable();
 
    bool HasPendingStartupPrompt(const std::string& skippedVersion) const;
    void DismissStartupPrompt();
@@ -138,6 +150,7 @@ private:
 
    std::atomic<uint64_t> m_bytesDownloaded { 0 };
    std::atomic<uint64_t> m_totalBytes { 0 };
+   std::atomic<int> m_downloadPhase { static_cast<int>(DownloadPhase::None) };
    std::atomic<uint64_t> m_revision { 1 };
    std::atomic<bool> m_cancelRequested { false };
 

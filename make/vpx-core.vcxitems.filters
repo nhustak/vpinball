@@ -1266,6 +1266,9 @@
     <ClCompile Include="$(SolutionDir)/../../src/utils/GitHubUpdater.cpp">
       <Filter>utils</Filter>
     </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../src/utils/UpdateInstallFlow.cpp">
+      <Filter>utils</Filter>
+    </ClCompile>
     <ClCompile Include="$(SolutionDir)/../../src/utils/SingleInstanceGuard.cpp">
       <Filter>utils</Filter>
     </ClCompile>
@@ -2646,6 +2649,9 @@
       <Filter>utils</Filter>
     </ClInclude>
     <ClInclude Include="$(SolutionDir)/../../src/utils/GitHubUpdater.h">
+      <Filter>utils</Filter>
+    </ClInclude>
+    <ClInclude Include="$(SolutionDir)/../../src/utils/UpdateInstallFlow.h">
       <Filter>utils</Filter>
     </ClInclude>
     <ClInclude Include="$(SolutionDir)/../../src/utils/Logger.h">

@@ -17,6 +17,7 @@
 #include "PlumbOverlay.h"
 #include "BallControl.h"
 #include "DebuggerUI.h"
+#include "utils/UpdateInstallFlow.h"
 
 struct UIListGeometry;
 class Sampler;
@@ -71,7 +72,18 @@ public:
    void OpenInGameUI(const string &page = ""s);
    bool IsInGameUIOpened() const { return m_inGameUI.IsOpened(); }
    bool IsInGameUISessionActive() const { return m_inGameUI.IsUISessionActive(); }
-   bool IsUpdatePromptOpen() const { return m_updatePromptOpen; }
+   // The startup update prompt or the blocking update install screen owns input (gameplay and frontend input are gated)
+   bool IsUpdatePromptOpen() const { return m_updatePromptOpen || IsUpdateInstallBlockingInput(); }
+
+   // Auto-updater install flow: switches to a full-screen blocking progress screen on the very first frame,
+   // downloads/verifies the installer, launches it, or shows a Retry / Close failure screen.
+   // Returns false when an install screen is already shown (duplicate Install guard).
+   bool BeginUpdateInstall(VPX::GitHubUpdater::InstallMode mode);
+   bool IsUpdateInstallOverlayActive() const { return m_updateInstallFlow.IsActive(); }
+   // True while the install screen is shown and for a short guard delay after it closes: every other UI must ignore input
+   bool IsUpdateInstallBlockingInput() const;
+   // Cabinet / keyboard actions routed by InputManager while the install screen is shown
+   void OnUpdateInstallOverlayInput(VPX::UpdateInstall::OverlayInput input);
    bool IsGameplayInputSuspended() const { return m_inGameUI.IsGameplayInputSuspended(); }
 
    void ToggleFPS() { m_perfUI.NextPerfMode(); }
@@ -143,6 +155,10 @@ private:
    void BuildMainUI(const int width, const int height);
    void BuildOverlayUI();
    void UpdateAutoUpdaterUI();
+   void ProcessUpdateInstallFlow();
+   void RenderUpdateInstallOverlay();
+   void ExecuteUpdateOverlayCommand(VPX::UpdateInstall::OverlayCommand command);
+   static double GetUpdateFlowTimeS();
    // Per command list CPU snapshots of a layer's UI geometry. Each layer owns its pool: the two
    // layers are recorded into the same pass and must not overwrite each other's in-flight snapshots
    struct UIGeometryPool
@@ -208,6 +224,7 @@ private:
    bool m_updateToastShown = false;
    bool m_updatePromptOpen = false;
    int m_updatePromptFocusIndex = 0;
+   VPX::UpdateInstall::InstallFlow m_updateInstallFlow;
 
    // MarkDown support
    ImGuiID markdown_start_id;

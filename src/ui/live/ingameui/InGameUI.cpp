@@ -292,7 +292,11 @@ void InGameUI::Update()
          m_player->SetPlayState(true);
       }
 
-      HandlePageInput(elapsed);
+      // The blocking auto-updater install screen owns every input: never let a key/button reach the page below it
+      if (m_player->m_liveUI->IsUpdateInstallBlockingInput())
+         SuppressKeyLatches();
+      else
+         HandlePageInput(elapsed);
    }
 
    // Copy list as it may be modified when the page is updated (for example when a navigation event is triggered)

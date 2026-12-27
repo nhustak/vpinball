@@ -1199,6 +1199,9 @@
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="$(SolutionDir)/../../src/utils/GitHubUpdater.cpp" />
+    <ClCompile Include="$(SolutionDir)/../../src/utils/UpdateInstallFlow.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="$(SolutionDir)/../../src/utils/JSONSerializer.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/utils/Logger.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/utils/lzwreader.cpp" />
@@ -2273,6 +2276,7 @@
     <ClInclude Include="$(SolutionDir)/../../src/utils/fileio.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/ForkVersionDisplay.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/GitHubUpdater.h" />
+    <ClInclude Include="$(SolutionDir)/../../src/utils/UpdateInstallFlow.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/hash.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/JSONSerializer.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/Logger.h" />

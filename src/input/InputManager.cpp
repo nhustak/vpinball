@@ -1687,6 +1687,34 @@ bool InputManager::OnInputActionStateChanged(InputAction* action)
 {
    SyncUiGateState();
    const unsigned int id = action->GetActionId();
+
+   // Blocking auto-updater install screen: every button press is swallowed (no flipper, exit, start, navigation,
+   // or duplicate Install) so nothing can interrupt the update. On its failure screen, presses only drive Retry / Close.
+   // Releases still flow normally so held keys/buttons are not left stuck.
+   if (action->IsPressed() && m_player != nullptr && m_player->m_liveUI != nullptr && m_player->m_liveUI->IsUpdateInstallBlockingInput())
+   {
+      using VPX::UpdateInstall::OverlayInput;
+      OverlayInput input = OverlayInput::Other;
+      if (id == m_leftFlipperActionId || id == m_stagedLeftFlipperActionId || id == m_leftMagnaActionId)
+         input = OverlayInput::LeftFlipper;
+      else if (id == m_rightFlipperActionId || id == m_stagedRightFlipperActionId || id == m_rightMagnaActionId)
+         input = OverlayInput::RightFlipper;
+      else if (id == m_uiUpActionId)
+         input = OverlayInput::Up;
+      else if (id == m_uiDownActionId)
+         input = OverlayInput::Down;
+      else if (id == m_uiLeftActionId)
+         input = OverlayInput::Left;
+      else if (id == m_uiRightActionId)
+         input = OverlayInput::Right;
+      else if (id == m_startActionId || id == m_launchBallActionId)
+         input = OverlayInput::Activate;
+      else if (id == m_exitGameActionId)
+         input = OverlayInput::Back;
+      if (m_player->m_liveUI->IsUpdateInstallOverlayActive())
+         m_player->m_liveUI->OnUpdateInstallOverlayInput(input);
+      return false;
+   }
    const bool forwardGameplay = m_uiGateTracker.OnActionEvent(id, action->IsPressed(), GetUiGateState());
    if (id < m_actionForwardToGameplay.size())
       m_actionForwardToGameplay[id] = forwardGameplay ? 1 : 0;
