@@ -1,6 +1,6 @@
 // license:GPLv3+
 
-// Regression tests for the merges of upstream vpinball/vpinball master (60138bc76, e1e5aeae, 095a1844) into this fork.
+// Regression tests for the merges of upstream vpinball/vpinball master (60138bc76, e1e5aeae, 095a1844, 8e216d8c) into this fork.
 //
 // Upstream 60138bc76 changed WinEditor::ApplyWindowTitle() to redraw only the non-client caption, while this
 // fork builds the editor title from the table file name and the fork version. The merge has to keep both.
@@ -15,8 +15,12 @@
    #include <algorithm>
    #include <cmath>
    #include <cstdint>
+   #include <functional>
+   #include <string>
    #include <vector>
+   using std::string;
    using std::vector;
+   struct RECT { long left, top, right, bottom; };
    using std::min;
    using std::max;
    #ifndef __forceinline
@@ -36,15 +40,18 @@
    #include "math/MeshUtils.h"
 #endif
 
+#include "input/TouchRegions.h"
 #include "utils/ForkVersionDisplay.h"
 
 #include "doctest.h"
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace
@@ -353,7 +360,7 @@ TEST_CASE("Upstream merge 60138bc76: MediaPlayer throttles decoder errors and ha
 TEST_CASE("Upstream merge 60138bc76: PinMAME update and warning fix came in")
 {
    const std::string config = ReadRepoFile("platforms/config.sh");
-   CHECK(config.find("PINMAME_SHA=ffbbda9950f9bfbc2e37e7113c93526a67e8fc80") != std::string::npos); // bumped again by upstream 9d16f007
+   CHECK(config.find("PINMAME_SHA=f8e491dfc574fb4c13facf0fc5ac1f6938db44c2") != std::string::npos); // bumped again by upstream 9d16f007, then f645845d
    CHECK(config.find("PINMAME_SHA=9ea4a9964761fc6f731044c95b551c6ac06e1c7a") == std::string::npos);
 
    const std::string capture = ReadRepoFile("src/core/CaptureSpec.cpp");
@@ -455,7 +462,7 @@ TEST_CASE("Upstream merge e1e5aeae: LiveUI debug leftovers are removed and fork 
       CHECK(cpp.find("VPX::GitHubUpdater::GetInstance()") != std::string::npos);
       CHECK(CountOccurrences(cpp, "UpdateAutoUpdaterUI()") >= 2);
       CHECK(header.find("void UpdateAutoUpdaterUI();") != std::string::npos);
-      CHECK(header.find("bool IsUpdatePromptOpen() const { return m_updatePromptOpen; }") != std::string::npos);
+      CHECK(header.find("bool IsUpdatePromptOpen() const { return m_updatePromptOpen || IsUpdateInstallBlockingInput(); }") != std::string::npos);
       CHECK(header.find("bool IsInGameUISessionActive() const { return m_inGameUI.IsUISessionActive(); }") != std::string::npos);
       CHECK(header.find("bool m_updateToastShown = false;") != std::string::npos);
       CHECK(header.find("bool m_updatePromptOpen = false;") != std::string::npos);
@@ -482,9 +489,10 @@ TEST_CASE("Upstream merge 095a1844: dependency pins for PinMAME and libdof are b
 {
    const std::string config = ReadRepoFile("platforms/config.sh");
 
-   SUBCASE("PinMAME moves to ffbbda99 (upstream 9d16f007, fix #4869)")
+   SUBCASE("PinMAME moved to ffbbda99 (upstream 9d16f007, fix #4869), then to f8e491df (upstream f645845d)")
    {
-      CHECK(config.find("PINMAME_SHA=ffbbda9950f9bfbc2e37e7113c93526a67e8fc80\n") != std::string::npos);
+      CHECK(config.find("PINMAME_SHA=f8e491dfc574fb4c13facf0fc5ac1f6938db44c2\n") != std::string::npos);
+      CHECK(config.find("PINMAME_SHA=ffbbda9950f9bfbc2e37e7113c93526a67e8fc80") == std::string::npos);
       CHECK(config.find("PINMAME_SHA=1c95b352357629060b383d5d2cf4d1b288efe083") == std::string::npos);
       CHECK(CountOccurrences(config, "PINMAME_SHA=") == 1);
       // Related PinMAME data pins are untouched by this update.
@@ -771,7 +779,7 @@ struct AlphaLayout
    std::vector<int> displays; // element counts, first entry is the display count in the source table
 };
 
-// Layout table from plugins/alphadmd/alphadmd.cpp after upstream 9d16f007.
+// Layout table from plugins/alphadmd/alphadmd.cpp after upstream 9d16f007 and f645845d (Police Force uses the Taxi layout).
 const std::vector<AlphaLayout> kAlphaLayouts = {
    { 1, { 6, 6, 6, 6, 2, 2 } },
    { 2, { 7, 7, 7, 7 } },
@@ -781,10 +789,9 @@ const std::vector<AlphaLayout> kAlphaLayouts = {
    { 6, { 16, 16 } },
    { 7, { 20, 20 } },
    { 8, { 7, 7, 2, 2, 12 } },
-   { 9, { 8, 16, 16 } },
-   { 10, { 7, 4, 16, 16 } },
-   { 11, { 7, 7, 7, 7, 2, 2, 2, 2, 2 } },
-   { 12, { 6, 6, 6, 6, 2, 2, 6 } },
+   { 9, { 7, 4, 16, 16 } },
+   { 10, { 7, 7, 7, 7, 2, 2, 2, 2, 2 } },
+   { 11, { 6, 6, 6, 6, 2, 2, 6 } },
 };
 
 // Model of the upstream layout matching: the longest layout matching the first displays; later displays must be
@@ -830,14 +837,18 @@ TEST_CASE("Upstream merge 095a1844: AlphaDMD layouts match PinMAME identify fram
    SUBCASE("Layout table and matching rules from the source")
    {
       CHECK(dmd.find("{ DmdLayouts::Layout_2x7_2x2_1x16, 5, 7, 7, 2, 2, 12 }, // Hyperball (12 character alphanumeric display)") != std::string::npos);
-      CHECK(dmd.find("{ DmdLayouts::Layout_1x7_2x16, 3, 8, 16, 16 }, // Police Force (7 digit display reported with a leading unused digit)") != std::string::npos);
+      // f645845d: PinMAME now reports Police Force like Taxi (2x16 then the 7 digit display), the 8,16,16 matcher is gone.
+      CHECK(dmd.find("Layout_1x7_2x16") == std::string::npos);
+      CHECK(dmd.find("{ DmdLayouts::Layout_2x16_1x7, 3, 16, 16, 7 }, // S11") != std::string::npos);
+      CHECK(dmd.find("case Layout_2x16_1x7: // Taxi, Police Force") != std::string::npos);
+      CHECK(dmd.find("static constexpr int layouts[12][16] = {") != std::string::npos);
       CHECK(dmd.find("for (size_t i = 1; i < std::size(layouts); i++)") != std::string::npos);
       CHECK(dmd.find("if (nDisplays > selectedSources.size() || nDisplays <= matchedDisplays)") != std::string::npos);
       CHECK(dmd.find("match = static_cast<int>(selectedSources[j].nElements) < largest;") != std::string::npos);
       CHECK(dmd.find("if (totalElements > 128) // Size of the segment buffers (CORE_SEGCOUNT in PinMAME)") != std::string::npos);
-      CHECK(dmd.find("DrawDisplay(68, 1, lum, selectedSources[0], false, 1);") != std::string::npos);
-      CHECK(dmd.find("lum += 16 * firstElement;") != std::string::npos);
-      CHECK(dmd.find("for (unsigned int i = firstElement; i < segSrc.nElements; i++)") != std::string::npos);
+      CHECK(dmd.find("DrawDisplay(68, 1, lum, selectedSources[0], false, 1);") == std::string::npos);
+      CHECK(dmd.find("firstElement") == std::string::npos);
+      CHECK(dmd.find("void DrawDisplay(int x, const int y, float*& lum, const SegSrcId& segSrc, const bool large)") != std::string::npos);
       // Riverboat Gambler: 7 digit display on the right, 4 digit one on the left.
       CHECK(dmd.find("DrawDisplay(68, 1, lum, selectedSources[0], false);\n         DrawDisplay(4, 1, lum, selectedSources[1], false);") != std::string::npos);
       // Black Hole / Haunted House / Eclipse are rendered, Zaccaria stays unsupported.
@@ -851,11 +862,12 @@ TEST_CASE("Upstream merge 095a1844: AlphaDMD layouts match PinMAME identify fram
 
    SUBCASE("Newly supported games match their layouts")
    {
-      CHECK(MatchAlphaLayout({ 8, 16, 16 }) == 9); // Police Force
+      CHECK(MatchAlphaLayout({ 16, 16, 7 }) == 5); // Police Force, now reported like Taxi (f645845d)
+      CHECK(MatchAlphaLayout({ 8, 16, 16 }) == 0); // the old Police Force report is no longer matched
       CHECK(MatchAlphaLayout({ 7, 7, 2, 2, 12 }) == 8); // Hyperball
-      CHECK(MatchAlphaLayout({ 7, 4, 16, 16 }) == 10); // Riverboat Gambler
-      CHECK(MatchAlphaLayout({ 6, 6, 6, 6, 2, 2, 6 }) == 12); // Black Hole, Haunted House, Eclipse
-      CHECK(MatchAlphaLayout({ 7, 7, 7, 7, 2, 2, 2, 2, 2 }) == 11); // Medusa
+      CHECK(MatchAlphaLayout({ 7, 4, 16, 16 }) == 9); // Riverboat Gambler
+      CHECK(MatchAlphaLayout({ 6, 6, 6, 6, 2, 2, 6 }) == 11); // Black Hole, Haunted House, Eclipse
+      CHECK(MatchAlphaLayout({ 7, 7, 7, 7, 2, 2, 2, 2, 2 }) == 10); // Medusa
    }
 
    SUBCASE("Small extra displays after the matched ones are ignored, equal ones are not")
@@ -904,4 +916,456 @@ TEST_CASE("Upstream merge 095a1844: earlier merge results and fork customization
 
    const std::string player = ReadRepoFile("src/media/MediaPlayer.cpp");
    CHECK(player.find("if (m_sendErrors <= 3 || (m_sendErrors & (m_sendErrors - 1)) == 0)") != std::string::npos);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Upstream merge 8e216d8c (34 commits after 095a1844): touch controls rework, INI string quoting, core.vbs VP-PROC states,
+// plunger rest after Fire, PinMAME device mode, renderer nudge/insert ordering, Police Force on the Taxi layout.
+// ---------------------------------------------------------------------------------------------------------------------
+
+namespace
+{
+
+struct TouchEventLog
+{
+   std::vector<std::pair<unsigned int, bool>> events;
+   TouchRegions MakeRegions()
+   {
+      return TouchRegions([this](unsigned int actionId, bool isPressed) { events.emplace_back(actionId, isPressed); });
+   }
+};
+
+RECT MakeRect(int left, int top, int right, int bottom)
+{
+   RECT rc {};
+   rc.left = left;
+   rc.top = top;
+   rc.right = right;
+   rc.bottom = bottom;
+   return rc;
+}
+
+// Model of the merged InputManager::PushTouchEvent gating (see the source checks below): releases always reach the
+// regions first (upstream 556320a8), presses are dropped while a menu is open or the in-game UI session is still
+// closing (fork guard), during startup, in VR and in frontend/capture modes.
+struct TouchGate
+{
+   bool startupFramesDone = true;
+   bool isVR = false;
+   bool frontendOrCapture = false;
+   bool menuOpened = false;
+   bool inGameUISessionActive = false;
+};
+
+enum class TouchOutcome
+{
+   Released,
+   Dropped,
+   Pressed,
+};
+
+TouchOutcome PushTouch(const TouchGate& gate, bool isPressed)
+{
+   if (!isPressed)
+      return TouchOutcome::Released;
+   if (!gate.startupFramesDone || gate.isVR || gate.frontendOrCapture)
+      return TouchOutcome::Dropped;
+   if (gate.menuOpened || gate.inGameUISessionActive)
+      return TouchOutcome::Dropped;
+   return TouchOutcome::Pressed;
+}
+
+// Copies of the LayeredINIPropertyStore helpers from upstream f7c4b011 / d6e28662 / 7c6afeb4 (the source checks below
+// verify the source still holds these exact lines).
+bool ModelIsINIWhitespace(const char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v'; }
+bool ModelIsEncodedINIString(const std::string& value) { return value.size() >= 2 && value.front() == '"' && value.back() == '"'; }
+bool ModelNeedsINIQuotes(const std::string& value)
+{
+   return !value.empty() && (ModelIsINIWhitespace(value.front()) || ModelIsINIWhitespace(value.back()) || ModelIsEncodedINIString(value));
+}
+std::string ModelDecodeINIString(const std::string& value)
+{
+   if (!ModelIsEncodedINIString(value))
+      return value;
+   std::string inner = value.substr(1, value.size() - 2);
+   if (inner.find('"') == std::string::npos || ModelNeedsINIQuotes(inner))
+      return inner;
+   return value;
+}
+std::string ModelEncodeINIString(const std::string& value)
+{
+   std::string encoded = value;
+   std::ranges::replace(encoded, '\n', ' ');
+   std::ranges::replace(encoded, '\r', ' ');
+   if (ModelNeedsINIQuotes(encoded))
+      encoded = '"' + encoded + '"';
+   return encoded;
+}
+// The INI reader trims surrounding whitespace of the raw value before it is decoded.
+std::string ModelTrimINI(const std::string& value)
+{
+   std::size_t b = 0, e = value.size();
+   while (b < e && ModelIsINIWhitespace(value[b]))
+      ++b;
+   while (e > b && ModelIsINIWhitespace(value[e - 1]))
+      --e;
+   return value.substr(b, e - b);
+}
+std::string ModelRoundTripINI(const std::string& value) { return ModelDecodeINIString(ModelTrimINI(ModelEncodeINIString(value))); }
+
+// core.vbs PinMAMETimer_Timer after upstream 652330a8: VP-PROC reports booleans (True is -1), so the state goes through Abs.
+double SolenoidState(double changed, double pwmScale) { return std::fabs(changed) * pwmScale; }
+bool SolenoidOn(double changed, double pwmScale, bool solOnAboveZero)
+{
+   const double state = SolenoidState(changed, pwmScale);
+   return solOnAboveZero ? state > 0. : state >= 0.5;
+}
+
+// hitplunger.cpp UpdateVelocities after upstream 6329a764: the target position without mech plunger is fixed at 0 (rest).
+float PlungerSyncTarget(bool isMech, bool hasHandler, float handlerPos, float restPos)
+{
+   return !isMech ? 0.f : hasHandler ? handlerPos : restPos;
+}
+
+} // namespace
+
+TEST_CASE("Upstream merge 8e216d8c: touch regions press, share and release actions per finger (556320a8)")
+{
+   TouchEventLog log;
+   TouchRegions regions = log.MakeRegions();
+   regions.SetRegions({
+      { MakeRect(0, 50, 30, 80), 1, "Left Flipper" },
+      { MakeRect(0, 50, 30, 80), 2, "" }, // staged left flipper shares the area
+      { MakeRect(70, 50, 100, 80), 3, "Right Flipper" },
+      { MakeRect(30, 80, 70, 100), 4, "Lockbar" },
+   });
+   REQUIRE(regions.GetRegions().size() == 4);
+
+   SUBCASE("A press inside a region fires every action of the overlapping regions once")
+   {
+      regions.Press(1, 10, 15.f, 60.f);
+      REQUIRE(log.events.size() == 2);
+      CHECK(log.events[0] == std::make_pair(1u, true));
+      CHECK(log.events[1] == std::make_pair(2u, true));
+      CHECK(regions.IsActionPressed(1));
+      CHECK(regions.IsActionPressed(2));
+      CHECK_FALSE(regions.IsActionPressed(3));
+      regions.Release(1, 10);
+      REQUIRE(log.events.size() == 4);
+      CHECK(log.events[2] == std::make_pair(1u, false));
+      CHECK(log.events[3] == std::make_pair(2u, false));
+      CHECK_FALSE(regions.IsActionPressed(1));
+   }
+
+   SUBCASE("Region edges are inclusive and presses outside every region are ignored")
+   {
+      regions.Press(1, 1, 0.f, 50.f);
+      CHECK(regions.IsActionPressed(1));
+      regions.Press(1, 2, 30.f, 80.f); // corner shared with the lockbar (30..70 x 80..100)
+      CHECK(regions.IsActionPressed(4));
+      const std::size_t before = log.events.size();
+      regions.Press(1, 3, 50.f, 10.f);
+      CHECK(log.events.size() == before);
+      regions.Release(1, 3); // unknown finger: no-op
+      CHECK(log.events.size() == before);
+   }
+
+   SUBCASE("Two fingers on the same action: pressed once, released with the last finger")
+   {
+      regions.Press(1, 1, 80.f, 60.f);
+      regions.Press(1, 2, 90.f, 70.f);
+      CHECK(std::ranges::count(log.events, std::make_pair(3u, true)) == 1);
+      regions.Release(1, 1);
+      CHECK(regions.IsActionPressed(3));
+      CHECK(std::ranges::count(log.events, std::make_pair(3u, false)) == 0);
+      regions.Release(1, 2);
+      CHECK_FALSE(regions.IsActionPressed(3));
+      CHECK(std::ranges::count(log.events, std::make_pair(3u, false)) == 1);
+   }
+
+   SUBCASE("Same finger id on different touch devices are different fingers")
+   {
+      regions.Press(1, 7, 80.f, 60.f);
+      regions.Press(2, 7, 80.f, 60.f);
+      regions.Release(1, 7);
+      CHECK(regions.IsActionPressed(3));
+      regions.Release(2, 7);
+      CHECK_FALSE(regions.IsActionPressed(3));
+   }
+
+   SUBCASE("A new press of a held finger releases what it held (no stuck flipper)")
+   {
+      regions.Press(1, 1, 15.f, 60.f);
+      regions.Press(1, 1, 80.f, 60.f);
+      CHECK_FALSE(regions.IsActionPressed(1));
+      CHECK_FALSE(regions.IsActionPressed(2));
+      CHECK(regions.IsActionPressed(3));
+   }
+
+   SUBCASE("Changing the layout or ReleaseAll releases every held action")
+   {
+      regions.Press(1, 1, 15.f, 60.f);
+      regions.Press(1, 2, 80.f, 60.f);
+      regions.SetRegions({ { MakeRect(0, 0, 100, 100), 9, "All" } });
+      CHECK_FALSE(regions.IsActionPressed(1));
+      CHECK_FALSE(regions.IsActionPressed(2));
+      CHECK_FALSE(regions.IsActionPressed(3));
+      CHECK(std::ranges::count_if(log.events, [](const auto& e) { return !e.second; }) == 3);
+      regions.Press(1, 3, 50.f, 50.f);
+      CHECK(regions.IsActionPressed(9));
+      regions.ReleaseAll();
+      CHECK_FALSE(regions.IsActionPressed(9));
+      regions.ReleaseAll(); // idempotent
+      CHECK(log.events.back() == std::make_pair(9u, false));
+   }
+}
+
+TEST_CASE("Upstream merge 8e216d8c: PushTouchEvent keeps the fork's closing-menu guard and upstream's release-first handling")
+{
+   const std::string cpp = ReadRepoFile("src/input/InputManager.cpp");
+   const std::string push = FunctionBody(cpp, "void InputManager::PushTouchEvent(uint64_t touchId, uint64_t fingerId, float relativeX, float relativeY, bool isPressed)");
+   REQUIRE_FALSE(push.empty());
+
+   SUBCASE("Merged source: release first, then the fork guard on open or closing menus")
+   {
+      const std::size_t release = push.find("   if (!isPressed)\n   {\n      m_touchRegions.Release(touchId, fingerId);\n      return;\n   }\n");
+      const std::size_t guard = push.find("   if (m_player->m_liveUI && (m_player->m_liveUI->IsOpened() || m_player->m_liveUI->IsInGameUISessionActive()))\n      return;\n");
+      const std::size_t press = push.find("m_touchRegions.Press(touchId, fingerId, u * 100.f, v * 100.f);");
+      REQUIRE(release != std::string::npos);
+      REQUIRE(guard != std::string::npos);
+      REQUIRE(press != std::string::npos);
+      CHECK(release < guard);
+      CHECK(guard < press);
+      // The upstream-only guard (no closing state) and the old fork 'isPressed &&' form are both gone.
+      CHECK(push.find("if (m_player->m_liveUI && m_player->m_liveUI->IsOpened())\n") == std::string::npos);
+      CHECK(push.find("isPressed && m_player->m_liveUI") == std::string::npos);
+      CHECK(CountOccurrences(push, "IsInGameUISessionActive()") == 1);
+      CHECK(cpp.find("SetTouchLayout(static_cast<TouchLayout>(m_appSettings.GetPlayer_TouchLayout()));") != std::string::npos);
+      CHECK(cpp.find("void InputManager::SetTouchLayout(TouchLayout layout)") != std::string::npos);
+      const std::string header = ReadRepoFile("src/input/InputManager.h");
+      CHECK(header.find("void SetTouchLayout(TouchLayout layout);") != std::string::npos);
+   }
+
+   SUBCASE("Gate model: releases always apply, presses wait for the menu to be fully closed")
+   {
+      TouchGate gate;
+      CHECK(PushTouch(gate, true) == TouchOutcome::Pressed);
+      gate.menuOpened = true;
+      CHECK(PushTouch(gate, true) == TouchOutcome::Dropped);
+      CHECK(PushTouch(gate, false) == TouchOutcome::Released); // a flipper held when the menu opened is not stuck
+      gate.menuOpened = false;
+      gate.inGameUISessionActive = true; // closing animation still running
+      CHECK(PushTouch(gate, true) == TouchOutcome::Dropped);
+      CHECK(PushTouch(gate, false) == TouchOutcome::Released);
+      gate.inGameUISessionActive = false;
+      gate.startupFramesDone = false;
+      CHECK(PushTouch(gate, true) == TouchOutcome::Dropped);
+      CHECK(PushTouch(gate, false) == TouchOutcome::Released);
+      gate.startupFramesDone = true;
+      gate.isVR = true;
+      CHECK(PushTouch(gate, true) == TouchOutcome::Dropped);
+      gate.isVR = false;
+      gate.frontendOrCapture = true;
+      CHECK(PushTouch(gate, true) == TouchOutcome::Dropped);
+      CHECK(PushTouch(gate, false) == TouchOutcome::Released);
+   }
+
+   SUBCASE("Touch settings: layout, overlay style and brightness are new player settings")
+   {
+      const std::string props = ReadRepoFile("src/core/Settings_properties.inl");
+      CHECK(props.find("PropEnum(Player, TouchLayout, \"Touch Layout\"s,") != std::string::npos);
+      CHECK(props.find("PropEnum(Player, TouchOverlayStyle, \"Overlay Style\"s,") != std::string::npos);
+      CHECK(props.find("PropInt(Player, TouchOverlayBrightness, \"Overlay Brightness\"s, \"Brightness of the touch overlay\"s, 10, 200, 100);") != std::string::npos);
+      // 025f70ae: the rendering mode override moved from Standalone to Player, next to the new Show Cabinet override.
+      CHECK(props.find("PropEnumWithMin(Player, RenderingModeOverride,") != std::string::npos);
+      CHECK(props.find("PropEnumWithMin(Standalone, RenderingModeOverride,") == std::string::npos);
+      CHECK(props.find("PropEnum(Player, ShowCabinetOverride, \"Show Cabinet Override\"s,") != std::string::npos);
+   }
+}
+
+TEST_CASE("Upstream merge 8e216d8c: INI strings keep quotes, whitespace and old quoted paths (f7c4b011, d6e28662, 7c6afeb4)")
+{
+   SUBCASE("Source holds the helpers the model copies")
+   {
+      const std::string store = ReadRepoFile("src/core/LayeredINIPropertyStore.cpp");
+      CHECK(store.find("bool NeedsINIQuotes(const string& value) { return !value.empty() && (IsINIWhitespace(value.front()) || IsINIWhitespace(value.back()) || IsEncodedINIString(value)); }") != std::string::npos);
+      CHECK(store.find("   if (inner.find('\"') == string::npos || NeedsINIQuotes(inner))\n      return inner;\n   return value;\n") != std::string::npos);
+      CHECK(store.find("   std::ranges::replace(encoded, '\\n', ' ');\n   std::ranges::replace(encoded, '\\r', ' ');\n") != std::string::npos);
+      CHECK(store.find("m_ini[prop->m_groupId][prop->m_propId] = EncodeINIString(m_stringValues[id.index].value);") != std::string::npos);
+      CHECK(store.find("if (const string decodedValue = DecodeINIString(value);") != std::string::npos);
+   }
+
+   SUBCASE("Plain values are saved unchanged and round trip")
+   {
+      CHECK(ModelEncodeINIString("C:\\Tables") == "C:\\Tables");
+      CHECK(ModelRoundTripINI("C:\\Tables") == "C:\\Tables");
+      CHECK(ModelEncodeINIString("") == "");
+   }
+
+   SUBCASE("Surrounding whitespace survives the trimming reader")
+   {
+      CHECK(ModelEncodeINIString("  padded ") == "\"  padded \"");
+      CHECK(ModelRoundTripINI("  padded ") == "  padded ");
+      CHECK(ModelRoundTripINI("\ttab") == "\ttab");
+   }
+
+   SUBCASE("Old quoted command lines from earlier versions load unchanged")
+   {
+      const std::string editor = "\"C:\\Program Files\\Notepad++\\notepad++.exe\" \"{file}\"";
+      CHECK(ModelDecodeINIString(editor) == editor);
+      CHECK(ModelRoundTripINI(editor) == editor); // saved with an outer pair, loaded back exactly
+   }
+
+   SUBCASE("Hand-quoted single paths lose their outer quotes")
+   {
+      CHECK(ModelDecodeINIString("\"C:\\Tables\"") == "C:\\Tables");
+      CHECK(ModelDecodeINIString("\"\"") == "");
+      CHECK(ModelDecodeINIString("\"") == "\"");
+   }
+
+   SUBCASE("Line breaks are saved as spaces")
+   {
+      CHECK(ModelEncodeINIString("a\nb\r\nc") == "a b  c");
+      CHECK(ModelRoundTripINI("line\n") == "line ");
+   }
+}
+
+TEST_CASE("Upstream merge 8e216d8c: core.vbs accepts VP-PROC booleans and drops InStr from the timer (652330a8, 2129b2d1)")
+{
+   const std::string vbs = ReadRepoFile("src/scripts/core.vbs");
+
+   SUBCASE("Source")
+   {
+      CHECK(vbs.find("state = Abs(ChgSol(ii, 1)) * pwmScale ' Abs: VP-PROC gives booleans, and True is -1") != std::string::npos);
+      CHECK(vbs.find("CBool((Abs(ChgGI(ii, 1)) * pwmScale) >= 0.5)") != std::string::npos);
+      CHECK(vbs.find("GICallback2 ChgGI(ii, 0), Abs(ChgGI(ii, 1)) * pwmScale") != std::string::npos);
+      CHECK(vbs.find("Private mOpened ' For each switch, the last pass in which a pulse opened it") != std::string::npos);
+      CHECK(vbs.find("mOpened.Item(mQuecopy) = mNow") != std::string::npos);
+      CHECK(vbs.find("If mOpened.Item(mQuecopy) <> mNow Then") != std::string::npos);
+      CHECK(vbs.find("If InStr(opened, \"|\" & mQuecopy & \"|\") = 0 Then") == std::string::npos);
+   }
+
+   SUBCASE("Solenoid state model: True (-1) is on, False (0) is off, PWM values unchanged")
+   {
+      CHECK(SolenoidOn(-1., 1., false));
+      CHECK(SolenoidOn(-1., 1., true));
+      CHECK_FALSE(SolenoidOn(0., 1., false));
+      CHECK_FALSE(SolenoidOn(0., 1., true));
+      CHECK(SolenoidState(-1., 1. / 255.) == doctest::Approx(1. / 255.));
+      CHECK(SolenoidOn(128., 1. / 255., false));
+      CHECK_FALSE(SolenoidOn(127., 1. / 255., false));
+      CHECK(SolenoidOn(1., 1. / 255., true));
+   }
+}
+
+TEST_CASE("Upstream merge 8e216d8c: plunger, PinMAME, renderer and AlphaDMD fixes came in")
+{
+   SUBCASE("Plunger without mech plunger returns to rest after Fire (6329a764)")
+   {
+      const std::string plunger = ReadRepoFile("src/physics/hitplunger.cpp");
+      CHECK(plunger.find("const float mech = !isMech ? 0.f : plungerHandler ? plungerHandler->GetPosition(m_restPos) : m_restPos;") != std::string::npos);
+      CHECK(plunger.find("   else if (isMech)\n   {\n      // Normal mode") == std::string::npos);
+      CHECK(PlungerSyncTarget(false, true, 0.7f, 0.16f) == doctest::Approx(0.f));
+      CHECK(PlungerSyncTarget(false, false, 0.7f, 0.16f) == doctest::Approx(0.f));
+      CHECK(PlungerSyncTarget(true, true, 0.7f, 0.16f) == doctest::Approx(0.7f));
+      CHECK(PlungerSyncTarget(true, false, 0.7f, 0.16f) == doctest::Approx(0.16f));
+   }
+
+   SUBCASE("PinMAME device mode re-applied after PinmameSetConfig (2af24dd5) and pin bumped")
+   {
+      const std::string controller = ReadRepoFile("plugins/pinmame/Controller.cpp");
+      const std::size_t cheat = controller.find("   PinmameSetCheat(m_cheat);\n   PinmameSetSolenoidMask(2, m_deviceMode);\n");
+      CHECK(cheat != std::string::npos);
+      const std::string config = ReadRepoFile("platforms/config.sh");
+      CHECK(config.find("PINMAME_SHA=f8e491dfc574fb4c13facf0fc5ac1f6938db44c2\n") != std::string::npos);
+      CHECK(CountOccurrences(config, "PINMAME_SHA=") == 1);
+   }
+
+   SUBCASE("Renderer: visual nudge only with static prepass (7b5f5dda), light inserts after opaques (8e216d8c)")
+   {
+      const std::string view = ReadRepoFile("src/renderer/RenderView.cpp");
+      CHECK(view.find("IsUsingStaticPrepass() && r->m_visualNudgeStrength > 0.0f") != std::string::npos);
+      CHECK(view.find("!m_disableStaticPrepass && r->m_visualNudgeStrength > 0.0f") == std::string::npos);
+      const std::string command = ReadRepoFile("src/renderer/RenderCommand.h");
+      CHECK(command.find("bool IsAfterOpaques() const { return m_isAfterOpaques; }") != std::string::npos);
+      const std::string pass = ReadRepoFile("src/renderer/RenderPass.cpp");
+      CHECK(pass.find("if (r1->IsAfterOpaques() != r2->IsAfterOpaques())") != std::string::npos);
+      CHECK(pass.find("isInsertLightmap") == std::string::npos);
+   }
+
+   SUBCASE("New upstream files are wired into the fork projects")
+   {
+      const std::string items = ReadRepoFile("make/vpx-core.vcxitems");
+      CHECK(CountOccurrences(items, "src/ui/live/editor/BlueprintExport.cpp\"") == 1);
+      CHECK(CountOccurrences(items, "src/input/TouchRegions.h\"") == 1);
+      const std::string cmake = ReadRepoFile("make/CMakeLists_sources.txt");
+      CHECK(cmake.find("src/ui/live/editor/BlueprintExport.cpp") != std::string::npos);
+      const std::string tests = ReadRepoFile("make/CMakeLists_test.txt");
+      CHECK(tests.find("tests/input/test-touchregions.cpp") != std::string::npos);
+      CHECK(tests.find("tests/core/test-upstream-merge.cpp") != std::string::npos);
+      const std::string testProj = ReadRepoFile("make/vpx-test.vcxproj");
+      CHECK(testProj.find("tests/input/test-touchregions.cpp") != std::string::npos);
+      CHECK(testProj.find("<ClCompile Include=\"../../tests/core/test-upstream-merge.cpp\">") != std::string::npos);
+   }
+}
+
+TEST_CASE("Upstream merge 8e216d8c: fork customizations survive the merge")
+{
+   SUBCASE("No conflict markers left in the files both sides changed")
+   {
+      for (const char* file : { "src/input/InputManager.cpp", "src/input/InputManager.h", "src/renderer/Window.cpp", "src/renderer/Window.h", "src/ui/live/LiveUI.cpp",
+              "src/ui/live/LiveUI.h", "src/core/player.cpp", "src/core/Settings_properties.inl", "src/core/ScriptGlobalTable.cpp", "src/input/SDLInputHandler.h",
+              "src/ui/live/frontend/FrontendUI.cpp", "src/ui/live/ingameui/InGameUIDesktopRenderer.cpp", "make/vpx-core.vcxitems", "make/vpx-test.vcxproj", "README.md" })
+      {
+         const std::string text = ReadRepoFile(file);
+         INFO(file);
+         CHECK(text.find("\n<<<<<<< ") == std::string::npos);
+         CHECK(text.find("\n>>>>>>> ") == std::string::npos);
+      }
+   }
+
+   SUBCASE("Install loading screen and its input lock")
+   {
+      const std::string input = ReadRepoFile("src/input/InputManager.cpp");
+      CHECK(input.find("m_player->m_liveUI->IsUpdateInstallBlockingInput()") != std::string::npos);
+      CHECK(input.find("m_player->m_liveUI->OnUpdateInstallOverlayInput(input);") != std::string::npos);
+      const std::string liveH = ReadRepoFile("src/ui/live/LiveUI.h");
+      CHECK(liveH.find("#include \"utils/UpdateInstallFlow.h\"") != std::string::npos);
+      CHECK(liveH.find("bool IsUpdatePromptOpen() const { return m_updatePromptOpen || IsUpdateInstallBlockingInput(); }") != std::string::npos);
+      CHECK(liveH.find("VPX::UpdateInstall::InstallFlow m_updateInstallFlow;") != std::string::npos);
+      // Upstream additions to LiveUI.h are there too.
+      CHECK(liveH.find("void SetTouchOverlayStyle(TouchOverlayStyle style) { m_touchOverlayStyle = style; }") != std::string::npos);
+      CHECK(liveH.find("bool RenderAncillaryFrontend(VPXWindowId window, float width, float height, const Matrix3D &outputTransform, bool linearOutput);") != std::string::npos);
+      const std::string live = ReadRepoFile("src/ui/live/LiveUI.cpp");
+      CHECK(live.find("bool LiveUI::BeginUpdateInstall(VPX::GitHubUpdater::InstallMode mode)") != std::string::npos);
+      CHECK(live.find("void LiveUI::RenderUpdateInstallOverlay()") != std::string::npos);
+      CHECK(live.find("void LiveUI::UpdateAutoUpdaterUI()") != std::string::npos);
+      const std::string ingame = ReadRepoFile("src/ui/live/ingameui/InGameUI.cpp");
+      CHECK(ingame.find("m_player->m_liveUI->IsUpdateInstallBlockingInput()") != std::string::npos);
+      CHECK(ingame.find("void InGameUI::OpenUpdateInstallModePrompt(const string& releaseTag)") != std::string::npos);
+      const std::filesystem::path root = FindRepoRoot();
+      for (const char* file : { "src/utils/GitHubUpdater.cpp", "src/utils/GitHubUpdater.h", "src/utils/UpdateInstallFlow.cpp", "src/utils/UpdateInstallFlow.h" })
+         CHECK_MESSAGE(std::filesystem::exists(root / file), file);
+   }
+
+   SUBCASE("Window title keeps the fork version")
+   {
+      const std::string window = ReadRepoFile("src/renderer/Window.cpp");
+      CHECK(window.find("#include \"utils/ForkVersionDisplay.h\"") != std::string::npos);
+      const std::string version = VPX::GetForkVersionShort();
+      REQUIRE_FALSE(version.empty());
+      CHECK(VPX::FormatForkVersionShort("v10.9.0-nh.19", 1234, "abcd123") == "v10.9.0-nh.19");
+      CHECK(VPX::FormatDocumentWindowTitle("table.vpx", true, "Visual Pinball X", "v10.9.0-nh.19", 0, "") == "table.vpx* - Visual Pinball X v10.9.0-nh.19");
+      CHECK(VPX::FormatDocumentWindowTitle("table.vpx", true, "Visual Pinball X", version, 0, "") == "table.vpx* - Visual Pinball X " + version);
+   }
+
+   SUBCASE("README stays fork-only")
+   {
+      const std::string readme = ReadRepoFile("README.md");
+      CHECK(readme.find("# Visual Pinball (Unofficial Fork)") != std::string::npos);
+      CHECK(readme.find("This is the official repository.") == std::string::npos);
+      CHECK(readme.find("# Visual Pinball\n\n*An open source pinball table editor and simulator.*") == std::string::npos);
+      CHECK(readme.find("Nick") == std::string::npos);
+      CHECK(readme.find("Hustak") == std::string::npos);
+   }
 }
