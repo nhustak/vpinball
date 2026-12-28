@@ -184,6 +184,7 @@ Class cvpmTimer
 	Private mNow, mTimers
 	Private mQue0, mQue1, mQue2, mQue3, mQue4
 	Private mSlowUpdates, mFastUpdates, mResets, mFastTimer
+	Private mOpened ' For each switch, the last pass in which a pulse opened it
 
 	Private Sub Class_Initialize
 		mNow = 0 : mTimers = 0
@@ -195,6 +196,7 @@ Class cvpmTimer
 		Set mSlowUpdates = New cvpmDictionary
 		Set mFastUpdates = New cvpmDictionary
 		Set mResets		 = New cvpmDictionary
+		Set mOpened		 = New cvpmDictionary
 	End Sub
 
 	Public Sub InitTimer(aTimerObj, aFast)
@@ -235,12 +237,11 @@ Class cvpmTimer
 	End Sub
 
 	Public Sub Update
-		Dim ii, jj, sw, obj, mQuecopy, vpmCbRef, vpmCbArg, opened
+		Dim ii, jj, sw, obj, mQuecopy, vpmCbRef, vpmCbArg
 
 		For Each obj In mSlowUpdates.Keys : obj.Update : Next
 		If mTimers = 0 Then Exit Sub
 		mNow = mNow + 1 : ii = 1
-		opened = "|" ' Switches opened by a pulse in this pass
 
 		Do While ii <= mTimers
 			If mQue0(ii) <= mNow Then
@@ -291,12 +292,13 @@ Class cvpmTimer
 				ElseIf mQue1(ii) = 1 Then
 					mQuecopy = mQue2(ii)
 					Controller.Switch(mQuecopy) = False
-					opened = opened & mQuecopy & "|"
+					mOpened.Item(mQuecopy) = mNow
 					mQue0(ii) = mNow + mQue4(ii) : mQue1(ii) = 0
 				Else '2
 					mQuecopy = mQue2(ii)
 					' Not in the pass that opened it (stacked pulses): the emulation would never see the switch open
-					If InStr(opened, "|" & mQuecopy & "|") = 0 Then
+					' (no InStr here: some tables have a part named InstR, which hides the VBScript function)
+					If mOpened.Item(mQuecopy) <> mNow Then
 						Controller.Switch(mQuecopy) = True
 						mQue1(ii) = 1
 					End If
@@ -2813,7 +2815,7 @@ Sub PinMAMETimer_Timer
 		End If
 		For ii = 0 To UBound(ChgSol)
 			nsol = ChgSol(ii, 0)
-			state = ChgSol(ii, 1) * pwmScale
+			state = Abs(ChgSol(ii, 1)) * pwmScale ' Abs: VP-PROC gives booleans, and True is -1
 			If SolOnAboveZero(nsol) Then bstate = CBool(state > 0) Else bstate = CBool(state >= 0.5)
 			If bstate <> SolPrevState(nsol) Then
 				SolPrevState(nsol) = bstate
@@ -2850,8 +2852,8 @@ Sub PinMAMETimer_Timer
 
 	If Not IsEmpty(ChgGI) Then
 		For ii = 0 To UBound(ChgGI)
-			If Not GICallback is Nothing Then GICallback ChgGI(ii, 0), CBool((ChgGI(ii, 1) * pwmScale) >= 0.5)
-			If Not GICallback2 is Nothing Then GICallback2 ChgGI(ii, 0), ChgGI(ii, 1) * pwmScale
+			If Not GICallback is Nothing Then GICallback ChgGI(ii, 0), CBool((Abs(ChgGI(ii, 1)) * pwmScale) >= 0.5)
+			If Not GICallback2 is Nothing Then GICallback2 ChgGI(ii, 0), Abs(ChgGI(ii, 1)) * pwmScale
 		Next
 	End If
 

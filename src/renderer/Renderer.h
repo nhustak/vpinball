@@ -213,6 +213,10 @@ public:
    // Area drawn by the window's renderer on the last frame, normalized to the output (left, top, right, bottom), empty (right <= left) if none
    const vec4& GetAncillaryContentBounds(VPXWindowId window) const { return m_ancillaryContentBounds[window]; }
    void ResetAncillaryContentBounds(VPXWindowId window) { m_ancillaryContentBounds[window] = vec4(0.f, 0.f, 0.f, 0.f); }
+   // Output mapping and drawn content bounds of an ancillary render pass (core renderers drawing without VPXRenderContext2D primitives)
+   static const Matrix3D& GetAncillaryOutputTransform(const VPXRenderContext2D* ctx);
+   static bool IsAncillaryOutputLinear(const VPXRenderContext2D* ctx);
+   static void SetAncillaryContentBounds(VPXRenderContext2D* ctx, const vec4& bounds);
    RenderTarget* GetCaptureAncillaryTarget(VPXWindowId window) const { return m_captureAncillaryRT[window].get(); }
    RenderTarget* EnableCaptureAncillaryOutput(VPXWindowId window, int width, int height);
    RenderTarget* EnableCapturePlayfieldOutput(int width, int height, int uiRotationQuarterTurns);
@@ -270,7 +274,7 @@ public:
          MarkStaticsDirty();
    }
 
-   void SetTable(PinTable* table); // Rebind to a new table (currently limited to base table / live copy swaps)
+   void SetTable(PinTable* table, bool sharedBaseTable); // Rebind to a new table (sharedBaseTable means a base table / live copy chain)
 
    RenderProbe::ReflectionMode GetMaxReflectionMode() const; // Effective reflection mode (user selected mode adapted to the active render pipeline)
    RenderProbe::ReflectionMode GetPFReflectionMode() const { return m_maxReflectionMode; } // User selected reflection mode
@@ -335,11 +339,7 @@ public:
 
       float GetGlobalEmissionScale() const { return m_emissionScale; }
 
-      void SetTable(PinTable* table)
-      {
-         m_table = table;
-         Update();
-      } // Rebind to another table of the same base/live copy pair
+      void SetTable(PinTable* table, bool reloadSettings); // Rebind to another table, optionally reseeding its settings-backed state
 
    private:
       void Update();
@@ -481,6 +481,7 @@ private:
       DisplayOutput displayOutput; // Output of the displays (DMD, CRT, segments)
       float depthbias;
       Matrix3D displayTransform;
+      Matrix3D outputTransform; // Transform mapping the normalized ancillary source square onto the output region
       vec4 contentBounds; // Union of the drawn source rectangles, normalized to the source surface (left, top, right, bottom)
    } m_ancillaryRenderSetup;
    static void AddAncillaryContent(VPXRenderContext2D* ctx, float srcX, float srcY, float srcW, float srcH);
@@ -518,6 +519,7 @@ private:
 
 public:
    bool m_vrApplyColorKey = false;
+   int m_showCabinet = 0; // Player.ShowCabinetOverride: 0 = off, 1 = VR cabinet, 2 = VR cabinet and room, when playing without a headset
    bool m_vrDesktopShrink = false;
 
    float GetVisualNudgeStrength() const { return m_visualNudgeStrength; }

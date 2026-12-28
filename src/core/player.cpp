@@ -586,7 +586,8 @@ void Player::ShowTouchControlsHint()
    constexpr int touchHintMs = 12000;
    m_liveUI->ShowTouchOverlayHint(touchHintMs);
    m_liveUI->PushNotification("This display supports touch controls, each highlighted area shows what it does.\n"
-                              "To show the areas permanently, open the Menu (top right area) and enable 'Touch Overlay' in 'Input Settings' > 'Touch'."s,
+                              "To show the areas permanently, open the Menu (top right area) and enable 'Touch Overlay' in 'Input Settings' > 'Touch'.\n"
+                              "The touch layout can be changed there too."s,
       touchHintMs);
 }
 
@@ -1361,7 +1362,7 @@ void Player::ApplyTableTransition(PinTable *const newTable, const bool stackTabl
       oldTable->AddRef(); // Kept beyond the release at the end of the transition
       m_frontendReturnTable = oldTable;
    }
-   m_renderer->SetTable(newTable);
+   m_renderer->SetTable(newTable, sharedBaseTable);
    m_liveUI->m_editorUI.SetTable(newTable);
 
    // Reconfigure the ancillary outputs (backglass, score view, topper) for the new table: their mode and output geometry are table settings
@@ -1876,6 +1877,9 @@ void Player::ProcessOSMessages(const bool isInitialized)
          if (m_playMode == PlayMode::Frontend && e.drop.data)
             VPX::Frontend::FrontendUI::OpenTableFile(PathFromUTF8(e.drop.data));
          break;
+
+      case SDL_EVENT_DISPLAY_ORIENTATION:
+      case SDL_EVENT_WINDOW_DISPLAY_CHANGED: forEachOutputWindow([](VPX::Window *wnd) { wnd->UpdateDisplayScanoutRotation(); }); break;
 
       case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
          isPFWnd = (SDL_GetWindowFromID(e.window.windowID) == m_playfieldWnd->GetCore()) || IsVR();

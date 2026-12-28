@@ -143,6 +143,11 @@ void RenderView::DrawOutputQuad(Shader* shader, RenderTarget* target) const
    rd->DrawTexturedQuad(shader, verts);
 }
 
+bool RenderView::UseColumnInterlacedStereo() const
+{
+   return (m_renderer->m_stereo3D == STEREO_INT || m_renderer->m_stereo3D == STEREO_FLIPPED_INT) && m_outputWnd != nullptr && m_outputWnd->IsDisplayScanoutRotated();
+}
+
 void RenderView::ResizeRenderTargets()
 {
    Renderer* const r = m_renderer;
@@ -161,7 +166,7 @@ void RenderView::ResizeRenderTargets()
 
    // Keep the current supersampling factor and stereo layout
    int newRenderWidth, newRenderHeight;
-   if (!IsMirror() && r->m_stereo3D == STEREO_SBS)
+   if (!IsMirror() && (r->m_stereo3D == STEREO_SBS || UseColumnInterlacedStereo()))
    {
       newRenderWidth = outWidth / 2;
       newRenderHeight = outHeight;
@@ -334,22 +339,24 @@ void RenderView::SwapAORenderTargets()
 
 int RenderView::GetDisplayWidth() const
 {
+   const bool horizontallyPacked = m_renderer->m_stereo3D == STEREO_SBS || UseColumnInterlacedStereo();
    // Views may not have their render chain yet (created lazily in Render): use their output area size then
    if (GetBackBufferTexture() != nullptr)
-      return m_renderer->m_stereo3D == STEREO_SBS ? (GetBackBufferTexture()->GetWidth() * 2) : GetBackBufferTexture()->GetWidth();
+      return horizontallyPacked ? (GetBackBufferTexture()->GetWidth() * 2) : GetBackBufferTexture()->GetWidth();
    int w, h;
    GetOutputAreaSize(w, h);
-   return m_renderer->m_stereo3D == STEREO_SBS ? (w * 2) : w;
+   return horizontallyPacked ? (w * 2) : w;
 }
 
 int RenderView::GetDisplayHeight() const
 {
+   const bool verticallyPacked
+      = m_renderer->m_stereo3D == STEREO_TB || ((m_renderer->m_stereo3D == STEREO_INT || m_renderer->m_stereo3D == STEREO_FLIPPED_INT) && !UseColumnInterlacedStereo());
    if (GetBackBufferTexture() != nullptr)
-      return (m_renderer->m_stereo3D == STEREO_TB || m_renderer->m_stereo3D == STEREO_INT || m_renderer->m_stereo3D == STEREO_FLIPPED_INT) ? (GetBackBufferTexture()->GetHeight() * 2)
-                                                                                                                                           : GetBackBufferTexture()->GetHeight();
+      return verticallyPacked ? (GetBackBufferTexture()->GetHeight() * 2) : GetBackBufferTexture()->GetHeight();
    int w, h;
    GetOutputAreaSize(w, h);
-   return (m_renderer->m_stereo3D == STEREO_TB || m_renderer->m_stereo3D == STEREO_INT || m_renderer->m_stereo3D == STEREO_FLIPPED_INT) ? (h * 2) : h;
+   return verticallyPacked ? (h * 2) : h;
 }
 
 float RenderView::GetDisplayAspectRatio() const
@@ -839,11 +846,10 @@ bool RenderView::IsUsingStaticPrepass() const
       && !g_pplayer->IsVR() // VR disable prerender accumulation to avoid the perf impact as the view constantly moves
       && g_pplayer->GetInfoMode()
       != IF_DYNAMIC_ONLY // Dynamic inspection hides static parts (TODO remove embedded inspection as RenderDoc superseed this function and only DX9 still uses it)
-#if !defined(ENABLE_BGFX)
-      // OpenGL is able to support MSAA + static prepass (glBlitFramebuffer allows non-MSAA to MSAA blits) but it is disabled
-      // as the resources to maintain it are too low and it is EOL. Under BGFX, the prepass compose is done with quad draws
-      && !GetMSAABackBufferTexture()->IsMSAA()
-#endif
+      // The static prepass is accumulated without MSAA then composited into the MSAA backbuffer. As blitting to MSAA is not
+      // supported by all backends, the depth copy is performed as a draw, replicating one depth value to all MSAA samples.
+      // Coplanar parts then depth-test inconsistently across samples, causing visible artifacts, so keep the prepass disabled.
+      && (GetMSAABackBufferTexture() == nullptr || !GetMSAABackBufferTexture()->IsMSAA())
       && m_shadeMode == ShadeMode::Default // TODO Wireframe rendering modes are not tested for prerendering optimization yet
       && m_disableStaticPrepass <= 0; // Something resuested to disable static part accumulation (for example headtracking,...)
 }
@@ -2120,6 +2126,7 @@ RenderTarget* RenderView::ApplyStereo(RenderTarget* renderedRT, RenderTarget* ou
       rd->AddRenderTargetDependency(renderedRT);
       rd->m_stereoShader->SetTexture(ShaderUniform::tex_stereo_fb, renderedRT->GetColorSampler(),
          (renderedRT->GetWidth() == outputRT->GetWidth() && renderedRT->GetHeight() == outputRT->GetHeight()) ? SamplerFilter::SF_NONE : SamplerFilter::SF_BILINEAR);
+      rd->m_stereoShader->SetFloat(ShaderUniform::stereo_interlaced_x_axis, UseColumnInterlacedStereo() ? 1.f : 0.f);
       DrawOutputQuad(rd->m_stereoShader, outputRT);
       return outputRT;
    }
@@ -2208,6 +2215,7 @@ void RenderView::Render()
    const ViewSetupID viewMode = m_viewModeOverride != ViewSetupID::Count ? m_viewModeOverride : r->m_table->GetViewMode();
    if (IsMirror())
    {
+      m_showingCabinet = false;
       m_noBackdrop = !m_editorBackdropEdit && (viewMode == ViewSetupID::Cabinet || m_editorView);
       m_visibilityMask = viewMode == ViewSetupID::Cabinet ? PartGroupData::PlayerModeVisibilityMask::PMVM_CABINET
          : viewMode == ViewSetupID::FullSingleScreen      ? PartGroupData::PlayerModeVisibilityMask::PMVM_FSS
@@ -2215,10 +2223,13 @@ void RenderView::Render()
    }
    else
    {
+      m_showingCabinet = r->m_showCabinet != 0 && g_pplayer->m_vrDevice == nullptr && !m_editorView;
       m_noBackdrop = !m_editorBackdropEdit // Force backdrop rendering if its being edited
-         && ((g_pplayer->m_vrDevice != nullptr) || (viewMode == ViewSetupID::Cabinet) || m_editorView);
+         && ((g_pplayer->m_vrDevice != nullptr) || m_showingCabinet || (viewMode == ViewSetupID::Cabinet) || m_editorView);
       if (g_pplayer->m_vrDevice)
          m_visibilityMask = r->m_vrApplyColorKey ? PartGroupData::PlayerModeVisibilityMask::PMVM_MIXED_REALITY : PartGroupData::PlayerModeVisibilityMask::PMVM_VIRTUAL_REALITY;
+      else if (m_showingCabinet)
+         m_visibilityMask = PartGroupData::PlayerModeVisibilityMask::PMVM_VIRTUAL_REALITY;
       else if (viewMode == ViewSetupID::Cabinet)
          m_visibilityMask = PartGroupData::PlayerModeVisibilityMask::PMVM_CABINET;
       else if (viewMode == ViewSetupID::FullSingleScreen)
@@ -2232,7 +2243,7 @@ void RenderView::Render()
    rd->m_ballShader->SetTexture(ShaderUniform::tex_ball_playfield, GetPreviousBackBufferTexture()->GetColorSampler());
 
    // If using static prerendering, apply nudging by shaking the screen (otherwise, apply table displacement)
-   if (!IsMirror() && !m_disableStaticPrepass && r->m_visualNudgeStrength > 0.0f && g_pplayer->m_playMode != Player::PlayMode::CaptureAttract)
+   if (!IsMirror() && IsUsingStaticPrepass() && r->m_visualNudgeStrength > 0.0f && g_pplayer->m_playMode != Player::PlayMode::CaptureAttract)
    {
       // FIXME Screen offset is applied in clip space (-1..1, -1..1) independently of the output resolution resulting in non uniform scaling of nudge
       Vertex2D offset = r->m_visualNudgeStrength * g_pplayer->m_pininput.m_nudgeHandler->GetCabinetOffset() * 2.f;

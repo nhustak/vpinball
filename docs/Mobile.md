@@ -13,14 +13,15 @@ Visual Pinball is a free, open source pinball simulator. The same player that ru
 5. [Keyboards and game controllers](#keyboards-and-game-controllers)
 6. [The in-game menu](#the-in-game-menu)
 7. [Showing the score view](#showing-the-score-view)
-8. [App settings](#app-settings)
-9. [Adding your own tables](#adding-your-own-tables)
-10. [Managing your tables](#managing-your-tables)
-11. [Using a real DMD](#using-a-real-dmd)
-12. [Meta Quest](#meta-quest)
-13. [Troubleshooting](#troubleshooting)
-14. [Getting help](#getting-help)
-15. [Credits, license and privacy](#credits-license-and-privacy)
+8. [Showing the cabinet](#showing-the-cabinet)
+9. [App settings](#app-settings)
+10. [Adding your own tables](#adding-your-own-tables)
+11. [Managing your tables](#managing-your-tables)
+12. [Using a real DMD](#using-a-real-dmd)
+13. [Meta Quest](#meta-quest)
+14. [Troubleshooting](#troubleshooting)
+15. [Getting help](#getting-help)
+16. [Credits, license and privacy](#credits-license-and-privacy)
 
 ## Before you start
 
@@ -64,11 +65,26 @@ To leave the table, tap the top right corner to open the menu and choose **Quit*
 
 ## Playing with touch
 
-The screen is divided into invisible areas. Touching an area presses that button:
+The screen is divided into invisible areas. Touching an area presses that button until you lift that finger, even if it slides out of the area.
+
+There are two layouts. The **Classic** layout is the default:
 
 <p align="center">
 <img src="img/mobile/touch-reminder.webp" width="220">
 </p>
+
+| Area | What it does |
+|---|---|
+| Top left | Insert a coin |
+| Top right | Open the [in-game menu](#the-in-game-menu) |
+| Upper left / upper right | Left / right magna-save |
+| Middle left / middle right | Nudge the table left / right |
+| Lower left / lower right | Left / right flipper |
+| Lower middle | Nudge the table forward |
+| Bottom left | Start a game |
+| Bottom right | Plunger. Hold to pull back, let go to launch |
+
+The **Extended** layout adds the extra ball and lockbar buttons:
 
 | Area | What it does |
 |---|---|
@@ -83,7 +99,14 @@ The screen is divided into invisible areas. Touching an area presses that button
 | Bottom left | Start a game |
 | Bottom right | Plunger. Hold to pull back, let go to launch |
 
-The first few times you start a table, the areas are shown on screen for a few seconds, with their names. To show them all the time, open the in-game menu and choose **Enable Touch Overlay**. The areas light up while you touch them.
+The first few times you start a table, the areas are shown on screen for a few seconds, with their names. To choose the layout or show the areas all the time, open the in-game menu and go to **Input Settings** > **Touch**:
+
+| Setting | What it does |
+|---|---|
+| Touch Layout | Classic or Extended |
+| Touch Overlay | Show the areas while playing |
+| Overlay Style | Faint outlines, or boxes labeled with their names |
+| Overlay Brightness | Make the overlay fainter or brighter |
 
 Nudging is done with the touch areas or a game controller; the phone's motion sensors are not used. Flippers, bumpers and slingshots give haptic feedback on iPhone, Android phones and Quest controllers. The strength can be changed in **Input Settings** in the in-game menu.
 
@@ -120,6 +143,21 @@ Real pinball machines have a score display above the playfield, and a backglass 
 
 This works for the dot matrix displays of ROM games, the older alphanumeric and reel displays, and tables with a display of their own. A backglass is shown the same way, with **Backglass Display** instead of ScoreView Display, as long as the table has a `.directb2s` file next to it.
 
+## Showing the cabinet
+
+Many tables include a whole pinball machine made for virtual reality: the cabinet, the legs, and the backbox with its backglass and score display. Without a headset it is hidden, and you see the playfield alone. You can show it on a phone or tablet too:
+
+1. While playing, tap the top right corner to open the in-game menu and choose **Graphics Settings**.
+2. Under **View mode**, leave **View Mode** on *Desktop / Full Single Screen*. The cabinet view fills the screen with the playfield, so the backbox would be out of sight.
+3. Under **Overrides**, set **Show Cabinet Override** to *Cabinet*. The machine appears straight away. *Cabinet and Room* also shows the room around it, if the table has one.
+4. Tap the save button at the top of the page. **Save as Table Override** keeps it for this table only, **Save Globally** for every table.
+
+If the backbox is cut off at the top, open **Point Of View** in the in-game menu and lower **Look at** or raise **Field Of View** until the whole machine fits.
+
+Older tables switch their cabinet on from the table's script, and only when they are told they run in VR. If Show Cabinet Override changes nothing, set **Script Rendering Mode Override** to *VR* on the same page, save, and start the table again. Such a table may change other things as well, such as its lighting or its room.
+
+A table that was not made with a cabinet shows nothing more with either setting.
+
 ## App settings
 
 The gear icon on the table list opens the app's settings. These are the few things that have to be set before a table starts; everything else is in the [in-game menu](#the-in-game-menu).
@@ -134,7 +172,6 @@ The gear icon on the table list opens the app's settings. These are the few thin
 - **Storage** (Android only): *Internal* keeps tables inside the app. *Custom* lets you pick any folder, for example on an SD card. With a custom folder, the table's files are copied into the app before it starts and any changes copied back afterwards, so starting a table takes a moment longer.
 - **External DMD**: see [Using a real DMD](#using-a-real-dmd).
 - **Web Server**: see [From a web browser on your computer](#from-a-web-browser-on-your-computer).
-- **Force VR Rendering Mode**: some tables only draw their backbox and cabinet when they think they are running in VR. Turn this on if a table is missing them.
 - **Advanced**: view, share or clear the log file, and view the settings file. Useful when asking for help.
 - **Support**: opens this guide, writes an email, or takes you to the Discord server.
 - **Credits** lists the people and projects that make Visual Pinball possible.
@@ -245,7 +282,7 @@ ROM based games set their volume in the machine's own menu. Using a Bluetooth or
 It is hidden by default. See [Showing the score view](#showing-the-score-view).
 
 **The table looks like it is missing its backbox or cabinet.**
-Turn on **Force VR Rendering Mode** in the app's settings.
+It is hidden unless you ask for it. See [Showing the cabinet](#showing-the-cabinet).
 
 ## Getting help
 

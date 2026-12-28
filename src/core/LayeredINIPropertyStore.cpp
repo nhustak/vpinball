@@ -5,6 +5,41 @@
 
 #include "utils/fileio.h"
 
+namespace
+{
+
+bool IsINIWhitespace(const char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v'; }
+
+bool IsEncodedINIString(const string& value) { return value.size() >= 2 && value.front() == '"' && value.back() == '"'; }
+
+// Whether a value needs an outer quote pair to survive the INI file (the reader trims whitespace)
+bool NeedsINIQuotes(const string& value) { return !value.empty() && (IsINIWhitespace(value.front()) || IsINIWhitespace(value.back()) || IsEncodedINIString(value)); }
+
+// Strips the outer quotes of an encoded value, or of a hand-quoted one without inner quotes (e.g. "C:\Tables"). Other quoted
+// values are kept, as older versions saved them raw (e.g. the command line "C:\editor.exe" "{file}")
+string DecodeINIString(const string& value)
+{
+   if (!IsEncodedINIString(value))
+      return value;
+   string inner = value.substr(1, value.size() - 2);
+   if (inner.find('"') == string::npos || NeedsINIQuotes(inner))
+      return inner;
+   return value;
+}
+
+string EncodeINIString(const string& value)
+{
+   // The INI file is line based: line breaks are saved as spaces
+   string encoded = value;
+   std::ranges::replace(encoded, '\n', ' ');
+   std::ranges::replace(encoded, '\r', ' ');
+   if (NeedsINIQuotes(encoded))
+      encoded = '"' + encoded + '"';
+   return encoded;
+}
+
+}
+
 namespace VPX::Properties
 {
 
@@ -144,10 +179,11 @@ bool LayeredINIPropertyStore::LoadFromINI(PropertyRegistry::PropId id)
    }
 
    case PropertyDef::Type::String:
-      if (value.empty()) // INI file does not gives us a way to know if the value is undefined or set to empty string, so we consider empty string as undefined
+      if (const string decodedValue = DecodeINIString(value);
+         decodedValue.empty()) // INI file does not gives us a way to know if the value is undefined or set to empty string, so we consider empty string as undefined
          Reset(id);
       else
-         Set(id, value);
+         Set(id, decodedValue);
       break;
 
    default: assert(false); break;
@@ -219,7 +255,7 @@ void LayeredINIPropertyStore::Save()
          if (m_parent && !prop->m_contextualProperty && m_stringValues[id.index].value == m_parent->get().GetString(id))
             m_ini[prop->m_groupId].remove(prop->m_propId);
          else
-            m_ini[prop->m_groupId][prop->m_propId] = m_stringValues[id.index].value;
+            m_ini[prop->m_groupId][prop->m_propId] = EncodeINIString(m_stringValues[id.index].value);
       }
       else
       {

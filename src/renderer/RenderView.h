@@ -88,6 +88,7 @@ public:
    int GetDisplayWidth() const; // Playfield display width, taking in consideration stretching applied by some stereo modes
    int GetDisplayHeight() const; // Playfield display height, taking in consideration stretching applied by some stereo modes
    float GetDisplayAspectRatio() const;
+   bool UseColumnInterlacedStereo() const; // Interlaced stereo reaches the display panel as columns instead of rows (display rotated by an odd quarter turn)
 
    // Pipeline features (what the view's record performs; replaces the VR desktop render's hardcoded differences)
    void SetRenderScene(const bool render) { m_renderScene = render; }
@@ -124,6 +125,7 @@ public:
    // Per-frame derived state, recomputed by each Render from the flags above and the table's view mode
    bool HasNoBackdrop() const { return m_noBackdrop; }
    unsigned int GetVisibilityMask() const { return m_visibilityMask; }
+   bool IsShowingCabinet() const { return m_showingCabinet; }
 
    // Camera state
    const ModelViewProj& GetMVP()
@@ -287,6 +289,7 @@ private:
 
    // Per-frame derived state (see Render)
    unsigned int m_visibilityMask = 0xFFFF;
+   bool m_showingCabinet = false; // Player.ShowCabinetOverride applies: the VR parts are shown without a headset
    bool m_noBackdrop = false;
 
    ShadeMode m_shadeMode = ShadeMode::Default;

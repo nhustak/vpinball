@@ -100,9 +100,9 @@ Renderer::Renderer(PinTable* const table, VPX::Window* wnd, VideoSyncMode& syncM
       renderWidth = g_pplayer->m_vrDevice->GetEyeWidth();
       renderHeight = g_pplayer->m_vrDevice->GetEyeHeight();
    }
-   else if (m_stereo3D == STEREO_SBS)
+   else if (m_stereo3D == STEREO_SBS || view->UseColumnInterlacedStereo())
    {
-      // Side by side fits the 2 views along the output width, so each view is rendered at half the output width
+      // Side by side (and column interlaced) fits the 2 views along the output width, so each view is rendered at half the output width
       renderWidth = wnd->GetPixelWidth() / 2;
       renderHeight = wnd->GetPixelHeight();
    }
@@ -280,6 +280,7 @@ void Renderer::ApplyTableSettings()
       m_decalImage = BaseTexture::CreateFromFile(m_decalImagePath, m_table->GetSettings().GetPlayer_MaxTexDimension());
    }
    m_vrApplyColorKey = m_stereo3D == STEREO_VR && m_table->GetSettings().GetPlayerVR_UsePassthroughColor();
+   m_showCabinet = m_table->GetSettings().GetPlayer_ShowCabinetOverride();
    m_visualNudgeStrength = m_table->GetSettings().GetPlayer_NudgeStrength();
 
    // HDR2020 output disables bloom and boosts exposure
@@ -369,12 +370,12 @@ void Renderer::SetupEnvironmentMap()
    PLOGI << "Environment map mipmaps and irradiance computed"; // For profiling
 }
 
-void Renderer::SetTable(PinTable* const table)
+void Renderer::SetTable(PinTable* const table, const bool sharedBaseTable)
 {
    assert(table != nullptr);
    const Texture* const previousEnvImage = m_table->GetImage(m_table->m_envImage);
    m_table = table;
-   m_sceneLighting.SetTable(table);
+   m_sceneLighting.SetTable(table, !sharedBaseTable);
 
    // Drop renderable initialization requests targeting the previous table
    m_renderableToInit.clear();
@@ -468,13 +469,18 @@ Renderer::~Renderer()
    delete m_renderDevice;
 }
 
-Renderer::SceneLighting::SceneLighting(PinTable* const table)
-   : m_table(table)
+Renderer::SceneLighting::SceneLighting(PinTable* const table) { SetTable(table, true); }
+
+void Renderer::SceneLighting::SetTable(PinTable* const table, const bool reloadSettings)
 {
-   m_mode = m_table->GetSettings().GetPlayer_OverrideTableEmissionScale() ? m_table->GetSettings().GetPlayer_DynamicDayNight() ? Mode::DayNight : Mode::User : Mode::Table;
-   m_latitude = m_table->GetSettings().GetPlayer_Latitude();
-   m_longitude = m_table->GetSettings().GetPlayer_Longitude();
-   m_userLightLevel = m_table->GetSettings().GetPlayer_EmissionScale();
+   m_table = table;
+   if (reloadSettings)
+   {
+      m_mode = m_table->GetSettings().GetPlayer_OverrideTableEmissionScale() ? m_table->GetSettings().GetPlayer_DynamicDayNight() ? Mode::DayNight : Mode::User : Mode::Table;
+      m_latitude = m_table->GetSettings().GetPlayer_Latitude();
+      m_longitude = m_table->GetSettings().GetPlayer_Longitude();
+      m_userLightLevel = m_table->GetSettings().GetPlayer_EmissionScale();
+   }
    Update();
 }
 
@@ -1621,6 +1627,8 @@ void Renderer::RenderItem(IEditable* const editable, bool isNoBackdrop)
       return;
 
    const PartGroupData::SpaceReference spaceReference = editable->GetPartGroup() ? editable->GetPartGroup()->GetReferenceSpace() : PartGroupData::SpaceReference::Playfield;
+   if (spaceReference == PartGroupData::SpaceReference::Room && m_showCabinet == 1 && m_activeView->IsShowingCabinet())
+      return;
    SetSpaceReference(spaceReference, false);
 
    // Parts flagged as "Show in Editor" are rendered shaded, even in wireframe shade modes
@@ -2179,7 +2187,7 @@ RenderTarget* Renderer::SetupAncillaryRenderTarget(
 static const string s_displaySettingsPages[] = { "settings/display_playfield"s, "settings/display_backglass"s, "settings/display_scoreview"s, "settings/display_topper"s };
 
 // The frontend renders on the playfield window: embedded ancillary panes would
-// overlay the wheel — only actual ancillary windows are kept for its media. The
+// overlay it — only actual ancillary windows are kept for its theme outputs. The
 // configured output mode is preserved so it can be edited and applies to play
 // sessions; embedded content is only suppressed while the frontend runs.
 static bool IsEmbeddedOutputSuppressedInFrontend(const VPX::RenderOutput& output)
@@ -2465,6 +2473,12 @@ VPXRenderContext2D& Renderer::GetAncillaryRenderContext(
    return m_ancillaryRenderContext;
 }
 
+const Matrix3D& Renderer::GetAncillaryOutputTransform(const VPXRenderContext2D* ctx) { return static_cast<AncillaryRenderSetup*>(ctx->rendererData)->outputTransform; }
+
+bool Renderer::IsAncillaryOutputLinear(const VPXRenderContext2D* ctx) { return static_cast<AncillaryRenderSetup*>(ctx->rendererData)->isOutputLinear; }
+
+void Renderer::SetAncillaryContentBounds(VPXRenderContext2D* ctx, const vec4& bounds) { static_cast<AncillaryRenderSetup*>(ctx->rendererData)->contentBounds = bounds; }
+
 void Renderer::RenderAncillaryWindow(VPXWindowId window, const VPX::RenderOutput& output, RenderTarget* embedRT, const vector<AncillaryRendererDef>& ancillaryWndRenderers)
 {
    const bool isAdjusted = g_pplayer->m_liveUI->m_inGameUI.IsOpened(s_displaySettingsPages[window]);
@@ -2543,6 +2557,7 @@ void Renderer::RenderAncillaryWindow(VPXWindowId window, const VPX::RenderOutput
                        : kSDRWindowDisplayOutput;
    VPXRenderContext2D& context = GetAncillaryRenderContext(
       window, static_cast<float>(swapAxes ? m_outputH : m_outputW), static_cast<float>(swapAxes ? m_outputW : m_outputH), true, isOutputLinear, displayOutput, 0.f);
+   m_ancillaryRenderSetup.outputTransform = outputTransform;
    if (!suppressEmbeddedContent)
    {
       for (auto& renderer : ancillaryWndRenderers)
