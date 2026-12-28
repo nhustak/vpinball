@@ -603,6 +603,9 @@
     <ClCompile Include="$(SolutionDir)/../../src/ui/live/editor/BlueprintContextMenu.cpp">
       <Filter>ui\live\editor</Filter>
     </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../src/ui/live/editor/BlueprintExport.cpp">
+      <Filter>ui\live\editor</Filter>
+    </ClCompile>
     <ClCompile Include="$(SolutionDir)/../../src/ui/live/editor/BlueprintPane.cpp">
       <Filter>ui\live\editor</Filter>
     </ClCompile>
@@ -1961,6 +1964,9 @@
     <ClInclude Include="$(SolutionDir)/../../src/ui/live/editor/PhysicsProfileWizard.h">
       <Filter>ui\live\editor</Filter>
     </ClInclude>
+    <ClInclude Include="$(SolutionDir)/../../src/ui/live/editor/BlueprintExport.h">
+      <Filter>ui\live\editor</Filter>
+    </ClInclude>
     <ClInclude Include="$(SolutionDir)/../../src/ui/live/editor/BlueprintPane.h">
       <Filter>ui\live\editor</Filter>
     </ClInclude>
@@ -3171,6 +3177,9 @@
       <Filter>input</Filter>
     </ClInclude>
     <ClInclude Include="$(SolutionDir)/../../src/input/InputAction.h">
+      <Filter>input</Filter>
+    </ClInclude>
+    <ClInclude Include="$(SolutionDir)/../../src/input/TouchRegions.h">
       <Filter>input</Filter>
     </ClInclude>
     <ClInclude Include="$(SolutionDir)/../../src/input/InputManager.h">

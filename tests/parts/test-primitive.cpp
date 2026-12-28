@@ -184,6 +184,37 @@ TEST_CASE("Primitive part")
       CHECK_FALSE(prim->m_mesh.SaveWavefrontObj(GetTestTmpDir() / "missing_folder" / "mesh.obj", "Prim5"s, MeshUnits::VPUnits));
    }
 
+   SUBCASE("meter OBJ import resets the scale of a built-in shape, and preserves the scale of an imported mesh")
+   {
+      Primitive* const prim = Primitive::COMCreate();
+      prim->Init(0.f, 0.f, false);
+      prim->SetName("Prim6");
+      table->AddPart(prim);
+      prim->Release();
+
+      // Replacing the built-in shape: the real size mesh must not be scaled by the default primitive scale
+      const std::filesystem::path objPath = GetTestTmpDir() / "scaled-mesh.obj";
+      REQUIRE(prim->m_mesh.SaveWavefrontObj(objPath, "Prim6"s, MeshUnits::Meters));
+      CHECK(prim->m_d.m_vSize.x != 1.f);
+      REQUIRE(prim->LoadMesh(objPath, MeshUnits::Meters, false, false, false, false, false));
+      CHECK(prim->m_d.m_use3DMesh);
+      CHECK(prim->m_d.m_vSize.x == 1.f);
+      CHECK(prim->m_d.m_vSize.y == 1.f);
+      CHECK(prim->m_d.m_vSize.z == 1.f);
+
+      // Replacing an imported mesh: export/import round-trip keeps the scale
+      prim->m_d.m_vSize = Vertex3Ds(100.f, 80.f, 60.f);
+      REQUIRE(prim->m_mesh.SaveWavefrontObj(objPath, "Prim6"s, MeshUnits::Meters));
+      REQUIRE(prim->LoadMesh(objPath, MeshUnits::Meters, false, false, false, false, false));
+      CHECK(prim->m_d.m_vSize.x == 100.f);
+      CHECK(prim->m_d.m_vSize.y == 80.f);
+      CHECK(prim->m_d.m_vSize.z == 60.f);
+
+      std::error_code ec;
+      std::filesystem::remove(objPath, ec);
+      std::filesystem::remove(std::filesystem::path(objPath).replace_extension(".mtl"), ec);
+   }
+
    SUBCASE("load bounds embedded mesh counts")
    {
       // Crafted stream: the vertex count shrinks after the vertex blob was loaded,

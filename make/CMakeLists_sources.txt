@@ -98,6 +98,7 @@ set(VPX_SOURCES
    src/input/ButtonMapping.h
    src/input/InputAction.h
    src/input/InputAction.cpp
+   src/input/TouchRegions.h
    src/input/InputManager.h
    src/input/InputManager.cpp
    src/input/InputUiGatePolicy.h
@@ -353,6 +354,8 @@ set(VPX_SOURCES
    src/ui/live/editor/AuditDialog.cpp
    src/ui/live/editor/PhysicsProfileWizard.cpp
    src/ui/live/editor/BlueprintContextMenu.cpp
+   src/ui/live/editor/BlueprintExport.h
+   src/ui/live/editor/BlueprintExport.cpp
    src/ui/live/editor/BlueprintPane.h
    src/ui/live/editor/BlueprintPane.cpp
    src/ui/live/editor/BlueprintRenderContext.h

@@ -1618,6 +1618,7 @@ void Primitive::DropInvalidMesh()
 bool Primitive::LoadMesh(
    const std::filesystem::path &filename, const MeshUnits units, const bool importAbsolutePosition, const bool centerMesh, const bool importMaterial, const bool importAnimation, const bool doForsyth)
 {
+   const bool replacesImportedMesh = m_d.m_use3DMesh;
    m_mesh.Clear();
    m_d.m_use3DMesh = false;
    m_meshBuffer = nullptr;
@@ -1638,14 +1639,6 @@ bool Primitive::LoadMesh(
    if (!m_mesh.LoadWavefrontObj(filename, units))
       return false;
 
-   // Meshes imported in meters are converted to VP units, so the primitive scale is reset to 1
-   if (units == MeshUnits::Meters)
-   {
-      m_d.m_vSize.x = 1.0f;
-      m_d.m_vSize.y = 1.0f;
-      m_d.m_vSize.z = 1.0f;
-   }
-
    if (importAbsolutePosition || centerMesh)
    {
       for (size_t i = 0; i < m_mesh.m_vertices.size(); i++)
@@ -1663,6 +1656,14 @@ bool Primitive::LoadMesh(
          m_d.m_vSize.y = 1.0f;
          m_d.m_vSize.z = 1.0f;
       }
+   }
+   // A mesh in meters has its real size, while a built-in shape is a unit mesh scaled by the primitive size (100 by default):
+   // reset the scale when replacing a built-in shape, keep it when replacing an imported mesh (export does not bake it in)
+   if (units == MeshUnits::Meters && !replacesImportedMesh)
+   {
+      m_d.m_vSize.x = 1.0f;
+      m_d.m_vSize.y = 1.0f;
+      m_d.m_vSize.z = 1.0f;
    }
    if (importAnimation)
    {
