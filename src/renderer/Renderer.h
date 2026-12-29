@@ -281,6 +281,13 @@ public:
    void SetPFReflectionMode(RenderProbe::ReflectionMode mode);
 
    int GetAOMode() const; // 0=Off, 1=Static, 2=Dynamic (effective mode, also accounts for table/display capabilities)
+
+   // VR uses other defaults when the setting is not set explicitly: no post processed antialiasing (blurs the already resampled headset view)
+   // and no screen space reflections (computed per eye, so differing between the eyes, and costly at headset resolution)
+   static constexpr int VR_DEFAULT_FXAA = 0; // Disabled
+   static constexpr bool VR_DEFAULT_SSREFL = false;
+   static int GetFXAASetting(const Settings& settings, bool isVR) { return (isVR && !settings.IsDefined(Settings::m_propPlayer_FXAA)) ? VR_DEFAULT_FXAA : settings.GetPlayer_FXAA(); }
+   static bool GetSSReflSetting(const Settings& settings, bool isVR) { return (isVR && !settings.IsDefined(Settings::m_propPlayer_SSRefl)) ? VR_DEFAULT_SSREFL : settings.GetPlayer_SSRefl(); }
    int GetSelectedAOMode() const { return m_disableAO ? 0 : (m_dynamicAO ? 2 : 1); } // User selected AO mode
    void SetAOMode(int mode); // 0=Disabled, 1=Static, 2=Dynamic
 
@@ -473,6 +480,9 @@ private:
    uint64_t m_ancillaryWndShowTime[VPXWindowId::VPXWINDOW_Topper + 1] = {}; // SDL_GetTicks() of the last lazy show (a demotion is only repaired shortly after it)
    int64_t m_ancillaryWndNextRenderTime[VPXWindowId::VPXWINDOW_Topper + 1] = {}; // Deadline (us, SDL_GetTicksNS time base) of the next OM_WINDOW render pass (per display refresh rate throttling)
    RenderTarget* m_ancillaryWndLastRT[VPXWindowId::VPXWINDOW_Topper + 1] = {}; // Backbuffer of the last OM_WINDOW render pass; a change (swapchain recreation) forces a render
+   int64_t m_ancillaryWndKeepUntil[VPXWindowId::VPXWINDOW_Topper + 1] = {}; // Until when (us) an OM_WINDOW may keep its last frame (then a render is forced)
+   std::array<int, 3> m_ancillaryWndLastLayout[VPXWindowId::VPXWINDOW_Topper + 1] = {}; // Output size and rotation of the last OM_WINDOW render
+   const char* m_ancillaryWndLastRenderer[VPXWindowId::VPXWINDOW_Topper + 1] = {}; // Id of the renderer that drew the last OM_WINDOW render
    int m_ancillaryWndRotation[VPXWindowId::VPXWINDOW_Topper + 1] = {}; // Live rotation of the window content, in clockwise degrees
    vec4 m_ancillaryContentBounds[VPXWindowId::VPXWINDOW_Topper + 1] = {}; // See GetAncillaryContentBounds
    struct AncillaryRenderSetup

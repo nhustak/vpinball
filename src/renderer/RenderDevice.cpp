@@ -1453,17 +1453,10 @@ void RenderDevice::BGFXDesktopRenderLoop(const bgfx::Init& init)
 #endif
 
       // Ensure we have an empty swapchain slot before submitting next frame to GPU
-      // On Vulkan, bgfx waits until the present made MaxPrerenderedFrames - 1 frames before the last one has been displayed
-      // (vkWaitForPresentKHR), so MaxPrerenderedFrames = 1 waits for the last present itself and leaves no frame queued.
-      // Mesa's Wayland WSI (AMD RADV, Intel ANV, NVK) only completes that wait on the compositor's wp_presentation 'presented'
-      // event, which Hyprland sends from the output's page flip completion, i.e. once the frame is on screen. CPU, GPU and
-      // compositor then share a single refresh without overlap, and one missed refresh halves the framerate (120 Hz -> 60 fps).
-      // On Mesa + Wayland use MaxPrerenderedFrames = 2. NVIDIA's proprietary driver holds full rate with 1.
-      // https://gitlab.freedesktop.org/mesa/mesa/-/blob/mesa-26.1.8/src/vulkan/wsi/wsi_common_wayland.c#L2717
+      // On Vulkan, MaxPrerenderedFrames = 1 waits for the last present to be displayed, 2 or 3 for the one before (one frame queued).
+      // Mesa on Wayland only ends that wait once the compositor reports the frame on screen (Hyprland: after the page flip), so 1 leaves little slack:
       // https://gitlab.freedesktop.org/mesa/mesa/-/blob/mesa-26.1.8/src/vulkan/wsi/wsi_common_wayland.c#L2753
-      // https://gitlab.freedesktop.org/mesa/mesa/-/blob/mesa-26.1.8/src/vulkan/wsi/wsi_common_wayland.c#L2999
-      // https://github.com/hyprwm/Hyprland/blob/v0.55.2/src/helpers/Monitor.cpp#L137
-      // https://github.com/hyprwm/Hyprland/blob/v0.55.2/src/protocols/PresentationTime.cpp#L113
+      // If 1 does not hold the refresh rate on Linux, check the CPU governor first: 'powersave' clocks down during this wait.
       if (syncMode == VideoSyncMode::VSM_FRAME_PACING && waitableSwapchain)
       {
          BEGIN_SPAN(tagSpan, "WaitSC")
@@ -1872,7 +1865,8 @@ RenderDevice::RenderDevice(
    // It is configured as the playfield display: all of its settings come from the playfield window properties
    if (isVR && !g_isAndroid)
    {
-      VPX::Window* desktopWnd = new VPX::Window(VPX::GetWindowTitle("Visual Pinball Desktop Display"), g_settingsService.GetActiveSettings(), VPXWindowId::VPXWINDOW_Playfield);
+      VPX::Window* desktopWnd = VPX::Window::GetOrCreate(
+         VPX::GetWindowTitle("Visual Pinball Desktop Display"), g_settingsService.GetActiveSettings(), VPXWindowId::VPXWINDOW_Playfield, false, 0, 0, false, true);
 #ifdef ENABLE_BGFX
       // Color and depth format are likely wrong => use the ones selected by the OpenXR backend
       RenderTarget* backbuffer = new RenderTarget(this, SurfaceType::RT_DEFAULT, BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE, bgfx::TextureFormat::RGBA8, BGFX_INVALID_HANDLE,
@@ -2676,12 +2670,6 @@ RenderDevice::~RenderDevice()
    _fpreset();
 #endif
 
-   // Delete the desktop display window we eventually created in constructor, only now that the render
-   // thread is fully stopped (under BGFX, its swapchain rendering to this window is destroyed by
-   // bgfx::shutdown in the render thread, so the native window must outlive it)
-   if (g_pplayer->IsVR() && m_outputWnd.size() > 1)
-      delete m_outputWnd[1];
-
    assert(m_pendingSharedIndexBuffers.empty());
    assert(m_pendingSharedVertexBuffers.empty());
 }
@@ -2760,6 +2748,16 @@ void RenderDevice::AddWindow(VPX::Window* wnd)
 void RenderDevice::RemoveWindow(VPX::Window* wnd)
 {
    std::erase(m_outputWnd, wnd);
+}
+
+void RenderDevice::ReleaseWindow(VPX::Window* wnd)
+{
+   std::erase(m_outputWnd, wnd);
+   RenderTarget* const backBuffer = wnd->GetBackBuffer();
+   if (backBuffer == nullptr)
+      return;
+   wnd->SetBackBuffer(nullptr);
+   AddEndOfFrameCmd([backBuffer]() { delete backBuffer; });
 }
 
 bool RenderDevice::DepthBufferReadBackAvailable() const

@@ -99,6 +99,66 @@ TEST_CASE("PinTable part")
       table->Release();
    }
 
+   SUBCASE("readers of the script get the pending edits of an editor first")
+   {
+      PinTable* const table = CreateTestTable();
+      table->m_script_text = "Sub Old\nEnd Sub\n";
+      const string pending = "Sub Table1_Init\nPlaySound \"PendingSnd\"\nEnd Sub\n";
+      int flushes = 0;
+      // As the live editor script pane: its edits are only written to the table script by the flush
+      table->m_scriptEditsFlush = [&flushes, table, &pending]()
+      {
+         ++flushes;
+         table->m_script_text = pending;
+      };
+      table->m_vsound.push_back(new VPX::Sound("PendingSnd", "pending.wav", MakeStereoSineWav(0.02f)));
+
+      const TableAudit audit = TableAudit::Run(*table);
+      CHECK(flushes >= 1);
+      CHECK(std::ranges::none_of(audit.items, [](const TableAuditItem& item) { return item.summary.find("Sound 'PendingSnd' is not used") != string::npos; }));
+
+      table->m_script_text = "Sub Old\nEnd Sub\n";
+      const int flushesBeforeCopy = flushes;
+      PinTable* const copy = table->CopyForPlay();
+      REQUIRE(copy != nullptr);
+      CHECK(flushes > flushesBeforeCopy);
+      CHECK(copy->m_script_text == pending);
+      CHECK_FALSE(copy->m_scriptEditsFlush); // The play copy has no editor
+      copy->Release();
+
+      table->m_scriptEditsFlush = nullptr;
+      table->Release();
+   }
+
+   SUBCASE("POV export to the table settings file keeps its other settings")
+   {
+      PinTable* const table = CreateTestTable();
+      const std::filesystem::path iniPath = GetTestTmpDir() / "pov-export-table.ini";
+      {
+         std::ofstream ini(iniPath);
+         ini << "[TableOverride]\nDifficulty = 0.25\n\n[UnknownPluginGroup]\nKey = Value\n";
+      }
+      table->SetSettingsFileName(iniPath);
+      REQUIRE(table->GetSettingsFileName() == iniPath);
+      table->GetViewSetup(ViewSetupID::Desktop).mFOV = 42.f;
+      table->ExportBackdropPOV(iniPath);
+
+      Settings exported;
+      exported.SetIniPath(iniPath);
+      REQUIRE(exported.Load(false));
+      CHECK(exported.GetTableOverride_Difficulty() == 0.25f);
+      CHECK(exported.GetTableOverride_ViewDTFOV() == 42.f);
+      std::ifstream in(iniPath);
+      const string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+      CHECK(content.find("[UnknownPluginGroup]") != string::npos);
+      CHECK(content.find("Key = Value") != string::npos);
+      in.close();
+
+      table->Release();
+      std::error_code ec;
+      std::filesystem::remove(iniPath, ec);
+   }
+
    SUBCASE("part add/remove lifecycle and name lookup")
    {
       PinTable* const table = CreateTestTable();
@@ -474,6 +534,148 @@ TEST_CASE("PinTable part")
       CHECK(table->m_glassBottomHeight == doctest::Approx(300.f));
       undo.Undo();
       CHECK(light->m_d.m_intensity == doctest::Approx(-5.f));
+
+      table->Release();
+   }
+
+   SUBCASE("audit reports orphan assets and removes them undoably")
+   {
+      PinTable* const table = CreateTestTable();
+      PinUndo undo(table);
+
+      VPX::Sound* const orphanSound = new VPX::Sound("OrphanSnd", "orphan.wav", MakeStereoSineWav(0.02f));
+      table->m_vsound.push_back(orphanSound);
+      VPX::Sound* const scriptSound = new VPX::Sound("UsedSnd", "used.wav", MakeStereoSineWav(0.02f));
+      table->m_vsound.push_back(scriptSound);
+      VPX::Sound* const joinedSound = new VPX::Sound("JoinSnd1", "joined.wav", MakeStereoSineWav(0.02f));
+      table->m_vsound.push_back(joinedSound);
+      VPX::Sound* const includedSound = new VPX::Sound("IncludedSnd3", "included.wav", MakeStereoSineWav(0.02f));
+      table->m_vsound.push_back(includedSound);
+      // A script the table loads names a sound too (found along the table file, like the script engine does)
+      table->m_filename = GetTestTmpDir() / "audit-orphans.vpx";
+      {
+         std::ofstream included(GetTestTmpDir() / "audit-orphans-include.vbs");
+         included << "Sub PlayIncluded(n)\nPlaySound \"IncludedSnd\" & n\nEnd Sub\n";
+      }
+
+      const auto importImage = [&table](const string& name)
+      {
+         Texture* const image = Texture::CreateFromFile(GetAssetPath() / "test000-default-table-Ref.webp");
+         REQUIRE(image != nullptr);
+         image->m_name = name;
+         table->m_vimage.push_back(image);
+         return image;
+      };
+      Texture* const orphanImage = importImage("OrphanImg");
+      Texture* const directImage = importImage("DirectImg");
+      Texture* const markdownImage = importImage("MarkdownImg");
+      importImage("Digit7"); // FlexDMD numbered image, named as "VPX.Digit" & n
+      table->m_image = directImage->m_name;
+      table->m_blurb = "Table preview: ![preview](MarkdownImg)";
+
+      const auto addMaterial = [&table](const string& name)
+      {
+         Material* const material = new Material();
+         material->m_name = name;
+         table->AddMaterial(material);
+         return material;
+      };
+      Material* const orphanMaterial = addMaterial("OrphanMat");
+      Material* const directMaterial = addMaterial("DirectMat");
+      table->m_playfieldMaterial = directMaterial->m_name;
+
+      table->m_script_text = "ExecuteGlobal GetTextFile(\"Audit-Orphans-Include.vbs\")\nSub Table1_Init\nPlaySound \"UsedSnd\"\nPlaySound \"JoinSnd\" & ballIndex\n"
+                             "Set img = FlexDMD.NewImage(\"d\", \"VPX.Digit\" & n)\nEnd Sub\n";
+      const TableAudit audit = TableAudit::Run(*table);
+      const auto findItem = [&audit](const string& needle)
+      {
+         const auto it = std::ranges::find_if(audit.items, [&needle](const TableAuditItem& item) { return item.summary.find(needle) != string::npos; });
+         return it != audit.items.end() ? &*it : nullptr;
+      };
+
+      const TableAuditItem* const soundItem = findItem("Sound 'OrphanSnd' is not used");
+      REQUIRE(soundItem != nullptr);
+      CHECK(soundItem->severity == TableAuditItem::Severity::Warning);
+      CHECK(soundItem->sound == orphanSound);
+      CHECK(soundItem->details.find("static analysis") != string::npos);
+      REQUIRE(soundItem->fix != nullptr);
+      const TableAuditItem* const imageItem = findItem("Image 'OrphanImg' is not used");
+      REQUIRE(imageItem != nullptr);
+      CHECK(imageItem->image == orphanImage);
+      REQUIRE(imageItem->fix != nullptr);
+      const TableAuditItem* const materialItem = findItem("Material 'OrphanMat' is not used");
+      REQUIRE(materialItem != nullptr);
+      CHECK(materialItem->material == orphanMaterial);
+      REQUIRE(materialItem->fix != nullptr);
+
+      CHECK(findItem("Sound 'UsedSnd' is not used") == nullptr);
+      CHECK(findItem("Sound 'JoinSnd1' is not used") == nullptr); // The script builds the name with '&'
+      CHECK(findItem("Sound 'IncludedSnd3' is not used") == nullptr); // Named by a script the table loads
+      CHECK(findItem("Image 'Digit7' is not used") == nullptr); // FlexDMD image with a built name
+      CHECK(findItem("Image 'DirectImg' is not used") == nullptr);
+      CHECK(findItem("Image 'MarkdownImg' is not used") == nullptr);
+      CHECK(findItem("Material 'DirectMat' is not used") == nullptr);
+
+      undo.BeginUndo();
+      soundItem->fix(*table, undo);
+      imageItem->fix(*table, undo);
+      materialItem->fix(*table, undo);
+      undo.EndUndo();
+      CHECK(std::ranges::find(table->m_vsound, orphanSound) == table->m_vsound.end());
+      CHECK(std::ranges::find(table->m_vimage, orphanImage) == table->m_vimage.end());
+      CHECK(std::ranges::find(table->m_materials, orphanMaterial) == table->m_materials.end());
+
+      undo.Undo();
+      CHECK(std::ranges::find(table->m_vsound, orphanSound) != table->m_vsound.end());
+      CHECK(std::ranges::find(table->m_vimage, orphanImage) != table->m_vimage.end());
+      CHECK(std::ranges::find(table->m_materials, orphanMaterial) != table->m_materials.end());
+
+      undo.Redo();
+      CHECK(std::ranges::find(table->m_vsound, orphanSound) == table->m_vsound.end());
+      CHECK(std::ranges::find(table->m_vimage, orphanImage) == table->m_vimage.end());
+      CHECK(std::ranges::find(table->m_materials, orphanMaterial) == table->m_materials.end());
+      undo.Undo(); // Back to the attached state owned by the table
+      CHECK(std::ranges::find(table->m_vsound, orphanSound) != table->m_vsound.end());
+      CHECK(std::ranges::find(table->m_vimage, orphanImage) != table->m_vimage.end());
+      CHECK(std::ranges::find(table->m_materials, orphanMaterial) != table->m_materials.end());
+
+      table->Release();
+   }
+
+   SUBCASE("audit reports scriptable names conflicting with VBScript builtins, without renaming them")
+   {
+      PinTable* const table = CreateTestTable();
+
+      Timer* const timer = Timer::COMCreate();
+      timer->Init(10.f, 20.f, false);
+      timer->SetName("Timer");
+      table->AddPart(timer);
+      timer->Release();
+
+      CComObject<Collection>* collection;
+      CComObject<Collection>::CreateInstance(&collection);
+      collection->AddRef();
+      collection->m_name = "Array";
+      table->AddCollection(collection);
+      collection->Release();
+
+      const TableAudit audit = TableAudit::Run(*table);
+      const auto findItem = [&audit](const string& needle)
+      {
+         const auto it = std::ranges::find_if(audit.items, [&needle](const TableAuditItem& item) { return item.summary.find(needle) != string::npos; });
+         return it != audit.items.end() ? &*it : nullptr;
+      };
+      // Reported only: a rename would silently break the references by name (event handlers, surfaces, light sequencers)
+      const TableAuditItem* const timerItem = findItem("'Timer' uses the name of a VBScript built-in");
+      REQUIRE(timerItem != nullptr);
+      CHECK(timerItem->severity == TableAuditItem::Severity::Warning);
+      CHECK(timerItem->part == static_cast<IEditable*>(timer));
+      CHECK(timerItem->details.find("Sub Name_Hit") != string::npos);
+      CHECK(timerItem->fix == nullptr);
+      const TableAuditItem* const collectionItem = findItem("Collection 'Array' uses the name of a VBScript built-in");
+      REQUIRE(collectionItem != nullptr);
+      CHECK(collectionItem->collection == collection);
+      CHECK(collectionItem->fix == nullptr);
 
       table->Release();
    }
@@ -1300,6 +1502,7 @@ TEST_CASE("ScriptInterpreter syntax check parses the table script without runnin
    CHECK(check("Sub Foo()\nEnd Sub\n") == 0);
    CHECK(check("Sub Foo(\nEnd Sub\n") == 1); // Syntax error
    CHECK(check("Err.Raise 5\n") == 0); // Top-level code that would fail if it ran
+   CHECK(check("Sub Table1_OptionEvent(eventId)\nEnd Sub\n") == 0); // Template of the event menu ('event' is a reserved word)
    table->Release();
 }
 

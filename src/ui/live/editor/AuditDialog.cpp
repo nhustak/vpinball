@@ -5,6 +5,7 @@
 
 #include "core/editablereg.h"
 #include "core/player.h"
+#include "parts/Collection.h"
 #include "parts/Material.h"
 #include "parts/pintable.h"
 #include "parts/Sound.h"
@@ -44,6 +45,8 @@ string GetAuditItemSubject(const TableAuditItem &item)
    if (item.part != nullptr)
       return item.part->GetItemType() == eItemTable ? "Table"s
                                                     : LocalString(EditableRegistry::GetTypeNameStringID(item.part->GetItemType())).m_szbuffer + (" '" + item.part->GetName() + '\'');
+   if (item.collection != nullptr)
+      return "Collection '" + item.collection->m_name + '\'';
    if (item.image != nullptr)
       return "Image '" + item.image->m_name + '\'';
    if (item.sound != nullptr)
@@ -129,6 +132,8 @@ void AuditDialog::SelectItem(const int index)
             editor.SetSelection(Selection(it->second));
       }
    }
+   else if (item.collection != nullptr)
+      editor.SetSelection(Selection(item.collection));
    else if (item.image != nullptr)
       editor.SetSelection(Selection(item.image));
    else if (item.sound != nullptr)
@@ -154,6 +159,9 @@ void AuditDialog::ApplyFix(TableAuditItem &item)
       return;
    EditorUI &editor = m_editor;
    const string fixLabel = item.fixLabel; // The item list is refreshed by the fix
+   Texture *const image = item.image;
+   VPX::Sound *const sound = item.sound;
+   Material *const material = item.material;
    editor.m_undo.BeginUndo();
    IEditable *const created = item.fix(*editor.m_table, editor.m_undo);
    editor.m_undo.SetLabel("Audit: " + fixLabel);
@@ -164,6 +172,21 @@ void AuditDialog::ApplyFix(TableAuditItem &item)
       editor.Report(*item.fixFailure);
       return;
    }
+   // An asset the fix removed (kept alive by the undo record) must leave the selection, as for the table data delete actions:
+   // it would be edited while detached, and the undo history may free it
+   const auto deselect = [&editor]<class T>(const vector<T *> &assets, T *const asset, vector<T *> &multiSel, T *&anchor)
+   {
+      if (asset == nullptr || std::ranges::find(assets, asset) != assets.end())
+         return;
+      std::erase(multiSel, asset);
+      if (anchor == asset)
+         anchor = multiSel.empty() ? nullptr : multiSel.back();
+      if (editor.m_selection == Selection(asset))
+         editor.m_selection = multiSel.empty() ? Selection() : Selection(multiSel.back());
+   };
+   deselect(editor.m_table->m_vimage, image, editor.m_multiSelImages, editor.m_outlinerImageAnchor);
+   deselect(editor.m_table->m_vsound, sound, editor.m_multiSelSounds, editor.m_outlinerSoundAnchor);
+   deselect(editor.m_table->m_materials, material, editor.m_multiSelMaterials, editor.m_outlinerMaterialAnchor);
    if (created != nullptr)
    {
       // Same player side setup as CreatePart (the fix only registers the part with the table)

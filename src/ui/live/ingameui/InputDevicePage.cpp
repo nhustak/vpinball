@@ -429,19 +429,19 @@ bool InputDevicePage::AddElementComboItem(const ElementMapping& element, const v
          string with;
          for (const string& other : others)
             with += (with.empty() ? ""s : " and "s) + other;
-         alsoTriggers.push_back(owner->GetLabel() + " with "s + with);
+         alsoTriggers.push_back(owner->GetLabel() + " with " + with);
       }
       else if (owner != shownOwner)
          alsoTriggers.push_back(owner->GetLabel());
       // else: the action owning the dropdown's direct mapping, not an "also"
    }
    if (alsoTriggers.size() == 1)
-      tooltip = "Also triggers "s + alsoTriggers.front();
+      tooltip = "Also triggers " + alsoTriggers.front();
    else if (!alsoTriggers.empty())
    {
       tooltip = "Also triggers:"s;
       for (const string& also : alsoTriggers)
-         tooltip += "\n- "s + also;
+         tooltip += "\n- " + also;
    }
    if (applyFilter && !m_filter.empty())
    {
@@ -628,7 +628,7 @@ bool InputDevicePage::BuildSensorMappingItems(bool& hasMapping)
       const auto addNudgeItem = [this, &addSensorItem](const string& name, const PhysicsSensor& nudgeSensor)
       {
          if (nudgeSensor.IsMapped() && nudgeSensor.GetMapping().GetDeviceId() == m_deviceId)
-            addSensorItem("Nudge "s + name, nudgeSensor.GetMapping().GetAxisId());
+            addSensorItem("Nudge " + name, nudgeSensor.GetMapping().GetAxisId());
       };
       if (const auto* gamepadSensor = dynamic_cast<const VPX::Physics::GamepadNudge*>(sensor.get()))
       {
@@ -879,7 +879,7 @@ void InputDevicePage::RenderDeviceLayout(const ImVec4& rect)
          const SensorMapping& mapping = physicsSensor->GetMapping();
          if (physicsSensor->IsMapped() && mapping.GetDeviceId() == m_deviceId)
             addElementCallout(
-               mapping.GetAxisId(), XRElementNameToFriendly(input.GetDeviceElementName(m_deviceId, mapping.GetAxisId())), std::abs(physicsSensor->GetValue()) > 0.05f, "Plunger "s + name);
+               mapping.GetAxisId(), XRElementNameToFriendly(input.GetDeviceElementName(m_deviceId, mapping.GetAxisId())), std::abs(physicsSensor->GetValue()) > 0.05f, "Plunger " + name);
       };
       addPlungerCallout(sensor->GetPositionSensor(), "pos."s);
       addPlungerCallout(sensor->GetVelocitySensor(), "vel."s);
@@ -892,7 +892,7 @@ void InputDevicePage::RenderDeviceLayout(const ImVec4& rect)
          const SensorMapping& mapping = physicsSensor.GetMapping();
          if (physicsSensor.IsMapped() && mapping.GetDeviceId() == m_deviceId)
             addElementCallout(
-               mapping.GetAxisId(), XRElementNameToFriendly(input.GetDeviceElementName(m_deviceId, mapping.GetAxisId())), std::abs(physicsSensor.GetValue()) > 0.05f, "Nudge "s + name);
+               mapping.GetAxisId(), XRElementNameToFriendly(input.GetDeviceElementName(m_deviceId, mapping.GetAxisId())), std::abs(physicsSensor.GetValue()) > 0.05f, "Nudge " + name);
       };
       if (const auto* gamepadSensor = dynamic_cast<const VPX::Physics::GamepadNudge*>(sensor.get()))
       {
@@ -953,7 +953,7 @@ void InputDevicePage::RenderDeviceLayout(const ImVec4& rect)
          while (common > 0 && l.elementLabel[common - 1] != ' ' && l.elementLabel[common - 1] != '(')
             common--;
       const string& element = common == 0 || common == l.elementLabel.size() ? l.elementLabel : l.elementLabel.substr(common);
-      return element + ": "s + l.actionLabel;
+      return element + ": " + l.actionLabel;
    };
 
    // The leader line lands on the middle of the chip side facing the anchor

@@ -354,7 +354,7 @@ public:
    bool GetEMReelsEnabled() const { return m_renderEMReels; } // Enable dispreel on backdrop
 
    void ImportBackdropPOV(const std::filesystem::path &filename, const bool toUserSettings);
-   void ExportBackdropPOV(const std::filesystem::path &filename) const;
+   void ExportBackdropPOV(const std::filesystem::path &filename);
 
    static std::array<string, 18> VPPelementNames; // names of the fields in a .vpp file
    void ImportVPP(const std::filesystem::path &filename);
@@ -366,6 +366,9 @@ public:
    VPX::Sound *ImportSound(const std::filesystem::path &filename);
    void ReImportSound(VPX::Sound *const pps, const std::filesystem::path &filename);
    bool ExportSound(VPX::Sound *const pps, const std::filesystem::path &filename);
+   // Detach/attach transfer the ownership of an asset without deleting it (for undoable removals); Remove deletes it
+   VPX::Sound *DetachSound(VPX::Sound *const pps);
+   void AttachSound(VPX::Sound *const pps);
    void RemoveSound(VPX::Sound *const pps);
    Texture* ImportImage(const std::filesystem::path &filename, const string &imageName);
    // Takes ownership of an already loaded image, unless the table already holds an image with identical
@@ -376,6 +379,8 @@ public:
    Texture *ReImportImage(Texture *const oldImage, Texture *const image);
    // The first table image with the same content (file data) as 'image', or nullptr
    Texture *FindImageByContent(const Texture *image) const;
+   Texture *DetachImage(Texture *const ppi);
+   void AttachImage(Texture *const ppi);
    void RemoveImage(Texture *const ppi);
 
    Texture *GetImage(const string &szName) const;
@@ -566,6 +571,8 @@ public:
 
 #pragma region Material
 public:
+   Material *DetachMaterial(Material *const pmat);
+   void AttachMaterial(Material *const pmat);
    void RemoveMaterial(Material *const pmat);
    void AddMaterial(Material *const pmat);
    bool IsMaterialNameUnique(const string &name) const;
@@ -816,6 +823,14 @@ public:
    bool m_external_script_bom = false;    // That file starts with a UTF-8 BOM (kept when saving)
    bool m_external_script_cp1252 = false; // That file is legacy Windows-1252 (kept when saving, while all characters fit)
    string m_script_text; // Actual script (either a copy of the original or the one loaded from the override file)
+   // Pending script edits of an editor that writes them to m_script_text once typing pauses (live editor script pane):
+   // every reader of the script calls FlushScriptEdits first
+   std::function<void()> m_scriptEditsFlush;
+   void FlushScriptEdits() const
+   {
+      if (m_scriptEditsFlush)
+         m_scriptEditsFlush();
+   }
 
    CComObject<class ScriptGlobalTable> *m_psgt; // Object to expose to script for global functions
 
