@@ -69,6 +69,16 @@ namespace
       return s;
    }
 
+   // Byte offset of a glyph index in a line (UTF-8 continuation bytes are not glyphs)
+   size_t ByteColumn(const std::string_view line, size_t glyph)
+   {
+      size_t p = 0;
+      for (; p < line.size(); ++p)
+         if ((static_cast<unsigned char>(line[p]) & 0xC0) != 0x80 && glyph-- == 0)
+            break;
+      return p;
+   }
+
    std::string LowerWord(const std::string_view s)
    {
       std::string r(s);
@@ -93,13 +103,14 @@ ScriptPanel::ScriptPanel(EditorUI &editor)
    m_te.SetLanguage(TextEditorVbs::getDefinition());
    m_te.SetPalette(BuildScriptPalette());
    m_te.SetShowLineNumbersEnabled(true);
-   m_te.SetLineFoldingEnabled(true);
+   // No line folding: the widget folds on brackets, which VBScript blocks do not use, and rebuilding the fold list costs on every edit
+   m_te.SetShowMatchingBrackets(true);
    m_te.SetCompletePairedGlyphs(true);
    m_te.SetShowCurrentLineHighlightEnabled(true);
    m_te.SetInsertSpacesOnTabs(false);
    m_te.SetFindReplaceEnabled(true);
    // Any document change (the return value of Render only reports the keyboard edits)
-   m_te.SetChangeCallback([this] { m_teEdited = true; });
+   m_te.SetChangeCallback([this] { MarkEdited(); });
 
    // autocomplete: trigger on typing and on '.' for member completion; Ctrl+Space manually
    m_acConfig.triggerCharacters = ".";
@@ -107,9 +118,8 @@ ScriptPanel::ScriptPanel(EditorUI &editor)
    m_acConfig.userData = this;
    m_te.SetAutoCompleteConfig(&m_acConfig);
 
-   // right-click "go to definition" and hover tooltips on symbols
+   // right-click "go to definition"
    m_te.SetTextContextMenuCallback([this](TextEditor::PopupData &data) { OnContextMenu(data); });
-   m_te.SetTextHoverCallback([this](TextEditor::PopupData &data) { OnTextHover(data); });
 
    BaseDeclarations(); // pin the base word snapshots before the first dynamic merge
    BaseIdentifiers();
@@ -149,83 +159,26 @@ void ScriptPanel::ReparseModel()
    }
 }
 
-// Fills the widget's suggestion list: "x." before the cursor completes x's members
-// (script classes, `Set x = New C` variables, core.vbs classes, table parts), a bare
-// word completes from keywords, builtins, script symbols and API globals
+ScriptLines ScriptPanel::WidgetLines() const
+{
+   return { m_te.GetLineCount(), [this](const size_t line) { return m_te.GetLineText(line); } };
+}
+
+// Fills the widget's suggestion list with what is valid at the cursor (see CompleteScript)
 void ScriptPanel::OnAutoComplete(TextEditor::AutoCompleteState &state)
 {
    if (state.inComment || state.inString)
       return;
 
-   const std::string ctx = m_te.GetContext(state.searchTermStart, [](ImWchar c) { return VbsLex::IsIdentChar(c) || c == '.'; });
-   const size_t lastDot = ctx.rfind('.');
-   const std::string chain = lastDot == std::string::npos ? std::string() : ctx.substr(0, lastDot);
-   const std::string prefix = LowerWord(state.searchTerm);
-
-   std::vector<std::pair<std::string, std::string>> cands;
-   std::unordered_set<std::string> seen;
-   const auto add = [&](std::string suggestion, std::string label)
+   state.suggestions.clear();
+   const TextEditor::DocPos end = state.searchTermEnd;
+   const size_t column = ByteColumn(m_te.GetLineText(end.line), end.index);
+   for (ScriptCompletion &c : CompleteScript(m_model, m_api, WidgetLines(), end.line, column))
    {
-      const std::string key = LowerWord(suggestion);
-      if ((!prefix.empty() && key.compare(0, prefix.size(), prefix) != 0) || !seen.insert(key).second)
-         return;
-      cands.emplace_back(std::move(suggestion), std::move(label));
-   };
-   const auto addSymbol = [&](const Symbol &s)
-   {
-      if (s.name.empty())
-         return;
-      std::string label = s.signature.empty() ? s.name : s.signature;
-      label += "  \xe2\x80\x94 "; // em dash
-      label += SymbolKindName(s.kind);
-      add(s.name, std::move(label));
-   };
-
-   if (!chain.empty())
-   {
-      // member context: resolve the chain's first segment to something with members
-      // (script classes, `Set x = ...` variables, core.vbs classes, COM parts)
-      const std::string first = LowerWord(chain.substr(0, chain.find('.')));
-      for (const Symbol *s : m_api.MembersOf(first, m_model))
-         addSymbol(*s);
-   }
-   else
-   {
-      // "part_" prefix offers the part's event handler names (Sub Part_Event)
-      const size_t underscore = state.searchTerm.find('_');
-      if (underscore != std::string::npos && underscore > 0)
-      {
-         if (const ScriptApiInterface *iface = m_api.InterfaceOfName(state.searchTerm.substr(0, underscore)); iface != nullptr)
-         {
-            const std::string partName = state.searchTerm.substr(0, underscore);
-            for (int i = 0; i < iface->eventCount; ++i)
-               add(partName + "_" + iface->events[i].name, partName + "_" + iface->events[i].name + "(" + iface->events[i].signature + ")  \xe2\x80\x94 event handler");
-         }
-      }
-      for (const std::string &kw : TextEditorVbs::getDefinition()->keywords)
-         add(kw, kw + "  \xe2\x80\x94 keyword");
-      for (const std::string &w : BaseIdentifiers())
-         add(w, w + "  \xe2\x80\x94 builtin");
-      for (const Symbol &s : m_model.Symbols())
-         addSymbol(s);
-      for (const Symbol &s : m_api.Globals())
-         if (!s.name.empty())
-            add(s.name, s.name + "  \xe2\x80\x94 " + s.signature);
-   }
-
-   std::sort(cands.begin(), cands.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
-   state.suggestions.reserve(cands.size());
-   state.labels.reserve(cands.size());
-   for (auto &[suggestion, label] : cands)
-   {
-      state.suggestions.push_back(std::move(suggestion));
-      state.labels.push_back(std::move(label));
+      state.suggestions.push_back(std::move(c.text));
+      state.labels.push_back(std::move(c.label));
    }
 }
-
-// Symbol lookup for go-to-definition: only the table script's own symbols are
-// navigable (core.vbs symbols and COM members have no script location)
-const Symbol *ScriptPanel::FindDefinition(const std::string &word) const { return m_model.Find(word); }
 
 void ScriptPanel::JumpToLine(const size_t line)
 {
@@ -243,105 +196,113 @@ void ScriptPanel::ShowLine(const int line)
    JumpToLine(static_cast<size_t>(std::max(line - 1, 0))); // The text editor's DocPos is 0-based
 }
 
+// Only the table script's own symbols are navigable (core.vbs symbols and COM members have no script location)
 void ScriptPanel::GoToDefinition(const TextEditor::DocPos pos)
 {
-   const std::string ctx = m_te.GetContext(pos, [](ImWchar c) { return VbsLex::IsIdentChar(c) || c == '.'; });
-   const size_t lastDot = ctx.rfind('.');
-   if (lastDot != std::string::npos)
+   const ScriptWord at = ScriptWordAt(WidgetLines(), pos.line, ByteColumn(m_te.GetLineText(pos.line), pos.index));
+   if (at.word.empty())
+      return;
+   if (at.member)
    {
-      // member context: navigate only when the member is declared in this script
-      // (symbols pointing into the table script's own model have a real line number)
-      const std::string first = LowerWord(ctx.substr(0, ctx.find('.')));
-      const std::string word = ctx.substr(lastDot + 1);
       const std::vector<Symbol> &scriptSymbols = m_model.Symbols();
-      for (const Symbol *s : m_api.MembersOf(first, m_model))
-         if (s->lowerName == LowerWord(word))
+      for (const Symbol *s : ScriptMembers(m_model, m_api, pos.line, at.chain))
+         if (s->lowerName == LowerWord(at.word))
          {
             if (!scriptSymbols.empty() && s >= scriptSymbols.data() && s < scriptSymbols.data() + scriptSymbols.size())
-            {
                JumpToLine(static_cast<size_t>(s->line));
-               return;
-            }
-            m_status = s->signature;
+            else
+               m_status = s->signature;
             return;
          }
-      m_status = "No definition for '" + word + "'";
-      return;
    }
-
-   if (const Symbol *s = FindDefinition(ctx); s != nullptr)
+   else
    {
-      JumpToLine(static_cast<size_t>(s->line));
-      return;
+      if (const Symbol *s = FindVisibleSymbol(m_model, pos.line, at.word); s != nullptr)
+      {
+         JumpToLine(static_cast<size_t>(s->line));
+         return;
+      }
+      if (const Symbol *s = m_model.Find(at.word); s != nullptr)
+      {
+         JumpToLine(static_cast<size_t>(s->line));
+         return;
+      }
+      if (const Symbol *s = m_api.CoreModel().Find(at.word); s != nullptr)
+      {
+         m_status = '\'' + at.word + "' is defined in the builtin scripts (" + s->signature + ')';
+         return;
+      }
+      if (const std::string iface = m_api.InterfaceOf(at.word); !iface.empty())
+      {
+         m_status = '\'' + at.word + "' is a script object (" + iface + ')';
+         return;
+      }
    }
-   if (const Symbol *s = m_api.CoreModel().Find(ctx); s != nullptr)
-   {
-      m_status = "'" + ctx + "' is defined in the builtin scripts (" + s->signature + ")";
-      return;
-   }
-   if (const std::string iface = m_api.InterfaceOf(ctx); !iface.empty())
-   {
-      m_status = "'" + ctx + "' is a script object (" + iface + ")";
-      return;
-   }
-   m_status = "No definition for '" + ctx + "'";
+   m_status = "No definition for '" + at.word + '\'';
 }
 
 void ScriptPanel::OnContextMenu(TextEditor::PopupData &data)
 {
-   const std::string word = m_te.GetContext(data.pos, [](ImWchar c) { return VbsLex::IsIdentChar(c) || c == '.'; });
-   if (ImGui::MenuItem(ICON_LC_ARROW_RIGHT "  Go to definition", "F12", false, !word.empty()))
+   // Runs every frame while the menu is open: whether there is a word only needs the line (not the whole document)
+   const string lineText = m_te.GetLineText(data.pos.line);
+   const bool onWord = !ScriptWordAt(lineText, 0, ByteColumn(lineText, data.pos.index)).word.empty();
+   if (ImGui::MenuItem(ICON_LC_ARROW_RIGHT "  Go to definition", "F12", false, onWord))
       GoToDefinition(data.pos);
 }
 
-void ScriptPanel::OnTextHover(TextEditor::PopupData &data)
+// Help on the word under a resting mouse. A plain tooltip: it never takes the mouse, and any click, key,
+// wheel or move to something else dismisses it
+void ScriptPanel::UpdateHover(const bool editorHovered)
 {
-   const auto describe = [this](const Symbol *s, const char *origin)
+   const ImGuiIO &io = ImGui::GetIO();
+   const ImVec2 mouse = ImGui::GetMousePos();
+   if (!editorHovered || ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup) || !m_te.IsMousePosOverGlyph(mouse))
    {
-      if (!s->signature.empty())
-         ImGui::TextUnformatted(s->signature.c_str());
-      else
-         ImGui::TextUnformatted(s->name.c_str());
-      ImGui::TextDisabled("%s%s", SymbolKindName(s->kind), origin);
-      if (!s->comment.empty())
-         ImGui::TextUnformatted(s->comment.c_str());
-   };
-
-   const std::string ctx = m_te.GetContext(data.pos, [](ImWchar c) { return VbsLex::IsIdentChar(c) || c == '.'; });
-   const size_t lastDot = ctx.rfind('.');
-   if (lastDot != std::string::npos)
-   {
-      const std::string first = LowerWord(ctx.substr(0, ctx.find('.')));
-      const std::string word = ctx.substr(lastDot + 1);
-      const std::string lower = LowerWord(word);
-      for (const Symbol *s : m_api.MembersOf(first, m_model))
-         if (s->lowerName == lower)
-         {
-            describe(s, "");
-            return;
-         }
-      ImGui::CloseCurrentPopup(); // nothing known about this member
+      m_hoverLine = SIZE_MAX;
       return;
    }
-
-   if (const Symbol *s = m_model.Find(ctx); s != nullptr)
+   const bool interacting = ImGui::IsAnyMouseDown() || io.MouseWheel != 0.0f || io.MouseWheelH != 0.0f || !io.InputQueueCharacters.empty()
+      || std::ranges::any_of(io.KeysData, [](const ImGuiKeyData &key) { return key.Down; });
+   const TextEditor::DocPos pos = m_te.GetDocPosAtMousePos(mouse);
+   const std::string word = m_te.GetWordAtMousePos(mouse);
+   const bool sameWord = pos.line == m_hoverLine && word == m_hoverWord && std::abs(mouse.x - m_hoverPos.x) <= ImGui::GetFontSize() * static_cast<float>(word.size());
+   if (!sameWord || interacting || (!m_hoverShown && (io.MouseDelta.x != 0.f || io.MouseDelta.y != 0.f)))
    {
-      describe(s, "");
+      // After a click or a key, stay quiet until the mouse moves to another word
+      m_hoverDismissed = interacting || (sameWord && m_hoverDismissed);
+      m_hoverShown = false;
+      m_hoverSince = ImGui::GetTime();
+      m_hoverLine = pos.line;
+      m_hoverWord = word;
+      m_hoverPos = mouse;
       return;
    }
-   if (const Symbol *s = m_api.CoreModel().Find(ctx); s != nullptr)
-   {
-      describe(s, " (builtin scripts)");
+   if (m_hoverDismissed || ImGui::GetTime() - m_hoverSince < 0.6)
       return;
+   if (!m_hoverShown)
+   {
+      m_hoverShown = true;
+      m_hoverPos = mouse;
+      const bool hasError = m_errorLines.contains(pos.line) // Already has its own tooltip
+         || std::ranges::any_of(m_model.Diagnostics(), [&pos](const ScriptDiagnostic &d) { return static_cast<size_t>(d.line) == pos.line; });
+      m_hoverHint = hasError ? ScriptHint {} : DescribeScript(m_model, m_api, WidgetLines(), pos.line, ByteColumn(m_te.GetLineText(pos.line), pos.index));
    }
-   for (const Symbol &s : m_api.Globals())
-      if (s.lowerName == LowerWord(ctx))
+   if (m_hoverHint.title.empty())
+      return;
+   ImGui::SetNextWindowPos(ImVec2(m_hoverPos.x, m_hoverPos.y - ImGui::GetTextLineHeight()), ImGuiCond_Always, ImVec2(0.f, 1.f));
+   if (ImGui::BeginTooltip())
+   {
+      ImGui::PushTextWrapPos(ImGui::GetFontSize() * 35.f);
+      ImGui::TextUnformatted(m_hoverHint.title.c_str());
+      if (!m_hoverHint.detail.empty())
       {
-         ImGui::TextUnformatted(s.name.c_str());
-         ImGui::TextDisabled("script object (%s)", s.signature.c_str());
-         return;
+         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+         ImGui::TextUnformatted(m_hoverHint.detail.c_str());
+         ImGui::PopStyleColor();
       }
-   ImGui::CloseCurrentPopup(); // no info for this word: don't flash an empty popup
+      ImGui::PopTextWrapPos();
+      ImGui::EndTooltip();
+   }
 }
 
 // Gutter marker + squiggly underline for one script engine diagnostic (1-based line), the first one of each line only
@@ -397,7 +358,7 @@ void ScriptPanel::LoadScript(const string &script, const bool keepUndo)
       m_te.SetText(text);
    m_teSynced = m_te.GetText();
    m_teLossy = m_teSynced != text;
-   m_teEdited = false;
+   DropPendingEdits();
 }
 
 // Writes a widget text (line feeds only) to the table script, restoring CR LF line ends when the script had them
@@ -417,29 +378,58 @@ void ScriptPanel::StoreScriptText(PinTable *const table, string text)
    }
    table->m_script_text = std::move(text);
    m_teSyncedScript = table->m_script_text;
-   m_notifyTableEditorAt = ImGui::GetTime();
+   // Written once the edits paused: tell the Win32 code view and reparse the model right away
+   m_notifyTableEditorAt = 0.0;
    table->SetDirtyScript(SaveDirtyState::Dirty);
    m_modelDirty = true;
-   m_modelDirtyAt = ImGui::GetTime();
+   m_modelDirtyAt = 0.0;
    m_status.clear();
    ClearErrors(); // diagnostics point at stale positions after an edit
 }
 
 // Writes the widget text back to the table script after any change of the widget's document (typing, autocomplete,
-// find/replace, menu actions, undo/redo); reloads (LoadScript) are already in sync
-void ScriptPanel::SyncScript(PinTable *const table)
+// find/replace, menu actions, undo/redo); reloads (LoadScript) are already in sync. Copying the whole script costs a few ms on large
+// scripts, so it is done once the edits pause, or when forced before something reads the script (see PinTable::FlushScriptEdits)
+void ScriptPanel::SyncScript(const bool force)
 {
-   if (!m_teEdited)
+   if (!m_teEdited || (!force && ImGui::GetTime() - m_teEditedAt < 0.25))
       return;
+   PinTable *const table = m_teEditedTable; // Kept alive until written: the widget still holds its text
+   m_teEditedTable = nullptr;
    m_teEdited = false;
-   if (m_teLossy) // Read-only, but some widget API edits do not check it
+   if (table == nullptr)
       return;
    string text = m_te.GetText();
-   if (text == m_teSynced)
-      return;
-   m_teSynced = text;
-   StoreScriptText(table, std::move(text));
+   if (!m_teLossy && text != m_teSynced) // Lossy: read-only, but some widget API edits do not check it
+   {
+      m_teSynced = text;
+      StoreScriptText(table, std::move(text));
+   }
+   table->Release();
 }
+
+void ScriptPanel::MarkEdited()
+{
+   m_teEdited = true;
+   m_teEditedAt = ImGui::GetTime();
+   if (m_teEditedTable == nullptr && m_teTable != nullptr)
+   {
+      m_teEditedTable = m_teTable;
+      m_teEditedTable->AddRef();
+   }
+}
+
+void ScriptPanel::DropPendingEdits()
+{
+   m_teEdited = false;
+   if (m_teEditedTable != nullptr)
+   {
+      m_teEditedTable->Release();
+      m_teEditedTable = nullptr;
+   }
+}
+
+void ScriptPanel::FlushScriptEdits() { SyncScript(true); }
 
 // The user accepts the lossy round trip: the widget's normalized text replaces the table script, dropping
 // the text the widget can not hold (invalid UTF-8), and edition is force-enabled
@@ -564,6 +554,7 @@ void ScriptPanel::HighlightOccurrences(const std::string &word)
 // (part property writes saved with the table, sounds, renderer settings, an endless loop freezing the editor)
 void ScriptPanel::CheckSyntax()
 {
+   FlushScriptEdits();
    ClearErrors();
    std::erase_if(m_errorLog, [](const ErrorLogEntry &entry) { return entry.type == ScriptInterpreter::ErrorType::Compile; }); // Replaced by this check's
    int errorCount = 0;
@@ -701,9 +692,9 @@ void ScriptPanel::RenderEditMenu()
                for (int e = 0; e < iface->eventCount; ++e)
                {
                   const ScriptApiEntry &event = iface->events[e];
-                  const std::string handlerName = global.name + "_" + event.name;
+                  const std::string handlerName = global.name + '_' + event.name;
                   const Symbol *const handler = m_model.Find(handlerName);
-                  const std::string label = handlerName + "(" + event.signature + ")" + (handler != nullptr ? "  \xe2\x80\x94 go to" : "");
+                  const std::string label = handlerName + '(' + event.signature + ')' + (handler != nullptr ? "  \xe2\x80\x94 go to" : "");
                   if (ImGui::MenuItem(label.c_str(), nullptr, false, handler != nullptr || canEdit))
                   {
                      if (handler != nullptr)
@@ -711,7 +702,7 @@ void ScriptPanel::RenderEditMenu()
                      else
                      {
                         const TextEditor::DocPos pos = m_te.GetMainCursorPosition();
-                        m_te.ReplaceTextInCurrentCursor("Sub " + handlerName + "(" + event.signature + ")\n\t\nEnd Sub\n");
+                        m_te.ReplaceTextInCurrentCursor("Sub " + handlerName + '(' + event.signature + ")\n\t\nEnd Sub\n");
                         m_te.SetCursor(TextEditor::DocPos(pos.line + 1, 1));
                      }
                   }
@@ -807,9 +798,9 @@ void ScriptPanel::DuplicateLine()
    const TextEditor::DocPos pos = m_te.GetMainCursorPosition();
    const std::string line = m_te.GetLineText(pos.line);
    if (pos.line + 1 < m_te.GetLineCount())
-      m_te.InsertSectionText(TextEditor::DocPos(pos.line + 1, 0), line + "\n");
+      m_te.InsertSectionText(TextEditor::DocPos(pos.line + 1, 0), line + '\n');
    else // the last line has no trailing newline: add one before the copy
-      m_te.InsertSectionText(TextEditor::DocPos(pos.line, line.size()), "\n" + line);
+      m_te.InsertSectionText(TextEditor::DocPos(pos.line, line.size()), '\n' + line);
    m_te.SetCursor(TextEditor::DocPos(pos.line + 1, pos.index));
    m_te.SetFocus();
 }
@@ -890,7 +881,12 @@ void ScriptPanel::ConvertIndentation(const bool toTabs)
    m_te.SetFocus();
 }
 
-ScriptPanel::~ScriptPanel() { StopExternalSession(); }
+ScriptPanel::~ScriptPanel()
+{
+   *m_flushToken = nullptr;
+   SyncScript(true); // The table may outlive the editor (back to the Win32 editor): keep the last edits (no ImGui call on this path)
+   StopExternalSession();
+}
 
 void ScriptPanel::Show()
 {
@@ -948,6 +944,7 @@ void ScriptPanel::OpenInExternalEditor()
 {
    if (m_extEditorCmd.empty() || m_editor.IsInspectMode() || m_editor.m_table->IsLocked())
       return;
+   FlushScriptEdits();
 
    // Write the script of the edited (base) table to the watched temporary file
    PinTable *const baseTable = m_editor.m_table->m_liveBaseTable ? m_editor.m_table->m_liveBaseTable : m_editor.m_table;
@@ -965,13 +962,13 @@ void ScriptPanel::OpenInExternalEditor()
          return;
       }
       m_extTable = baseTable;
-      m_extFile = tempDir / ("vpinball_"s + (name.empty() ? "table"s : name) + ".vbs"s);
+      m_extFile = tempDir / ("vpinball_" + (name.empty() ? "table"s : name) + ".vbs");
    }
    {
       std::ofstream file(m_extFile, std::ios::binary | std::ios::trunc);
       if (!file)
       {
-         m_editor.m_liveUI.PushNotification("Failed to write the script file '"s + PathToUTF8(m_extFile) + '\'', 10000);
+         m_editor.m_liveUI.PushNotification("Failed to write the script file '" + PathToUTF8(m_extFile) + '\'', 10000);
          return;
       }
       file.write(m_extTable->m_script_text.data(), static_cast<std::streamsize>(m_extTable->m_script_text.size()));
@@ -1005,7 +1002,7 @@ void ScriptPanel::OpenInExternalEditor()
    SDL_Process *const process = SDL_CreateProcess(argv.data(), false);
    if (process == nullptr)
    {
-      m_editor.m_liveUI.PushNotification("Failed to launch external editor '"s + args.front() + "': "s + SDL_GetError(), 10000);
+      m_editor.m_liveUI.PushNotification("Failed to launch external editor '" + args.front() + "': " + SDL_GetError(), 10000);
       return;
    }
    if (m_extProcess != nullptr)
@@ -1048,6 +1045,9 @@ void ScriptPanel::StopExternalSession()
 
 void ScriptPanel::Update()
 {
+   // Pending edits are written once they pause, also while the pane is not rendered
+   SyncScript(false);
+
    // External editing session housekeeping (kept running while the pane is closed):
    // the session is bound to the edited (base) table, dropped when the table is replaced
    PinTable *const baseTable = m_editor.m_table->m_liveBaseTable ? m_editor.m_table->m_liveBaseTable : m_editor.m_table;
@@ -1161,7 +1161,14 @@ void ScriptPanel::RenderPane(const AreaRect &rect, const int leafId)
       const bool scriptTextChanged = table->m_script_text != m_teSyncedScript;
       if (m_teTable != table)
       {
+         SyncScript(true); // Pending edits go to their table before the widget reloads another one
          m_teTable = table;
+         // Readers of the table script get the pending edits first (only while this panel edits that table)
+         table->m_scriptEditsFlush = [token = std::weak_ptr<ScriptPanel *>(m_flushToken), table]()
+         {
+            if (const std::shared_ptr<ScriptPanel *> panel = token.lock(); panel && *panel && (*panel)->m_teEditedTable == table)
+               (*panel)->FlushScriptEdits();
+         };
          LoadScript(table->m_script_text, false);
          m_modelDirty = true;
          m_modelDirtyAt = 0.0;
@@ -1251,7 +1258,7 @@ void ScriptPanel::RenderPane(const AreaRect &rect, const int leafId)
       ImGui::PushFont(m_editor.m_liveUI.GetMonoFont(), m_editor.m_liveUI.GetMonoFont()->LegacySize * m_fontZoom);
       const ImGuiWindowFlags teFlags = wordWrap ? ImGuiWindowFlags_NoMove : (ImGuiWindowFlags_NoMove | ImGuiWindowFlags_HorizontalScrollbar);
       if (m_te.Render("##script", ImVec2(-FLT_MIN, -FLT_MIN), ImGuiChildFlags_None, teFlags))
-         m_teEdited = true; // Keyboard edits are reported right away, the change callback catches up with the others
+         MarkEdited(); // Keyboard edits are reported right away, the change callback catches up with the others
       if (ImGuiWindow *const scriptWindow = ImGui::FindWindowByID(scriptWindowId); scriptWindow != nullptr)
       {
          m_teSavedScroll = scriptWindow->Scroll;
@@ -1260,10 +1267,12 @@ void ScriptPanel::RenderPane(const AreaRect &rect, const int leafId)
          if (scriptWindow->ScrollTarget.y < FLT_MAX)
             m_teSavedScroll.y = scriptWindow->ScrollTarget.y;
       }
-      if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+      const bool editorHovered = ImGui::IsItemHovered();
+      if (editorHovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
          HighlightOccurrences(m_te.GetWordAtMousePos(ImGui::GetMousePos())); // Under the editor font, as the widget measured it
       ImGui::PopFont();
-      SyncScript(table);
+      UpdateHover(editorHovered);
+      SyncScript(false);
       if (ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows))
       {
          m_teFocusFrame = ImGui::GetFrameCount();

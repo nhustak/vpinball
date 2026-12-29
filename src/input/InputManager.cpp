@@ -1071,7 +1071,7 @@ void InputManager::OnTouchActionChanged(unsigned int actionId, bool isPressed)
 void InputManager::CreateInputActions()
 {
 
-   auto keyMapping = [](const SDL_Scancode sdlScancode) { return sdlScancode == SDL_SCANCODE_UNKNOWN ? ""s : ("Key;"s + std::to_string(static_cast<int>(sdlScancode))); };
+   auto keyMapping = [](const SDL_Scancode sdlScancode) { return sdlScancode == SDL_SCANCODE_UNKNOWN ? ""s : ("Key;" + std::to_string(static_cast<int>(sdlScancode))); };
 
    const auto isBareKeyboardModifier = [this](const InputAction::Binding& b)
    {
@@ -2182,7 +2182,7 @@ LRESULT CALLBACK InputManager::LowLevelKeyboardProc(int nCode, WPARAM wParam, LP
       }
       return 1;
    }
-   return CallNextHookEx(g_pplayer ? g_pplayer->m_pininput.m_hKeyboardHook : nullptr, nCode, wParam, lParam);
+   return CallNextHookEx(nullptr, nCode, wParam, lParam);
 }
 
 void InputManager::AllowAccessibilityShortcutKeys(bool bAllowKeys)

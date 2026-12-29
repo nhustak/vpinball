@@ -192,6 +192,7 @@ Player::Player(PinTable *const table, const PlayMode playMode, LoadProgress &loa
    if (const char* const drv = SDL_GetCurrentVideoDriver()) {
       PLOGI << "SDL video driver: " << drv;
    }
+   SDL_DisableScreenSaver(); // The frontend allows it again once idle (set explicitly as SDL may keep the state of a previous session)
 
    if ((m_playMode == PlayMode::Play) || (m_playMode == PlayMode::CaptureAttract))
       SDL_HideCursor();
@@ -345,7 +346,7 @@ Player::Player(PinTable *const table, const PlayMode playMode, LoadProgress &loa
    const StereoMode stereo3D = useVR ? STEREO_VR : m_ptable->GetSettings().GetPlayer_Stereo3D();
    #endif
 
-   PLOGI << "Creating main window"; // For profiling
+   PLOGI << "Setting up main window"; // For profiling
    {
       const Settings& settings = g_settingsService.GetAppSettings(); // Always use main application settings (not overridable per table)
       if (stereo3D == STEREO_VR)
@@ -365,7 +366,10 @@ Player::Player(PinTable *const table, const PlayMode playMode, LoadProgress &loa
       {
          const string frontendDisplayOverride = (m_playMode == PlayMode::Frontend) ? ResolveFrontendDisplayId(settings) : string();
          m_usingSeparateFrontendDisplay = !frontendDisplayOverride.empty();
-         m_playfieldWnd = new VPX::Window(VPX::GetWindowTitle("Visual Pinball X"), settings, VPXWindowId::VPXWINDOW_Playfield, false, 0, 0, false, frontendDisplayOverride);
+         m_playfieldWnd = VPX::Window::GetOrCreate(
+            VPX::GetWindowTitle("Visual Pinball X"), settings, VPXWindowId::VPXWINDOW_Playfield, false, 0, 0, false, true, frontendDisplayOverride);
+         if (m_captureOptions.hideWindows)
+            m_playfieldWnd->Show(false);
          if (m_playfieldWnd->GetCore() != nullptr)
          {
             const string effectiveDisplay = m_usingSeparateFrontendDisplay ? frontendDisplayOverride : settings.GetWindow_Display(VPXWindowId::VPXWINDOW_Playfield);
@@ -431,7 +435,7 @@ Player::Player(PinTable *const table, const PlayMode playMode, LoadProgress &loa
    m_frameMutexHeld = true; // The render device constructor locked the frame mutex for the game thread
 #endif
 
-   SetupAncillaryOutputs(nullptr);
+   SetupAncillaryOutputs(true);
 
    // Disable static prerendering for VR
    if (stereo3D == STEREO_VR)
@@ -1192,39 +1196,15 @@ void Player::ProcessTableTransitions()
    }
 }
 
-// Ancillary outputs (backglass, score view, topper) are created from the table settings: their mode, and for windows and embedded
-// outputs their construction settings (display, geometry, fullscreen mode).
-static bool AncillaryOutputSettingsDiffer(const int wndId, const Settings &a, const Settings &b)
-{
-   return a.GetWindow_Display(wndId) != b.GetWindow_Display(wndId) //
-      || a.GetWindow_FullScreen(wndId) != b.GetWindow_FullScreen(wndId) //
-      || a.GetWindow_Width(wndId) != b.GetWindow_Width(wndId) //
-      || a.GetWindow_Height(wndId) != b.GetWindow_Height(wndId) //
-      || a.GetWindow_FSWidth(wndId) != b.GetWindow_FSWidth(wndId) //
-      || a.GetWindow_FSHeight(wndId) != b.GetWindow_FSHeight(wndId) //
-      || a.GetWindow_FSRefreshRate(wndId) != b.GetWindow_FSRefreshRate(wndId) //
-      || a.GetWindow_FSColorDepth(wndId) != b.GetWindow_FSColorDepth(wndId) //
-      || a.GetWindow_WndX(wndId) != b.GetWindow_WndX(wndId) //
-      || a.GetWindow_WndY(wndId) != b.GetWindow_WndY(wndId);
-}
-
-// Evaluates the ancillary outputs against the table settings, creating, recreating or dropping them as needed. Outputs whose
-// settings are unchanged carry over with their live state (position adjusted by dragging, ...). SetMode is idempotent for
-// unchanged outputs, so the common case of tables sharing their output configuration is a no-op.
-void Player::SetupAncillaryOutputs(const PinTable *const previousTable)
+// Evaluates the ancillary outputs against the table settings. Windowed outputs use shared windows which are reconfigured
+// in place when needed. New player sessions reapply their stored layout; in-place table transitions keep the live state
+// (position adjusted by dragging, ...) of outputs whose settings are unchanged, making the common case a no-op.
+void Player::SetupAncillaryOutputs(bool reapplyWindowLayout)
 {
    Settings &settings = m_ptable->GetSettings();
    for (int wndId = VPXWindowId::VPXWINDOW_Backglass; wndId <= VPXWindowId::VPXWINDOW_Topper; wndId++)
    {
       VPX::RenderOutput &output = wndId == VPXWindowId::VPXWINDOW_Backglass ? m_backglassOutput : wndId == VPXWindowId::VPXWINDOW_ScoreView ? m_scoreViewOutput : m_topperOutput;
-      VPX::Window *const windowBefore = output.GetWindow();
-
-      // Outputs are created from the table settings: when these differ between the previous and the new table, drop the output
-      // so that it is recreated below with the new table configuration
-      if (previousTable != nullptr && output.GetMode() != VPX::RenderOutput::OM_DISABLED && output.GetMode() != VPX::RenderOutput::OM_CAPTURE
-         && AncillaryOutputSettingsDiffer(wndId, previousTable->GetSettings(), settings))
-         output.SetMode(settings, VPX::RenderOutput::OM_DISABLED);
-
       VPX::RenderOutput::OutputMode targetMode = static_cast<VPX::RenderOutput::OutputMode>(settings.GetWindow_Mode(wndId));
       // When the frontend is placed on a dedicated screen (e.g. ScoreView or Backglass), keep any ancillary
       // window configured for that same display disabled during Frontend mode so it does not cover the frontend UI.
@@ -1234,16 +1214,8 @@ void Player::SetupAncillaryOutputs(const PinTable *const previousTable)
          if (ancDisplayId == m_createdMainDisplayId)
             targetMode = VPX::RenderOutput::OM_DISABLED;
       }
-      output.SetMode(settings, targetMode);
-
-#if defined(ENABLE_BGFX)
-      // Keep the render device window registration in sync with the output windows (created hidden, only shown when rendering them)
-      VPX::Window *const windowAfter = output.GetWindow();
-      if (windowBefore != nullptr && windowBefore != windowAfter)
-         m_renderer->m_renderDevice->RemoveWindow(windowBefore);
-      if (windowAfter != nullptr && windowAfter != windowBefore)
-         m_renderer->m_renderDevice->AddWindow(windowAfter);
-#endif
+      // Shared windows are reconfigured in place and registered with the render device by the output itself
+      output.SetMode(settings, targetMode, false, false, reapplyWindowLayout);
    }
 }
 
@@ -1334,6 +1306,7 @@ void Player::ApplyTableTransition(PinTable *const newTable, const bool stackTabl
    m_pluginAPI.PluginUI().ReloadSettings();
    m_playMode = restore ? restore->playMode : playModeOverride ? *playModeOverride : (newTable->m_liveBaseTable ? PlayMode::Play : PlayMode::FullEdit);
    Logger::SetActiveTable(m_playMode == PlayMode::Frontend ? std::filesystem::path {} : m_ptable->m_filename);
+   SDL_DisableScreenSaver(); // Leaving an idle frontend: the screens must stay on
    if (!IsVR())
       ApplyFramePacingSettings();
    if (!sharedBaseTable)
@@ -1366,7 +1339,7 @@ void Player::ApplyTableTransition(PinTable *const newTable, const bool stackTabl
    m_liveUI->m_editorUI.SetTable(newTable);
 
    // Reconfigure the ancillary outputs (backglass, score view, topper) for the new table: their mode and output geometry are table settings
-   SetupAncillaryOutputs(oldTable);
+   SetupAncillaryOutputs();
 
    // Texture preparation (preload, compression) is only needed when the image content changes: base tables and their
    // live copies share it, keeping their swap fast; unrelated tables get the full preparation, covered by the loading screen
@@ -1500,10 +1473,13 @@ Player::~Player()
    if (m_vrDevice)
       m_vrDevice->DiscardVisibilityMask();
    #endif
+   // Shared OS windows stay visible with their last rendered frame. The next session reconfigures them,
+   // hiding or rendering each output; application shutdown destroys them.
    m_renderer = nullptr;
    m_pluginManager.GetMsgAPI().FlushPendingCallbacks(m_pluginAPI.GetVPXEndPointId());
    LockForegroundWindow(false);
-   delete m_playfieldWnd;
+   if (m_playfieldWnd->IsVROutput())
+      delete m_playfieldWnd;
    m_playfieldWnd = nullptr;
 
    delete m_vrDevice;

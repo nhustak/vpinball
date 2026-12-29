@@ -52,6 +52,13 @@ Renderer::Renderer(PinTable* const table, VPX::Window* wnd, VideoSyncMode& syncM
 {
    ApplyTableSettings();
 
+   // A new session inherits shared windows which may still present a previous session's content: a session
+   // must either hide or render each of its windows (see RenderOutput::SetMode for hiding), so seed the
+   // rendered state to make the first frame without new content present at least a black clear, replacing
+   // the stale image (see RenderAncillaryWindow). The seed is only consumed for windows visible at startup
+   for (int window = 0; window <= VPXWindowId::VPXWINDOW_Topper; window++)
+      m_ancillaryWndRendered[window].store(true, std::memory_order_relaxed);
+
 #if defined(ENABLE_BGFX)
    constexpr int MSAASamples[] = { 1, 4, 6, 8, 16 };
    const int nMSAASamples = MSAASamples[m_table->GetSettings().GetPlayer_MSAASamples()];
@@ -127,10 +134,11 @@ Renderer::Renderer(PinTable* const table, VPX::Window* wnd, VideoSyncMode& syncM
 
    m_ancillaryRenderContext = VPXRenderContext2D {
       VPXWindowId::VPXWINDOW_Playfield, 0.f, 0.f, 0, 0.f, 0.f,
-      DrawImage, // Draw an image // -> ctx->DrawImage
-      DrawMatrixDisplay, // Draw a display (DMD, CRT, ...) // -> ctx->DrawDisplay
+      DrawImage,          // Draw an image // -> ctx->DrawImage
+      DrawMatrixDisplay,  // Draw a display (DMD, CRT, ...) // -> ctx->DrawDisplay
       DrawSegmentDisplay, // Draw a segment display element (just one digit, using max blending to allow building a complete display) // -> ctx->DrawSegDisplay
-      &m_ancillaryRenderSetup // Custom rendering data
+      &m_ancillaryRenderSetup, // Custom rendering data
+      0 // Can keep previous render (only set for separate windows, see RenderAncillaryWindow)
    };
 
    if (m_renderDevice->GetOutputBackBuffer() && (m_renderDevice->GetOutputBackBuffer()->GetColorFormat() == colorFormat::RGBA10) && (m_FXAA == Quality_SMAA || m_FXAA == Standard_DLAA))
@@ -260,9 +268,9 @@ void Renderer::ApplyTableSettings()
       m_ancillaryWndRotation[wnd] = 90 * clamp(m_table->GetSettings().GetWindow_Rotation(wnd), 0, 3); // Setting is an index in the 0 / 90 / 180 / 270 literals
    m_vrDesktop = static_cast<VRDesktopMode>(m_table->GetSettings().GetPlayerVR_DesktopDisplay());
    m_vrDesktopShrink = m_table->GetSettings().GetPlayerVR_ShrinkDesktopDisplay();
-   m_FXAA = m_table->GetSettings().GetPlayer_FXAA();
+   m_FXAA = GetFXAASetting(m_table->GetSettings(), m_stereo3D == STEREO_VR);
    m_sharpen = m_table->GetSettings().GetPlayer_Sharpen();
-   m_ss_refl = m_table->GetSettings().GetPlayer_SSRefl();
+   m_ss_refl = GetSSReflSetting(m_table->GetSettings(), m_stereo3D == STEREO_VR);
    m_bloomOff = m_table->GetSettings().GetPlayer_ForceBloomOff();
    m_motionBlurOff = m_table->GetSettings().GetPlayer_ForceMotionBlurOff();
    m_maxReflectionMode = (RenderProbe::ReflectionMode)m_table->GetSettings().GetPlayer_PFReflection();
@@ -406,7 +414,7 @@ RenderTarget* Renderer::EnableCaptureAncillaryOutput(VPXWindowId window, int wid
    height = clamp(height, 1, 8192);
    std::unique_ptr<RenderTarget>& captureRT = m_captureAncillaryRT[window];
    if (captureRT == nullptr || captureRT->GetWidth() != width || captureRT->GetHeight() != height)
-      captureRT = std::make_unique<RenderTarget>(m_renderDevice, SurfaceType::RT_DEFAULT, hdrRTNames[window - VPXWindowId::VPXWINDOW_Backglass] + ".Capture"s, width, height,
+      captureRT = std::make_unique<RenderTarget>(m_renderDevice, SurfaceType::RT_DEFAULT, hdrRTNames[window - VPXWindowId::VPXWINDOW_Backglass] + ".Capture", width, height,
          colorFormat::RGBA8, false, 1, "Fatal Error: unable to create ancillary capture render target");
    return captureRT.get();
 }
@@ -2468,6 +2476,7 @@ VPXRenderContext2D& Renderer::GetAncillaryRenderContext(
    m_ancillaryRenderContext.srcHeight = height;
    m_ancillaryRenderContext.outWidth = width;
    m_ancillaryRenderContext.outHeight = height;
+   m_ancillaryRenderContext.canKeepPrevious = 0;
    m_ancillaryRenderSetup.displayTransform = displayTransform;
    m_ancillaryRenderSetup.contentBounds = vec4(FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX);
    return m_ancillaryRenderContext;
@@ -2493,6 +2502,7 @@ void Renderer::RenderAncillaryWindow(VPXWindowId window, const VPX::RenderOutput
       return;
    }
 
+   bool sameWindowTarget = false; // A separate window rendering to the same backbuffer as its last render
    if (output.GetMode() == VPX::RenderOutput::OM_WINDOW && !m_activeView->IsMirror())
    {
       // Dedicated ancillary outputs are presented without VSync synchronization, so they are throttled
@@ -2511,6 +2521,7 @@ void Renderer::RenderAncillaryWindow(VPXWindowId window, const VPX::RenderOutput
       if (!isAdjusted && !wasAdjusted && backBuffer != nullptr && backBuffer == m_ancillaryWndLastRT[window] && now + frameInterval / 2 < nextRenderTime)
          return;
       nextRenderTime = clamp(nextRenderTime + frameInterval, now + frameInterval / 2, now + frameInterval + frameInterval / 2);
+      sameWindowTarget = backBuffer != nullptr && backBuffer == m_ancillaryWndLastRT[window] && wnd->IsVisible();
       m_ancillaryWndLastRT[window] = backBuffer;
    }
 
@@ -2558,16 +2569,51 @@ void Renderer::RenderAncillaryWindow(VPXWindowId window, const VPX::RenderOutput
    VPXRenderContext2D& context = GetAncillaryRenderContext(
       window, static_cast<float>(swapAxes ? m_outputH : m_outputW), static_cast<float>(swapAxes ? m_outputW : m_outputH), true, isOutputLinear, displayOutput, 0.f);
    m_ancillaryRenderSetup.outputTransform = outputTransform;
+   // A separate window still showing what a renderer drew at the same size keeps it if that renderer reports no change (returns 2,
+   // drawing nothing). A render is forced twice per second for what renderers do not track (display profiles, exposure,...)
+   const int64_t nowUs = static_cast<int64_t>(SDL_GetTicksNS() / 1000);
+   const std::array<int, 3> layout { m_outputW, m_outputH, rotation };
+   const bool canKeepPrevious = sameWindowTarget && wasRendered && !isAdjusted && !wasAdjusted && layout == m_ancillaryWndLastLayout[window]
+      && nowUs < m_ancillaryWndKeepUntil[window];
+   bool unchanged = false;
    if (!suppressEmbeddedContent)
    {
       for (auto& renderer : ancillaryWndRenderers)
       {
-         rendered = renderer.Render(&context, renderer.context);
+         context.canKeepPrevious = canKeepPrevious ? 1 : 0;
+         int result = renderer.Render(&context, renderer.context);
+         if (result == 2 && renderer.id != m_ancillaryWndLastRenderer[window])
+         {
+            // The window shows what another renderer drew: this one must draw
+            context.canKeepPrevious = 0;
+            result = renderer.Render(&context, renderer.context);
+         }
+         rendered = result != 0;
+         unchanged = result == 2 && context.canKeepPrevious != 0; // A 2 without the permission is taken as drawn content
          if (rendered)
+         {
+            if (output.GetMode() == VPX::RenderOutput::OM_WINDOW)
+               m_ancillaryWndLastRenderer[window] = renderer.id;
             break;
+         }
       }
+      context.canKeepPrevious = 0;
    }
    m_ancillaryWndRendered[window].store(rendered, std::memory_order_relaxed);
+   if (output.GetMode() == VPX::RenderOutput::OM_WINDOW && !unchanged)
+   {
+      m_ancillaryWndLastLayout[window] = layout;
+      m_ancillaryWndKeepUntil[window] = nowUs + 500000;
+      if (!rendered)
+         m_ancillaryWndLastRenderer[window] = nullptr;
+   }
+   if (unchanged)
+   {
+      // Unchanged: drop the clear, so nothing is drawn nor presented (the window keeps its last frame and content bounds)
+      m_renderDevice->GetCurrentPass()->ClearCommands();
+      UpdateBasicShaderMatrix();
+      return;
+   }
 
    // Area used by the content, turned like it onto the output (to fit the output to it)
    if (vec4 bounds = m_ancillaryRenderSetup.contentBounds; rendered && bounds.z > bounds.x && bounds.w > bounds.y)

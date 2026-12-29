@@ -544,6 +544,7 @@ string PinTable::GetFileDisplayName() const
 
 PinTable* PinTable::CopyForPlay() const
 {
+   FlushScriptEdits();
    const PinTable * const src = this;
    CComObject<PinTable> *live_table;
    CComObject<PinTable>::CreateInstance(&live_table);
@@ -1327,6 +1328,7 @@ void PinTable::LoadCustomInfo(POLE::Storage &storage, TableHash *const hash, int
 
 void PinTable::Save(IObjectWriter& writer, const bool saveForUndo)
 {
+   FlushScriptEdits();
    writer.WriteFloat(FID(LEFT), m_left);
    writer.WriteFloat(FID(TOPX), m_top);
    writer.WriteFloat(FID(RGHT), m_right);
@@ -2594,7 +2596,7 @@ static void WritePackSound(JSONSerializer::Serializer &pack, PackFilePool &pool,
    sidecar["volume_offset"] = pps->GetVolume();
    sidecar["left_right_offset"] = pps->GetPan();
    sidecar["rear_front_offset"] = pps->GetFrontRearFade(); // -100 is full rear, +100 is full front
-   pack.AddTextFile(std::filesystem::path("sounds") / (stem + ".json"s), sidecar.dump(2));
+   pack.AddTextFile(std::filesystem::path("sounds") / (stem + ".json"), sidecar.dump(2));
 }
 
 // Writes a font to the pack: the raw file bytes alongside a JSON sidecar holding the import properties
@@ -2610,7 +2612,7 @@ static void WritePackFont(JSONSerializer::Serializer &pack, PackFilePool &pool, 
    sidecar["$type"] = "font";
    SetPackDocName(sidecar, font->m_name, dataFile);
    sidecar["import_path"] = PathToUTF8(font->m_path);
-   pack.AddTextFile(std::filesystem::path("fonts") / (stem + ".json"s), sidecar.dump(2));
+   pack.AddTextFile(std::filesystem::path("fonts") / (stem + ".json"), sidecar.dump(2));
 }
 
 // Writes the manifest identifying the pack format and its version
@@ -2762,7 +2764,7 @@ HRESULT PinTable::LoadGameFromJSONPack(JSONSerializer::Deserializer &packRef, VP
             if (!item.is_string())
                continue;
             const string name = item.get<string>();
-            const std::filesystem::path file = folder / (JSONSerializer::SanitizeFileName(name) + ".json"s);
+            const std::filesystem::path file = folder / (JSONSerializer::SanitizeFileName(name) + ".json");
             if (!pack->Exists(file))
             {
                PLOGW << "No file found for " << folder << " entry \"" << name << '"';
@@ -2926,7 +2928,7 @@ HRESULT PinTable::LoadGameFromJSONPack(JSONSerializer::Deserializer &packRef, VP
                         const string partName = doc.value("name", ""s);
                         std::filesystem::path meshFile = PathFromUTF8(doc.value("mesh", ""s));
                         if (meshFile.empty() && !partName.empty())
-                           meshFile = std::filesystem::path("meshes") / (JSONSerializer::SanitizeFileName(partName) + ".glb"s);
+                           meshFile = std::filesystem::path("meshes") / (JSONSerializer::SanitizeFileName(partName) + ".glb");
                         vector<uint8_t> meshData;
                         if (meshFile.empty() || !pack->ReadBinaryFile(meshFile, meshData) || !prim->m_mesh.LoadGLB(meshData.data(), meshData.size()))
 			{
@@ -3716,7 +3718,7 @@ std::unique_ptr<JSONSerializer::Deserializer> PinTable::CreateImportDeserializer
    {
       for (int index = 2;; ++index)
       {
-         const string candidate = name + "_"s + std::to_string(index);
+         const string candidate = name + '_' + std::to_string(index);
          if (!exists(candidate) && !packNames.contains(lowerCase(candidate)) && !used.contains(lowerCase(candidate)) && IsNameUnique(candidate))
             return candidate;
       }
@@ -4249,7 +4251,7 @@ VPX::Sound *PinTable::ImportSound(const std::filesystem::path &filename)
    return pps;
 }
 
-void PinTable::RemoveSound(VPX::Sound *const pps)
+VPX::Sound *PinTable::DetachSound(VPX::Sound *const pps)
 {
    RemoveFromVectorSingle(m_vsound, pps);
 
@@ -4257,8 +4259,16 @@ void PinTable::RemoveSound(VPX::Sound *const pps)
    if (g_pplayer && g_pplayer->m_audioPlayer)
       g_pplayer->m_audioPlayer->ReleaseSound(pps);
 
-   delete pps;
+   return pps;
 }
+
+void PinTable::AttachSound(VPX::Sound *const pps)
+{
+   assert(FindIndexOf(m_vsound, pps) == -1);
+   m_vsound.push_back(pps);
+}
+
+void PinTable::RemoveSound(VPX::Sound *const pps) { delete DetachSound(pps); }
 
 void PinTable::AddFont(PinFont *const ppf)
 {
@@ -4731,7 +4741,7 @@ void PinTable::ImportBackdropPOV(const std::filesystem::path &filename, const bo
          {
             ViewSetup vs;
             vs.ApplyTableOverrideSettings(settings, static_cast<ViewSetupID>(id));
-            vs.SaveToTableOverrideSettings(settings, static_cast<ViewSetupID>(id));
+            vs.SaveToSettings(settings, static_cast<ViewSetupID>(id), false);
          }
          else
             mViewSetups[id].ApplyTableOverrideSettings(settings, static_cast<ViewSetupID>(id));
@@ -4934,15 +4944,22 @@ void PinTable::ImportBackdropPOV(const std::filesystem::path &filename, const bo
 }
 
 // Select file and export the point of view definition
-void PinTable::ExportBackdropPOV(const std::filesystem::path &filename) const
+void PinTable::ExportBackdropPOV(const std::filesystem::path &filename)
 {
-   // Save view setups (only overriden properties if we are given a reference view setup set)
-   Settings settings;
+   // The table's settings file holds its other overrides too: write the views through the table's settings layer, which keeps them
+   // (a separate settings document would replace the whole file). Views are contextual properties, so they are always written
+   const std::filesystem::path tableSettingsFile = GetSettingsFileName();
+   std::error_code ec;
+   const bool toTableSettings
+      = !filename.empty() && !tableSettingsFile.empty() && (filename == tableSettingsFile || std::filesystem::equivalent(filename, tableSettingsFile, ec));
+   Settings exportSettings;
+   Settings &settings = toTableSettings ? m_settings : exportSettings;
    for (int i = 0; i < static_cast<int>(ViewSetupID::Count); i++)
-      mViewSetups[i].SaveToTableOverrideSettings(settings, static_cast<ViewSetupID>(i));
+      mViewSetups[i].SaveToSettings(settings, static_cast<ViewSetupID>(i), toTableSettings);
    if (settings.IsModified())
    {
-      settings.SetIniPath(filename);
+      if (!toTableSettings)
+         settings.SetIniPath(filename);
       settings.Save();
       if (g_pplayer)
          g_pplayer->m_liveUI->PushNotification("POV exported to " + PathToUTF8(filename), 5000);
@@ -5325,11 +5342,13 @@ Texture *PinTable::FindImageByContent(const Texture *const image) const
    return it != m_vimage.end() ? *it : nullptr;
 }
 
-void PinTable::RemoveImage(Texture * const ppi)
+Texture *PinTable::DetachImage(Texture *const ppi)
 {
    RemoveFromVectorSingle(m_vimage, ppi);
+   if (m_liveBaseTable)
+      RemoveFromVectorSingle(m_vliveimage, ppi); // Images imported into a live copy are owned through this list
 
-   // The lookup table must not keep pointing at the deleted image: drop its entry, or hand it to another image of the same name
+   // The lookup table must not keep pointing at the detached image: drop its entry, or hand it to another image of the same name
    if (const auto it = m_textureMap.find(ppi->m_name); it != m_textureMap.end() && it->second == ppi)
    {
       const auto other = std::ranges::find_if(m_vimage, [ppi](const Texture *image) { return StrCompareNoCase(image->m_name, ppi->m_name); });
@@ -5343,8 +5362,21 @@ void PinTable::RemoveImage(Texture * const ppi)
    if (g_pplayer && g_pplayer->m_renderer)
       g_pplayer->m_renderer->m_renderDevice->m_texMan.UnloadTexture(ppi);
 
-   delete ppi;
+   return ppi;
 }
+
+void PinTable::AttachImage(Texture *const ppi)
+{
+   assert(FindIndexOf(m_vimage, ppi) == -1);
+   m_vimage.push_back(ppi);
+   // As in ImportImage: GetImage looks images up in the texture map once it is set up (play, live editor)
+   if ((m_liveBaseTable || !m_textureMap.empty()) && m_textureMap.find(ppi->m_name) == m_textureMap.end())
+      m_textureMap[ppi->m_name] = ppi;
+   if (m_liveBaseTable)
+      m_vliveimage.push_back(ppi);
+}
+
+void PinTable::RemoveImage(Texture *const ppi) { delete DetachImage(ppi); }
 
 bool PinTable::IsMaterialNameUnique(const string &name) const
 {
@@ -5399,12 +5431,32 @@ void PinTable::AddMaterial(Material * const pmat)
    m_materials.push_back(pmat);
 }
 
-void PinTable::RemoveMaterial(Material * const pmat)
+Material *PinTable::DetachMaterial(Material *const pmat)
 {
    RemoveFromVectorSingle(m_materials, pmat);
 
-   delete pmat;
+   // As for images, the playback lookup table must not keep pointing at the detached material
+   if (const auto it = m_materialMap.find(pmat->m_name); it != m_materialMap.end() && it->second == pmat)
+   {
+      const auto other = std::ranges::find_if(m_materials, [pmat](const Material *material) { return StrCompareNoCase(material->m_name, pmat->m_name); });
+      if (other != m_materials.end())
+         it->second = *other;
+      else
+         m_materialMap.erase(it);
+   }
+
+   return pmat;
 }
+
+void PinTable::AttachMaterial(Material *const pmat)
+{
+   assert(FindIndexOf(m_materials, pmat) == -1);
+   m_materials.push_back(pmat);
+   if (!m_materialMap.empty() && m_materialMap.find(pmat->m_name) == m_materialMap.end())
+      m_materialMap[pmat->m_name] = pmat;
+}
+
+void PinTable::RemoveMaterial(Material *const pmat) { delete DetachMaterial(pmat); }
 
 bool PinTable::GetImageLink(const Texture * const ppi) const
 {
@@ -5429,6 +5481,7 @@ PinBinary *PinTable::GetImageLinkBinary(const int id)
 void PinTable::ParseScript(const string& script, vector<string>& functions, vector<string>& identifiers, const std::function<void(const string&, int)>& onDuplicate) const
 {
    // Ultra basic parser to get a (somewhat) valid list of referenced parts
+   FlushScriptEdits();
    const char *const szText = m_script_text.c_str();
    const char *wordStart = nullptr;
    const char *wordPos = szText;
@@ -5550,7 +5603,7 @@ string PinTable::AuditTable(bool log) const
 {
    // The audit checks live in TableAudit (items carry subjects and optional fixes for the
    // live editor's Audit & Fix dialog); this is the legacy textual report of its findings.
-   const string msg = "Table audit:\r\n"s + TableAudit::Run(const_cast<PinTable &>(*this)).Format();
+   const string msg = "Table audit:\r\n" + TableAudit::Run(const_cast<PinTable &>(*this)).Format();
    if (log)
    {
       string msg2 = msg;
@@ -7256,14 +7309,14 @@ std::optional<VPX::Properties::PropertyRegistry::PropId> PinTable::RegisterOptio
       auto prop
          = std::make_unique<VPX::Properties::IntPropertyDef>("TableOption"s, optId, name, ""s, true, static_cast<int>(minValue), static_cast<int>(maxValue), static_cast<int>(defaultValue));
       const auto propId = Settings::GetRegistry().Register(std::move(prop));
-      m_tableOptions.emplace_back(propId, displayScale, (unit == 1 ? "%3d"s : "%d"s) + unitSuffix, static_cast<float>(m_settings.GetInt(propId)));
+      m_tableOptions.emplace_back(propId, displayScale, (unit == 1 ? "%3d" : "%d") + unitSuffix, static_cast<float>(m_settings.GetInt(propId)));
       return propId;
    }
    else
    {
       auto prop = std::make_unique<VPX::Properties::FloatPropertyDef>("TableOption"s, optId, name, ""s, true, minValue, maxValue, step, defaultValue);
       const auto propId = Settings::GetRegistry().Register(std::move(prop));
-      m_tableOptions.emplace_back(propId, displayScale, "%4.1f"s + unitSuffix, m_settings.GetFloat(propId));
+      m_tableOptions.emplace_back(propId, displayScale, "%4.1f" + unitSuffix, m_settings.GetFloat(propId));
       return propId;
    }
 
