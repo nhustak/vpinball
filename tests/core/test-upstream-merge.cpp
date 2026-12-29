@@ -1,6 +1,6 @@
 // license:GPLv3+
 
-// Regression tests for the merges of upstream vpinball/vpinball master (60138bc76, e1e5aeae, 095a1844, 8e216d8c) into this fork.
+// Regression tests for the merges of upstream vpinball/vpinball master (60138bc76, e1e5aeae, 095a1844, 8e216d8c, 3c0fa80d) into this fork.
 //
 // Upstream 60138bc76 changed WinEditor::ApplyWindowTitle() to redraw only the non-client caption, while this
 // fork builds the editor title from the table file name and the fork version. The merge has to keep both.
@@ -41,11 +41,13 @@
 #endif
 
 #include "input/TouchRegions.h"
+#include "input/WindowsKeyHookPolicy.h"
 #include "utils/ForkVersionDisplay.h"
 
 #include "doctest.h"
 
 #include <algorithm>
+#include <array>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -360,7 +362,7 @@ TEST_CASE("Upstream merge 60138bc76: MediaPlayer throttles decoder errors and ha
 TEST_CASE("Upstream merge 60138bc76: PinMAME update and warning fix came in")
 {
    const std::string config = ReadRepoFile("platforms/config.sh");
-   CHECK(config.find("PINMAME_SHA=f8e491dfc574fb4c13facf0fc5ac1f6938db44c2") != std::string::npos); // bumped again by upstream 9d16f007, then f645845d
+   CHECK(config.find("PINMAME_SHA=9821572f6c1ece729ca10cd6b4c981e482e5cfbb") != std::string::npos); // bumped again by upstream 9d16f007, f645845d, then 46cea7b8
    CHECK(config.find("PINMAME_SHA=9ea4a9964761fc6f731044c95b551c6ac06e1c7a") == std::string::npos);
 
    const std::string capture = ReadRepoFile("src/core/CaptureSpec.cpp");
@@ -489,9 +491,9 @@ TEST_CASE("Upstream merge 095a1844: dependency pins for PinMAME and libdof are b
 {
    const std::string config = ReadRepoFile("platforms/config.sh");
 
-   SUBCASE("PinMAME moved to ffbbda99 (upstream 9d16f007, fix #4869), then to f8e491df (upstream f645845d)")
+   SUBCASE("PinMAME moved to ffbbda99 (upstream 9d16f007, fix #4869), then f8e491df (f645845d), then 9821572f (46cea7b8)")
    {
-      CHECK(config.find("PINMAME_SHA=f8e491dfc574fb4c13facf0fc5ac1f6938db44c2\n") != std::string::npos);
+      CHECK(config.find("PINMAME_SHA=9821572f6c1ece729ca10cd6b4c981e482e5cfbb\n") != std::string::npos);
       CHECK(config.find("PINMAME_SHA=ffbbda9950f9bfbc2e37e7113c93526a67e8fc80") == std::string::npos);
       CHECK(config.find("PINMAME_SHA=1c95b352357629060b383d5d2cf4d1b288efe083") == std::string::npos);
       CHECK(CountOccurrences(config, "PINMAME_SHA=") == 1);
@@ -713,7 +715,9 @@ TEST_CASE("Upstream merge 095a1844: graphics settings show which backend Default
    SUBCASE("Fork window title in RenderDevice survives the merge")
    {
       CHECK(rd.find("#include \"utils/ForkVersionDisplay.h\"") != std::string::npos);
-      CHECK(rd.find("new VPX::Window(VPX::GetWindowTitle(\"Visual Pinball Desktop Display\"), g_settingsService.GetActiveSettings(), VPXWindowId::VPXWINDOW_Playfield)") != std::string::npos);
+      // Upstream 8e7882d4 made the VR desktop mirror a shared window: the fork title is passed to GetOrCreate.
+      CHECK(rd.find("VPX::Window::GetOrCreate(\n         VPX::GetWindowTitle(\"Visual Pinball Desktop Display\"), g_settingsService.GetActiveSettings(), VPXWindowId::VPXWINDOW_Playfield") != std::string::npos);
+      CHECK(rd.find("GetOrCreate(\"Visual Pinball Desktop Display\"s,") == std::string::npos);
       CHECK(rd.find("new VPX::Window(\"Visual Pinball Desktop Display\"s,") == std::string::npos);
    }
 }
@@ -1277,7 +1281,8 @@ TEST_CASE("Upstream merge 8e216d8c: plunger, PinMAME, renderer and AlphaDMD fixe
       const std::size_t cheat = controller.find("   PinmameSetCheat(m_cheat);\n   PinmameSetSolenoidMask(2, m_deviceMode);\n");
       CHECK(cheat != std::string::npos);
       const std::string config = ReadRepoFile("platforms/config.sh");
-      CHECK(config.find("PINMAME_SHA=f8e491dfc574fb4c13facf0fc5ac1f6938db44c2\n") != std::string::npos);
+      CHECK(config.find("PINMAME_SHA=9821572f6c1ece729ca10cd6b4c981e482e5cfbb\n") != std::string::npos); // bumped again by upstream 46cea7b8
+      CHECK(config.find("PINMAME_SHA=f8e491dfc574fb4c13facf0fc5ac1f6938db44c2") == std::string::npos);
       CHECK(CountOccurrences(config, "PINMAME_SHA=") == 1);
    }
 
@@ -1367,5 +1372,357 @@ TEST_CASE("Upstream merge 8e216d8c: fork customizations survive the merge")
       CHECK(readme.find("# Visual Pinball\n\n*An open source pinball table editor and simulator.*") == std::string::npos);
       CHECK(readme.find("Nick") == std::string::npos);
       CHECK(readme.find("Hustak") == std::string::npos);
+   }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Upstream merge 3c0fa80d (22 commits after 8e216d8c): shared output windows kept alive across sessions, keyboard hook
+// crash fix during shutdown, idle frontend screensaver, 2 channel audio routing, PinMAME update, POV export.
+// ---------------------------------------------------------------------------------------------------------------------
+
+namespace
+{
+
+// Model of the merged Window::Configuration comparison (operator== = default): any field change, including the fork's
+// display override, makes Window::Configure re-apply the layout of the shared window.
+struct WindowConfigModel
+{
+   std::string display;
+   int fullScreen = 0;
+   int width = 0;
+   int height = 0;
+   bool forceWindowed = false;
+   std::string overrideDisplay;
+   bool operator==(const WindowConfigModel&) const = default;
+};
+
+WindowConfigModel ReadConfigModel(const std::string& configuredDisplay, int fullScreen, int width, int height, bool forceWindowed, const std::string& overrideDisplay)
+{
+   WindowConfigModel c;
+   c.overrideDisplay = overrideDisplay;
+   c.display = overrideDisplay.empty() ? configuredDisplay : overrideDisplay;
+   c.fullScreen = fullScreen;
+   c.width = width;
+   c.height = height;
+   c.forceWindowed = forceWindowed;
+   return c;
+}
+
+enum class WndMode
+{
+   Windowed = 0,
+   ExclusiveFullscreen = 1,
+   BorderlessFullscreen = 2,
+};
+
+// Model of the merged Window::ResolveLayout mode selection (desktop build).
+WndMode ResolveModeModel(bool isMobile, bool forceWindowed, int fullScreen, const std::string& overrideDisplay)
+{
+   WndMode mode = isMobile ? WndMode::BorderlessFullscreen : forceWindowed ? WndMode::Windowed : static_cast<WndMode>(fullScreen);
+   if (!overrideDisplay.empty() && mode == WndMode::ExclusiveFullscreen)
+      mode = WndMode::BorderlessFullscreen;
+   return mode;
+}
+
+// Model of the merged saved position restore condition (the saved position belongs to the output's own display).
+bool RestoresSavedPosition(const std::string& overrideDisplay, int width, int height, int displayWidth, int displayHeight)
+{
+   return overrideDisplay.empty() && (height != displayHeight || width != displayWidth);
+}
+
+// Model of the fork's frontend rule kept in Player::SetupAncillaryOutputs.
+enum class OutMode
+{
+   Disabled = 0,
+   Embedded = 1,
+   Window = 2,
+};
+OutMode AncillaryTargetMode(OutMode configured, bool frontend, bool separateFrontendDisplay, const std::string& mainDisplayId, const std::string& ancillaryDisplayId)
+{
+   if (frontend && separateFrontendDisplay && configured == OutMode::Window && !mainDisplayId.empty() && ancillaryDisplayId == mainDisplayId)
+      return OutMode::Disabled;
+   return configured;
+}
+
+struct DisplayRect
+{
+   int left, top, width, height;
+};
+// Copy of the fork's Window::GetVirtualDesktopBounds union (the source check verifies the same lines).
+std::array<int, 4> VirtualBoundsModel(const std::vector<DisplayRect>& displays)
+{
+   std::array<int, 4> b { 0, 0, 0, 0 };
+   bool hasBounds = false;
+   for (const DisplayRect& d : displays)
+   {
+      const int right = d.left + d.width;
+      const int bottom = d.top + d.height;
+      if (!hasBounds)
+      {
+         b = { d.left, d.top, d.width, d.height };
+         hasBounds = true;
+      }
+      else
+      {
+         const int minX = std::min(b[0], d.left);
+         const int minY = std::min(b[1], d.top);
+         const int maxX = std::max(b[0] + b[2], right);
+         const int maxY = std::max(b[1] + b[3], bottom);
+         b = { minX, minY, maxX - minX, maxY - minY };
+      }
+   }
+   return b;
+}
+
+// SoundPlayer after upstream eaea2bc2: rear/front fade for the 2 channel configurations.
+enum class Snd2Ch
+{
+   Front,
+   Rear,
+};
+float RearFrontFadeModel(Snd2Ch config, int outputChannels) { return config == Snd2Ch::Front ? 1.f : (outputChannels == 8 ? 0.f : -1.f); }
+
+} // namespace
+
+TEST_CASE("Upstream merge 3c0fa80d: shared output windows keep the fork display override, titles and placement")
+{
+   const std::string wcpp = ReadRepoFile("src/renderer/Window.cpp");
+   const std::string wh = ReadRepoFile("src/renderer/Window.h");
+
+   SUBCASE("Upstream shared window API came in (8e7882d4, 4392a7fa)")
+   {
+      CHECK(wh.find("static void ShutdownSharedWindows();") != std::string::npos);
+      CHECK(wh.find("static Window* GetShared(VPXWindowId windowId);") != std::string::npos);
+      CHECK(wh.find("Window* m_window = nullptr; // Shared application window (owned by Window::GetOrCreate)") != std::string::npos);
+      CHECK(wh.find("std::unique_ptr<Window> m_window") == std::string::npos);
+      CHECK(wcpp.find("void RenderOutput::UpdateWindowRegistration()") != std::string::npos);
+      CHECK(wcpp.find("std::array<std::unique_ptr<Window>, VPXWINDOW_Topper + 1> s_sharedWindows;") != std::string::npos);
+      const std::string app = ReadRepoFile("src/core/VPApp.cpp");
+      CHECK(app.find("VPX::Window::ShutdownSharedWindows();") != std::string::npos);
+      const std::string editor = ReadRepoFile("src/ui/win/WinEditor.cpp");
+      CHECK(editor.find("VPX::Window::ShutdownSharedWindows();") != std::string::npos);
+      CHECK(editor.find("#include \"utils/ForkVersionDisplay.h\"") != std::string::npos);
+   }
+
+   SUBCASE("The fork display override is threaded through creation and reconfiguration")
+   {
+      CHECK(wh.find("bool forceWindowed = false, bool reapplyLayout = false, const string& overrideDisplay = string());") != std::string::npos);
+      CHECK(wh.find("bool Configure(const Settings& settings, bool allowOversized = false, int overridePixelWidth = 0, int overridePixelHeight = 0, bool forceWindowed = false, bool reapplyLayout = false,\n      const string& overrideDisplay = string());") != std::string::npos);
+      CHECK(wh.find("bool forceWindowed = false, const string& overrideDisplay = string()); // OS Window") != std::string::npos);
+      CHECK(wh.find("      string overrideDisplay; // Display override (frontend on its own screen), empty when the configured display is used\n\n      bool operator==(const Configuration&) const = default;") != std::string::npos);
+      CHECK(wcpp.find("slot = std::make_unique<Window>(title, settings, windowId, allowOversized, overridePixelWidth, overridePixelHeight, forceWindowed, overrideDisplay);") != std::string::npos);
+      CHECK(wcpp.find("slot->Configure(settings, allowOversized, overridePixelWidth, overridePixelHeight, forceWindowed, reapplyLayout, overrideDisplay);") != std::string::npos);
+      CHECK(CountOccurrences(wcpp, "ReadConfiguration(settings, m_windowId, allowOversized, overridePixelWidth, overridePixelHeight, forceWindowed, overrideDisplay);") == 2);
+      CHECK(wcpp.find("configuration.display = overrideDisplay.empty() ? settings.GetWindow_Display((int)windowId) : overrideDisplay;") != std::string::npos);
+      CHECK(wcpp.find("if (!configuration.overrideDisplay.empty() && layout.windowMode == WindowMode::ExclusiveFullscreen)\n      layout.windowMode = WindowMode::BorderlessFullscreen;") != std::string::npos);
+      CHECK(wcpp.find("if (configuration.overrideDisplay.empty() && ((layout.height != layout.display.videomode.height) || (layout.width != layout.display.videomode.width)))") != std::string::npos);
+   }
+
+   SUBCASE("Fork titles, pixel density and virtual desktop bounds are kept")
+   {
+      CHECK(wcpp.find("#include \"utils/ForkVersionDisplay.h\"") != std::string::npos);
+      CHECK(wcpp.find("m_window = Window::GetOrCreate(VPX::GetWindowTitle(m_windowId == VPXWindowId::VPXWINDOW_Playfield ? \"Visual Pinball X\"sv") != std::string::npos);
+      CHECK(wcpp.find("\"Visual Pinball Player\"s") == std::string::npos);
+      CHECK(wcpp.find("if (const float density = SDL_GetWindowPixelDensity(m_nwnd); density > 0.f)\n      m_pixelDensity = density;") != std::string::npos);
+      CHECK(wcpp.find("SDL_Rect Window::GetVirtualDesktopBounds()") != std::string::npos);
+      CHECK(wcpp.find("const int maxX = std::max(virtualBounds.x + virtualBounds.w, right);") != std::string::npos);
+      CHECK(wh.find("static SDL_Rect GetVirtualDesktopBounds();") != std::string::npos);
+      const std::string rd = ReadRepoFile("src/renderer/RenderDevice.cpp");
+      CHECK(rd.find("VPX::Window* desktopWnd = VPX::Window::GetOrCreate(\n         VPX::GetWindowTitle(\"Visual Pinball Desktop Display\"), g_settingsService.GetActiveSettings(), VPXWindowId::VPXWINDOW_Playfield, false, 0, 0, false, true);") != std::string::npos);
+      CHECK(rd.find("delete m_outputWnd[1];") == std::string::npos); // the shared window outlives the render device
+   }
+
+   SUBCASE("Configuration model: a changed override reconfigures, an unchanged one is a no-op")
+   {
+      const WindowConfigModel play = ReadConfigModel("DISPLAY1", 1, 1920, 1080, false, "");
+      const WindowConfigModel frontend = ReadConfigModel("DISPLAY1", 1, 1920, 1080, false, "DISPLAY2");
+      CHECK(play == ReadConfigModel("DISPLAY1", 1, 1920, 1080, false, ""));
+      CHECK_FALSE(play == frontend);
+      CHECK(frontend.display == "DISPLAY2");
+      CHECK(play.display == "DISPLAY1");
+      // Same display reached either way is still a different configuration (the override changes mode and placement rules)
+      CHECK_FALSE(ReadConfigModel("DISPLAY2", 1, 1920, 1080, false, "") == ReadConfigModel("DISPLAY1", 1, 1920, 1080, false, "DISPLAY2"));
+      CHECK(frontend == ReadConfigModel("OTHER", 1, 1920, 1080, false, "DISPLAY2")); // while overridden, the configured display does not matter
+   }
+
+   SUBCASE("Mode model: override never uses the exclusive mode of another display")
+   {
+      CHECK(ResolveModeModel(false, false, 1, "") == WndMode::ExclusiveFullscreen);
+      CHECK(ResolveModeModel(false, false, 1, "DISPLAY2") == WndMode::BorderlessFullscreen);
+      CHECK(ResolveModeModel(false, false, 2, "DISPLAY2") == WndMode::BorderlessFullscreen);
+      CHECK(ResolveModeModel(false, false, 0, "DISPLAY2") == WndMode::Windowed);
+      CHECK(ResolveModeModel(false, true, 1, "DISPLAY2") == WndMode::Windowed);
+      CHECK(ResolveModeModel(true, false, 0, "") == WndMode::BorderlessFullscreen);
+      CHECK(RestoresSavedPosition("", 800, 600, 1920, 1080));
+      CHECK_FALSE(RestoresSavedPosition("DISPLAY2", 800, 600, 1920, 1080));
+      CHECK_FALSE(RestoresSavedPosition("", 1920, 1080, 1920, 1080));
+   }
+
+   SUBCASE("Virtual desktop bounds model")
+   {
+      CHECK(VirtualBoundsModel({}) == std::array<int, 4> { 0, 0, 0, 0 });
+      CHECK(VirtualBoundsModel({ { 0, 0, 1920, 1080 } }) == std::array<int, 4> { 0, 0, 1920, 1080 });
+      CHECK(VirtualBoundsModel({ { 0, 0, 1920, 1080 }, { 1920, 0, 1080, 1920 } }) == std::array<int, 4> { 0, 0, 3000, 1920 });
+      CHECK(VirtualBoundsModel({ { 0, 0, 1920, 1080 }, { -1280, -200, 1280, 1024 } }) == std::array<int, 4> { -1280, -200, 3200, 1280 });
+   }
+}
+
+TEST_CASE("Upstream merge 3c0fa80d: player sessions use shared windows and keep the fork frontend placement")
+{
+   const std::string player = ReadRepoFile("src/core/player.cpp");
+   const std::string header = ReadRepoFile("src/core/player.h");
+
+   SUBCASE("Playfield window: shared, fork title, frontend display override, capture hiding, tray icon")
+   {
+      const std::size_t create = player.find("m_playfieldWnd = VPX::Window::GetOrCreate(\n            VPX::GetWindowTitle(\"Visual Pinball X\"), settings, VPXWindowId::VPXWINDOW_Playfield, false, 0, 0, false, true, frontendDisplayOverride);");
+      REQUIRE(create != std::string::npos);
+      const std::size_t override = player.find("const string frontendDisplayOverride = (m_playMode == PlayMode::Frontend) ? ResolveFrontendDisplayId(settings) : string();");
+      const std::size_t hide = player.find("if (m_captureOptions.hideWindows)\n            m_playfieldWnd->Show(false);");
+      const std::size_t created = player.find("m_createdMainDisplayId = VPX::Window::GetDisplayConfig(effectiveDisplay).displayId;");
+      const std::size_t tray = player.find("m_trayIcon.Create(std::move(trayCallbacks), IsUnattendedMode());");
+      REQUIRE(override != std::string::npos);
+      REQUIRE(hide != std::string::npos);
+      REQUIRE(created != std::string::npos);
+      REQUIRE(tray != std::string::npos);
+      CHECK(override < create);
+      CHECK(create < hide);
+      CHECK(hide < created);
+      CHECK(created < tray);
+      CHECK(player.find("new VPX::Window(VPX::GetWindowTitle(\"Visual Pinball X\")") == std::string::npos);
+      CHECK(player.find("\"Visual Pinball Player\"s") == std::string::npos);
+   }
+
+   SUBCASE("Ancillary outputs: upstream reconfiguration plus the fork frontend display rule")
+   {
+      const std::string setup = FunctionBody(player, "void Player::SetupAncillaryOutputs(bool reapplyWindowLayout)");
+      REQUIRE_FALSE(setup.empty());
+      CHECK(setup.find("if (m_playMode == PlayMode::Frontend && m_usingSeparateFrontendDisplay && targetMode == VPX::RenderOutput::OM_WINDOW && !m_createdMainDisplayId.empty())") != std::string::npos);
+      CHECK(setup.find("output.SetMode(settings, targetMode, false, false, reapplyWindowLayout);") != std::string::npos);
+      CHECK(setup.find("AddWindow(") == std::string::npos);
+      CHECK(setup.find("RemoveWindow(") == std::string::npos);
+      CHECK(player.find("AncillaryOutputSettingsDiffer") == std::string::npos);
+      CHECK(player.find("SetupAncillaryOutputs(true);") != std::string::npos);
+      CHECK(player.find("SetupAncillaryOutputs(oldTable);") == std::string::npos);
+      CHECK(player.find("SetupAncillaryOutputs(nullptr);") == std::string::npos);
+      CHECK(header.find("void SetupAncillaryOutputs(bool reapplyWindowLayout = false);") != std::string::npos);
+      CHECK(header.find("bool m_usingSeparateFrontendDisplay = false;") != std::string::npos);
+      CHECK(header.find("SetupAncillaryOutputs(const PinTable *previousTable)") == std::string::npos);
+
+      CHECK(AncillaryTargetMode(OutMode::Window, true, true, "DISPLAY2", "DISPLAY2") == OutMode::Disabled);
+      CHECK(AncillaryTargetMode(OutMode::Window, true, true, "DISPLAY2", "DISPLAY3") == OutMode::Window);
+      CHECK(AncillaryTargetMode(OutMode::Window, false, true, "DISPLAY2", "DISPLAY2") == OutMode::Window);
+      CHECK(AncillaryTargetMode(OutMode::Window, true, false, "DISPLAY2", "DISPLAY2") == OutMode::Window);
+      CHECK(AncillaryTargetMode(OutMode::Window, true, true, "", "") == OutMode::Window);
+      CHECK(AncillaryTargetMode(OutMode::Embedded, true, true, "DISPLAY2", "DISPLAY2") == OutMode::Embedded);
+   }
+
+   SUBCASE("Session end and table transitions")
+   {
+      CHECK(player.find("   if (m_playfieldWnd->IsVROutput())\n      delete m_playfieldWnd;") != std::string::npos);
+      const std::string transition = FunctionBody(player, "void Player::ApplyTableTransition(");
+      REQUIRE_FALSE(transition.empty());
+      const std::size_t logger = transition.find("Logger::SetActiveTable(m_playMode == PlayMode::Frontend ? std::filesystem::path {} : m_ptable->m_filename);");
+      const std::size_t saver = transition.find("SDL_DisableScreenSaver(); // Leaving an idle frontend: the screens must stay on");
+      CHECK(logger != std::string::npos);
+      CHECK(saver != std::string::npos);
+      CHECK(transition.find("SetupAncillaryOutputs();") != std::string::npos);
+      CHECK(player.find("SDL_DisableScreenSaver(); // The frontend allows it again once idle") != std::string::npos);
+      const std::string frontend = ReadRepoFile("src/ui/live/frontend/FrontendUI.cpp");
+      CHECK(frontend.find("void FrontendUI::UpdateScreenSaver()") != std::string::npos);
+      CHECK(frontend.find("constexpr uint32_t interactionHoldMs = 2 * 60 * 1000;") != std::string::npos);
+   }
+}
+
+TEST_CASE("Upstream merge 3c0fa80d: keyboard hook no longer reads g_pplayer to chain (425175c9) and keeps the fork policy")
+{
+   const std::string input = ReadRepoFile("src/input/InputManager.cpp");
+   const std::string hook = FunctionBody(input, "LRESULT CALLBACK InputManager::LowLevelKeyboardProc(");
+   REQUIRE_FALSE(hook.empty());
+   CHECK(hook.find("return CallNextHookEx(nullptr, nCode, wParam, lParam);") != std::string::npos);
+   CHECK(hook.find("m_hKeyboardHook") == std::string::npos);
+   CHECK(hook.find("if (VPX::ShouldSuppressWindowsKey(hookState))") != std::string::npos);
+   CHECK(hook.find(".hasPlayer = (g_pplayer != nullptr),") != std::string::npos);
+
+   SUBCASE("Policy: no player (shutdown) never suppresses, so the hook only chains")
+   {
+      VPX::WindowsKeyHookState state;
+      state.nCodeIsAction = true;
+      state.isKeyDownOrUp = true;
+      state.isWindowsKey = true;
+      state.isPlayfieldFocused = true;
+      state.isPlayfieldForeground = true;
+      state.hasPlayer = false;
+      CHECK_FALSE(VPX::ShouldSuppressWindowsKey(state));
+      state.hasPlayer = true;
+      CHECK(VPX::ShouldSuppressWindowsKey(state));
+      state.isInGameUIOpen = true;
+      CHECK_FALSE(VPX::ShouldSuppressWindowsKey(state));
+      state.isInGameUIOpen = false;
+      state.isFrontendMode = true;
+      CHECK_FALSE(VPX::ShouldSuppressWindowsKey(state));
+      state.isFrontendMode = false;
+      state.isPlayfieldForeground = false;
+      CHECK_FALSE(VPX::ShouldSuppressWindowsKey(state));
+      static_assert(!VPX::ShouldSuppressWindowsKey(VPX::WindowsKeyHookState {}));
+   }
+}
+
+TEST_CASE("Upstream merge 3c0fa80d: other upstream changes and fork UI tweaks")
+{
+   SUBCASE("2 channel audio goes to the right speakers (eaea2bc2)")
+   {
+      const std::string sound = ReadRepoFile("src/audio/SoundPlayer.cpp");
+      CHECK(sound.find("case SNDCFG_SND3D2CH: m_vpxMixNode->rearFrontFade = 1.f; break;") != std::string::npos);
+      CHECK(sound.find("case SNDCFG_SND3DALLREAR: m_vpxMixNode->rearFrontFade = ma_node_get_output_channels(m_vpxMixNode.get(), 0) == 8 ? 0.f : -1.f; break;") != std::string::npos);
+      CHECK(RearFrontFadeModel(Snd2Ch::Front, 2) == doctest::Approx(1.f));
+      CHECK(RearFrontFadeModel(Snd2Ch::Front, 8) == doctest::Approx(1.f));
+      CHECK(RearFrontFadeModel(Snd2Ch::Rear, 6) == doctest::Approx(-1.f));
+      CHECK(RearFrontFadeModel(Snd2Ch::Rear, 8) == doctest::Approx(0.f));
+   }
+
+   SUBCASE("PinMAME pin bumped (46cea7b8) and POV export keeps table settings (fbec9b5c)")
+   {
+      const std::string config = ReadRepoFile("platforms/config.sh");
+      CHECK(config.find("PINMAME_SHA=9821572f6c1ece729ca10cd6b4c981e482e5cfbb\n") != std::string::npos);
+      CHECK(CountOccurrences(config, "PINMAME_SHA=") == 1);
+      const std::string commands = ReadRepoFile("src/core/AppCommands.cpp");
+      CHECK(commands.find("table->ExportBackdropPOV(table->GetSettingsFileName());") != std::string::npos);
+      const std::string store = ReadRepoFile("src/core/LayeredINIPropertyStore.h");
+      CHECK(store.find("bool IsDefined(PropertyRegistry::PropId propId) const;") != std::string::npos);
+   }
+
+   SUBCASE("Fork tooltip and plugin save notification are kept with the upstream string cleanup")
+   {
+      const std::string devices = ReadRepoFile("src/ui/live/ingameui/InputDevicePage.cpp");
+      CHECK(devices.find("      tooltip = \"Also triggers \" + alsoTriggers.front();") != std::string::npos);
+      CHECK(devices.find("tooltip += \"\\nAlso triggers \"") == std::string::npos);
+      const std::string plugins = ReadRepoFile("src/ui/live/ingameui/PluginSettingsPage.cpp");
+      CHECK(plugins.find("         NotifySaved();\n         m_player->m_liveUI->PushNotification('\\'' + m_sheet->name + \"' was saved\", 5000);") != std::string::npos);
+   }
+
+   SUBCASE("New upstream files are wired into the projects")
+   {
+      const std::string items = ReadRepoFile("make/vpx-core.vcxitems");
+      CHECK(CountOccurrences(items, "src/ui/live/editor/script/ScriptAssist.cpp\"") == 1);
+      CHECK(CountOccurrences(items, "src/ui/live/editor/script/ScriptAssist.h\"") == 1);
+      const std::string tests = ReadRepoFile("make/CMakeLists_test.txt");
+      CHECK(tests.find("tests/render/test-window.cpp") != std::string::npos);
+      CHECK(tests.find("tests/ui/test-scriptanalysis.cpp") != std::string::npos);
+      const std::string testProj = ReadRepoFile("make/vpx-test.vcxproj");
+      CHECK(testProj.find("tests/render/test-window.cpp") != std::string::npos);
+      CHECK(testProj.find("tests/misc/test-pintable.cpp") != std::string::npos);
+   }
+
+   SUBCASE("No conflict markers in the files both sides changed")
+   {
+      for (const char* file : { "src/core/player.cpp", "src/core/player.h", "src/input/InputManager.cpp", "src/renderer/RenderDevice.cpp", "src/renderer/Window.cpp",
+              "src/renderer/Window.h", "src/ui/live/ingameui/InputDevicePage.cpp", "src/ui/live/ingameui/PluginSettingsPage.cpp", "src/ui/win/WinEditor.cpp",
+              "src/core/VPApp.cpp", "src/core/AppCommands.cpp", "platforms/config.sh", "make/vpx-core.vcxitems", "README.md" })
+      {
+         const std::string text = ReadRepoFile(file);
+         INFO(file);
+         CHECK(text.find("\n<<<<<<< ") == std::string::npos);
+         CHECK(text.find("\n>>>>>>> ") == std::string::npos);
+      }
    }
 }
