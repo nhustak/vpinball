@@ -21,6 +21,10 @@
 #include "ui/CaptureProgressScreen.h"
 #include "ui/live/ImGuiHelpers.h"
 #include "utils/GitHubUpdater.h"
+#include "utils/TableBrowserService.h"
+
+#include <chrono>
+#include <unordered_map>
 
 #include "imgui/imgui.h"
 #include "imgui/imgui_impl_sdl3.h"
@@ -1244,6 +1248,7 @@ void LiveUI::BuildMainUI(const int width, const int height)
       }
 
       UpdateAutoUpdaterUI();
+      UpdateTableBrowserService();
    }
 
    ImGui::PopFont();
@@ -1513,6 +1518,51 @@ void LiveUI::RenderUpdateInstallOverlay()
    }
    ImGui::End();
    ImGui::PopStyleVar(2);
+}
+
+void LiveUI::UpdateTableBrowserService()
+{
+   auto& service = VPX::TableBrowserService::GetInstance();
+
+   // Settings are applied at most once per second (the watcher thread only receives copies)
+   static auto s_lastConfigure = std::chrono::steady_clock::time_point();
+   const auto now = std::chrono::steady_clock::now();
+   if (now - s_lastConfigure > std::chrono::seconds(1))
+   {
+      s_lastConfigure = now;
+      service.Configure(VPX::TableBrowserService::ConfigFromSettings());
+   }
+
+   // Progress / result toasts: the "checking download" toast of a file is replaced by its result
+   static std::unordered_map<string, unsigned int> s_importToasts;
+   for (const auto& e : service.DrainEvents())
+   {
+      if (e.message.empty())
+      {
+         // Not a table download after all: drop its progress toast right away
+         if (const auto it = s_importToasts.find(e.file); it != s_importToasts.end())
+         {
+            PushNotification(""s, 0, it->second, false);
+            s_importToasts.erase(it);
+         }
+         continue;
+      }
+      const auto it = s_importToasts.find(e.file);
+      const unsigned int reuse = it != s_importToasts.end() ? it->second : 0;
+      const bool progress = e.kind == VPX::TableBrowserService::Event::Kind::Importing;
+      const unsigned int id = PushNotification(e.message, progress ? 30000 : (e.kind == VPX::TableBrowserService::Event::Kind::Error ? 10000 : 7000), reuse, !progress);
+      if (progress)
+         s_importToasts[e.file] = id;
+      else
+         s_importToasts.erase(e.file);
+   }
+
+   if (service.ConsumeLibraryChanged())
+   {
+      service.RequestLibraryScan();
+      if (m_player->m_playMode == Player::PlayMode::Frontend)
+         m_frontendUI.Rescan();
+   }
 }
 
 void LiveUI::UpdateAutoUpdaterUI()

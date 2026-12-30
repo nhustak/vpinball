@@ -11,6 +11,13 @@ PropBool(Global, CheckUpdatesOnStartup, "Check for Updates on Startup"s, "Automa
 PropEnum(Global, UpdateInstallMode, "Install Mode"s, "How updates are installed when you choose Install Update"s, int, 0,
    "Ask each time"s, "Silent install & relaunch"s, "Show installer wizard"s);
 PropString(Global, SkippedUpdateVersion, "Skipped Update Version"s, "Release tag that will not trigger automatic update notifications"s, ""s);
+
+// Table browser (Virtual Pinball Spreadsheet catalog) and Downloads auto-import
+PropBool(TableBrowser, AutoImport, "Auto-Import Downloads"s, "Watch the Downloads folder and automatically unpack tables, backglasses and ROMs downloaded from the table browser into your table folder"s, true);
+PropString(TableBrowser, DownloadsFolder, "Downloads Folder"s, "Folder watched for finished table downloads. Empty uses your Windows Downloads folder"s, ""s);
+PropString(TableBrowser, ImportFolder, "Import Table Folder"s, "Folder receiving one sub folder per imported table. Empty uses the first Table Folder, else the VPX Tables folder"s, ""s);
+PropString(TableBrowser, RomsFolder, "ROMs Folder"s, "PinMAME roms folder for imported ROM zips. Empty uses the VPX layout: a 'pinmame/roms' folder next to each imported table"s, ""s);
+PropString(TableBrowser, CachePath, "Catalog Cache Folder"s, "Folder holding the cached VPS catalog (vpsdb.json). Empty uses a 'vps' folder in the VPX preferences folder"s, ""s);
 // Profile settings
 PropString(Global, ProfileName, "Profile Name"s, "Profile name spliced into the table ini filename as '<table><profile>.ini' to select a profile specific override. Empty disables profiles"s, ""s);
 

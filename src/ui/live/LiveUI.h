@@ -161,6 +161,8 @@ private:
    void BuildMainUI(const int width, const int height);
    void BuildOverlayUI();
    void UpdateAutoUpdaterUI();
+   // Applies the table browser settings to the Downloads auto-import and shows its progress / results
+   void UpdateTableBrowserService();
    void ProcessUpdateInstallFlow();
    void RenderUpdateInstallOverlay();
    void ExecuteUpdateOverlayCommand(VPX::UpdateInstall::OverlayCommand command);

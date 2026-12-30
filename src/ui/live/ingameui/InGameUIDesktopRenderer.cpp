@@ -66,6 +66,10 @@ namespace
          return ICON_LC_GALLERY_HORIZONTAL_END;
       if (path == "settings/table_folders")
          return ICON_LC_FOLDER_OPEN;
+      if (path == "tables/browser")
+         return ICON_LC_IMPORT;
+      if (path == "settings/table_browser")
+         return ICON_LC_SETTINGS;
       if (path == "settings/vr")
          return ICON_LC_ROTATE_3D;
       if (path == "frontend/table")

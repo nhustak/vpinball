@@ -1,0 +1,508 @@
+// license:GPLv3+
+
+// Standalone (no precompiled header): pure logic shared with the unit tests
+
+#include "VpsCatalog.h"
+
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <cctype>
+#include <charconv>
+#include <cstdio>
+#include <ctime>
+#include <limits>
+#include <sstream>
+
+namespace VPX::Vps
+{
+
+namespace
+{
+   using json = nlohmann::json;
+
+   std::string GetString(const json& obj, const char* key)
+   {
+      const auto it = obj.find(key);
+      if (it == obj.end())
+         return {};
+      if (it->is_string())
+         return it->get<std::string>();
+      if (it->is_number_integer())
+         return std::to_string(it->get<int64_t>());
+      return {};
+   }
+
+   int64_t GetInt64(const json& obj, const char* key)
+   {
+      const auto it = obj.find(key);
+      if (it == obj.end())
+         return 0;
+      if (it->is_number_integer())
+         return it->get<int64_t>();
+      if (it->is_number_float())
+      {
+         const double d = it->get<double>();
+         if (d > 0. && d < 9.2e18)
+            return static_cast<int64_t>(d);
+         return 0;
+      }
+      if (it->is_string())
+      {
+         const std::string s = it->get<std::string>();
+         int64_t v = 0;
+         const auto [ptr, ec] = std::from_chars(s.data(), s.data() + s.size(), v);
+         if (ec == std::errc() && ptr == s.data() + s.size())
+            return v;
+      }
+      return 0;
+   }
+
+   std::vector<std::string> GetStringArray(const json& obj, const char* key)
+   {
+      std::vector<std::string> out;
+      const auto it = obj.find(key);
+      if (it == obj.end())
+         return out;
+      if (it->is_string())
+      {
+         // Some entries store a single comma separated string
+         std::stringstream ss(it->get<std::string>());
+         std::string part;
+         while (std::getline(ss, part, ','))
+         {
+            const size_t b = part.find_first_not_of(" \t");
+            const size_t e = part.find_last_not_of(" \t");
+            if (b != std::string::npos)
+               out.push_back(part.substr(b, e - b + 1));
+         }
+         return out;
+      }
+      if (!it->is_array())
+         return out;
+      for (const auto& v : *it)
+         if (v.is_string() && !v.get<std::string>().empty())
+            out.push_back(v.get<std::string>());
+      return out;
+   }
+
+   std::vector<Url> GetUrls(const json& obj)
+   {
+      std::vector<Url> out;
+      const auto it = obj.find("urls");
+      if (it == obj.end() || !it->is_array())
+         return out;
+      for (const auto& u : *it)
+      {
+         Url url;
+         if (u.is_string())
+            url.url = u.get<std::string>();
+         else if (u.is_object())
+         {
+            const auto uit = u.find("url");
+            if (uit != u.end() && uit->is_string())
+               url.url = uit->get<std::string>();
+            const auto b = u.find("broken");
+            url.broken = b != u.end() && b->is_boolean() && b->get<bool>();
+         }
+         if (!url.url.empty())
+            out.push_back(std::move(url));
+      }
+      return out;
+   }
+
+   std::vector<FileEntry> GetFiles(const json& game, const char* key, size_t& skipped)
+   {
+      std::vector<FileEntry> out;
+      const auto it = game.find(key);
+      if (it == game.end() || !it->is_array())
+         return out;
+      for (const auto& f : *it)
+      {
+         if (!f.is_object())
+         {
+            skipped++;
+            continue;
+         }
+         FileEntry e;
+         e.id = GetString(f, "id");
+         e.name = GetString(f, "name");
+         e.version = GetString(f, "version");
+         e.comment = GetString(f, "comment");
+         e.tableFormat = GetString(f, "tableFormat");
+         e.edition = GetString(f, "edition");
+         e.parentId = GetString(f, "parentId");
+         e.authors = GetStringArray(f, "authors");
+         e.features = GetStringArray(f, "features");
+         e.urls = GetUrls(f);
+         e.createdAt = GetInt64(f, "createdAt");
+         e.updatedAt = GetInt64(f, "updatedAt");
+         out.push_back(std::move(e));
+      }
+      return out;
+   }
+
+   std::string ToLower(std::string_view s)
+   {
+      std::string out(s);
+      for (char& c : out)
+         c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+      return out;
+   }
+
+   std::vector<std::string> SplitWords(const std::string& normalized)
+   {
+      std::vector<std::string> words;
+      std::stringstream ss(normalized);
+      std::string w;
+      while (ss >> w)
+         words.push_back(w);
+      return words;
+   }
+
+   bool IsDigits(const std::string& s) { return !s.empty() && std::all_of(s.begin(), s.end(), [](char c) { return c >= '0' && c <= '9'; }); }
+
+   bool IsSequelMarker(const std::string& w) { return (w.size() == 1 && w[0] >= '2' && w[0] <= '9') || w == "ii" || w == "iii" || w == "iv"; }
+}
+
+bool FileEntry::IsVpx() const
+{
+   const std::string f = ToLower(tableFormat);
+   return f == "vpx";
+}
+
+bool FileEntry::IsMod() const
+{
+   if (!parentId.empty())
+      return true;
+   for (const auto& f : features)
+   {
+      const std::string l = ToLower(f);
+      if (l == "mod" || l == "vpu patch")
+         return true;
+   }
+   return false;
+}
+
+std::string FileEntry::PrimaryUrl() const
+{
+   for (const auto& u : urls)
+      if (!u.broken && !u.url.empty())
+         return u.url;
+   return urls.empty() ? std::string() : urls.front().url;
+}
+
+bool FileEntry::HasUsableUrl() const
+{
+   return std::any_of(urls.begin(), urls.end(), [](const Url& u) { return !u.broken && !u.url.empty(); });
+}
+
+std::string FileEntry::AuthorsLabel(size_t maxAuthors) const
+{
+   if (authors.empty())
+      return "Unknown author";
+   std::string out;
+   const size_t n = std::min(authors.size(), std::max<size_t>(maxAuthors, 1));
+   for (size_t i = 0; i < n; i++)
+   {
+      if (i > 0)
+         out += ", ";
+      out += authors[i];
+   }
+   if (authors.size() > n)
+      out += " +" + std::to_string(authors.size() - n);
+   return out;
+}
+
+bool Game::HasVpxTable() const
+{
+   return std::any_of(tableFiles.begin(), tableFiles.end(), [](const FileEntry& f) { return f.IsVpx(); });
+}
+
+std::string Game::DisplayName() const
+{
+   std::string details = manufacturer;
+   if (year > 0)
+      details += (details.empty() ? "" : " ") + std::to_string(year);
+   return details.empty() ? name : (name + " (" + details + ")");
+}
+
+bool ParseCatalog(std::string_view jsonText, Catalog& outCatalog, std::string& outError)
+{
+   outCatalog = Catalog();
+   json doc = json::parse(jsonText.begin(), jsonText.end(), nullptr, false);
+   if (doc.is_discarded())
+   {
+      outError = "Catalog is not valid JSON.";
+      return false;
+   }
+   if (!doc.is_array())
+   {
+      outError = "Catalog root is not a JSON array.";
+      return false;
+   }
+   outCatalog.games.reserve(doc.size());
+   for (const auto& g : doc)
+   {
+      if (!g.is_object())
+      {
+         outCatalog.skippedEntries++;
+         continue;
+      }
+      Game game;
+      game.id = GetString(g, "id");
+      game.name = GetString(g, "name");
+      if (game.id.empty() || game.name.empty())
+      {
+         outCatalog.skippedEntries++;
+         continue;
+      }
+      game.manufacturer = GetString(g, "manufacturer");
+      const int64_t year = GetInt64(g, "year");
+      game.year = (year > 1800 && year < 3000) ? static_cast<int>(year) : 0;
+      game.type = GetString(g, "type");
+      game.theme = GetStringArray(g, "theme");
+      game.updatedAt = GetInt64(g, "updatedAt");
+      game.tableFiles = GetFiles(g, "tableFiles", outCatalog.skippedEntries);
+      game.b2sFiles = GetFiles(g, "b2sFiles", outCatalog.skippedEntries);
+      game.romFiles = GetFiles(g, "romFiles", outCatalog.skippedEntries);
+      outCatalog.games.push_back(std::move(game));
+   }
+   if (outCatalog.games.empty() && !doc.empty())
+   {
+      outError = "Catalog contains no usable games.";
+      return false;
+   }
+   outError.clear();
+   return true;
+}
+
+std::optional<int64_t> ParseLastUpdated(std::string_view text)
+{
+   json doc = json::parse(text.begin(), text.end(), nullptr, false);
+   if (doc.is_discarded())
+      return std::nullopt;
+   int64_t v = 0;
+   if (doc.is_number_integer())
+      v = doc.get<int64_t>();
+   else if (doc.is_number_float())
+      v = doc.get<double>() > 0. && doc.get<double>() < 9.2e18 ? static_cast<int64_t>(doc.get<double>()) : 0;
+   else if (doc.is_string() || doc.is_object())
+   {
+      json wrapper = json::object();
+      if (doc.is_string())
+         wrapper["v"] = doc;
+      const json& src = doc.is_string() ? wrapper : doc;
+      v = GetInt64(src, doc.is_string() ? "v" : "lastUpdated");
+      if (v == 0 && doc.is_object())
+         v = GetInt64(doc, "updatedAt");
+   }
+   if (v <= 0)
+      return std::nullopt;
+   return v;
+}
+
+CacheDecision DecideCacheAction(bool cacheUsable, std::optional<int64_t> cachedStamp, std::optional<int64_t> remoteStamp)
+{
+   if (!cacheUsable)
+      return CacheDecision::Download;
+   if (!remoteStamp.has_value())
+      return CacheDecision::UseCache; // Offline: work from the cache
+   if (!cachedStamp.has_value() || *cachedStamp != *remoteStamp)
+      return CacheDecision::Download;
+   return CacheDecision::UseCache;
+}
+
+bool ShouldCheckRemote(int64_t nowMs, int64_t lastCheckMs, int64_t intervalMs, bool forced)
+{
+   if (forced || lastCheckMs <= 0)
+      return true;
+   if (nowMs < lastCheckMs) // Clock went backward
+      return true;
+   return nowMs - lastCheckMs >= intervalMs;
+}
+
+int BuilderTier(const std::vector<std::string>& authors)
+{
+   int best = 3;
+   for (const auto& a : authors)
+   {
+      const std::string n = NormalizeTitle(a);
+      if (n == "vpw" || n == "vpin workshop" || n == "vpinworkshop" || n == "vpin work shop")
+         best = std::min(best, 0);
+      else if (n == "apophis")
+         best = std::min(best, 1);
+      else if (n == "tomate" || n == "tomate80")
+         best = std::min(best, 2);
+   }
+   return best;
+}
+
+std::vector<size_t> RankTableFiles(const Game& game, bool vpxOnly)
+{
+   std::vector<size_t> idx;
+   for (size_t i = 0; i < game.tableFiles.size(); i++)
+      if (!vpxOnly || game.tableFiles[i].IsVpx())
+         idx.push_back(i);
+   std::vector<int> tiers(game.tableFiles.size(), 3);
+   for (size_t i : idx)
+      tiers[i] = BuilderTier(game.tableFiles[i].authors);
+   std::stable_sort(idx.begin(), idx.end(),
+      [&](size_t a, size_t b)
+      {
+         const FileEntry& fa = game.tableFiles[a];
+         const FileEntry& fb = game.tableFiles[b];
+         if (tiers[a] != tiers[b])
+            return tiers[a] < tiers[b];
+         if (fa.IsMod() != fb.IsMod())
+            return !fa.IsMod();
+         if (fa.HasUsableUrl() != fb.HasUsableUrl())
+            return fa.HasUsableUrl();
+         if (fa.LastChange() != fb.LastChange())
+            return fa.LastChange() > fb.LastChange();
+         return fa.id < fb.id;
+      });
+   return idx;
+}
+
+std::vector<size_t> RankByRecency(const std::vector<FileEntry>& files)
+{
+   std::vector<size_t> idx(files.size());
+   for (size_t i = 0; i < files.size(); i++)
+      idx[i] = i;
+   std::stable_sort(idx.begin(), idx.end(),
+      [&](size_t a, size_t b)
+      {
+         if (files[a].HasUsableUrl() != files[b].HasUsableUrl())
+            return files[a].HasUsableUrl();
+         return files[a].LastChange() > files[b].LastChange();
+      });
+   return idx;
+}
+
+std::string NormalizeTitle(std::string_view text)
+{
+   std::string out;
+   out.reserve(text.size());
+   bool pendingSpace = false;
+   for (const char ch : text)
+   {
+      const unsigned char c = static_cast<unsigned char>(ch);
+      if (std::isalnum(c) && c < 128)
+      {
+         if (pendingSpace && !out.empty())
+            out.push_back(' ');
+         pendingSpace = false;
+         out.push_back(static_cast<char>(std::tolower(c)));
+      }
+      else if (ch == '&')
+      {
+         if (!out.empty())
+            out.push_back(' ');
+         out += "and";
+         pendingSpace = true;
+      }
+      else if (ch == '\'')
+      {
+         // "Gottlieb's" -> "gottliebs"
+      }
+      else
+         pendingSpace = true;
+   }
+   if (out.starts_with("the ") && out.size() > 4)
+      out.erase(0, 4);
+   return out;
+}
+
+std::vector<size_t> FilterGames(const Catalog& catalog, const Filter& filter)
+{
+   const std::vector<std::string> terms = SplitWords(NormalizeTitle(filter.query));
+   std::vector<size_t> out;
+   for (size_t i = 0; i < catalog.games.size(); i++)
+   {
+      const Game& g = catalog.games[i];
+      if (filter.vpxOnly && !g.HasVpxTable())
+         continue;
+      if (!terms.empty())
+      {
+         const std::string hay = ' ' + NormalizeTitle(g.name) + ' ' + NormalizeTitle(g.manufacturer) + ' ' + (g.year > 0 ? std::to_string(g.year) : std::string()) + ' ';
+         bool all = true;
+         for (const auto& t : terms)
+         {
+            // Term must start a word (so "mad" finds "Medieval Madness" but "edieval" does not)
+            if (hay.find(' ' + t) == std::string::npos)
+            {
+               all = false;
+               break;
+            }
+         }
+         if (!all)
+            continue;
+      }
+      out.push_back(i);
+   }
+   std::stable_sort(out.begin(), out.end(),
+      [&](size_t a, size_t b)
+      {
+         const std::string na = ToLower(catalog.games[a].name);
+         const std::string nb = ToLower(catalog.games[b].name);
+         if (na != nb)
+            return na < nb;
+         return catalog.games[a].year < catalog.games[b].year;
+      });
+   return out;
+}
+
+void LibraryIndex::Clear()
+{
+   m_names.clear();
+   m_exact.clear();
+}
+
+void LibraryIndex::Add(std::string_view tableNameOrStem)
+{
+   std::string n = NormalizeTitle(tableNameOrStem);
+   if (n.empty())
+      return;
+   m_exact.insert(n);
+   m_names.push_back(std::move(n));
+}
+
+bool LibraryIndex::Contains(const Game& game) const
+{
+   const std::string g = NormalizeTitle(game.name);
+   if (g.empty())
+      return false;
+   if (m_exact.contains(g))
+      return true;
+   for (const auto& n : m_names)
+   {
+      if (n.size() <= g.size() || !n.starts_with(g) || n[g.size()] != ' ')
+         continue;
+      const std::vector<std::string> rest = SplitWords(n.substr(g.size() + 1));
+      if (!rest.empty() && IsSequelMarker(rest[0]) && (rest.size() == 1 || !IsDigits(rest[1])))
+         continue; // "jaws 2" is not "jaws"
+      return true;
+   }
+   return false;
+}
+
+std::string FormatDate(int64_t msSinceEpoch)
+{
+   if (msSinceEpoch <= 0)
+      return {};
+   const std::time_t t = static_cast<std::time_t>(msSinceEpoch / 1000);
+   std::tm tm {};
+#ifdef _WIN32
+   if (gmtime_s(&tm, &t) != 0)
+      return {};
+#else
+   if (gmtime_r(&t, &tm) == nullptr)
+      return {};
+#endif
+   char buf[64];
+   std::snprintf(buf, sizeof(buf), "%04d-%02d-%02d", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday);
+   return buf;
+}
+
+}

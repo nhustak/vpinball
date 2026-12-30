@@ -561,6 +561,8 @@ set(VPX_SOURCES
    src/ui/live/ingameui/StereoSettingsPage.cpp
    src/ui/live/ingameui/TableFoldersPage.h
    src/ui/live/ingameui/TableFoldersPage.cpp
+   src/ui/live/ingameui/TableBrowserPage.h
+   src/ui/live/ingameui/TableBrowserPage.cpp
    src/ui/live/ingameui/TableMiscPage.h
    src/ui/live/ingameui/TableMiscPage.cpp
    src/ui/live/ingameui/TableOptionsPage.h
@@ -617,6 +619,14 @@ set(VPX_SOURCES
    src/utils/GitHubUpdater.h
    src/utils/UpdateInstallFlow.cpp
    src/utils/UpdateInstallFlow.h
+   src/utils/VpsCatalog.cpp
+   src/utils/VpsCatalog.h
+   src/utils/TableImport.cpp
+   src/utils/TableImport.h
+   src/utils/TableImporter.cpp
+   src/utils/TableImporter.h
+   src/utils/TableBrowserService.cpp
+   src/utils/TableBrowserService.h
    src/utils/PackInventory.cpp
    src/utils/PackInventory.h
    src/utils/SingleInstanceGuard.cpp
@@ -1061,5 +1071,8 @@ set(VPX_GL_SHADERS
 
 set_source_files_properties(
    src/utils/TableFoldersList.cpp
+   src/utils/VpsCatalog.cpp
+   src/utils/TableImport.cpp
+   src/utils/TableImporter.cpp
    PROPERTIES SKIP_PRECOMPILE_HEADERS ON
 )
