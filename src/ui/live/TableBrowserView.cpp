@@ -1323,8 +1323,10 @@ void TableBrowserView::RenderSource(const Vps::Game& game)
    const Provenance::Summary summary = Provenance::Summarize(s_cached.record, match);
    const Provenance::NewerCheck newer = Provenance::CheckNewer(summary, &game);
    ImGui::Text("Source of the installed table");
+   ImGui::PushTextWrapPos(0.f);
    for (const string& line : Provenance::SummaryLines(summary))
       ImGui::TextDisabled("  %s", line.c_str());
+   ImGui::PopTextWrapPos();
    if (!newer.message.empty())
    {
       if (newer.state == Provenance::NewerCheck::State::Newer)

@@ -719,7 +719,7 @@ std::vector<std::pair<std::string, std::string>> HintChips(const Navigator& nav,
    if (magna == Action::JumpByLetter)
       chips.push_back({ "MagnaSave", nav.Alphabetical() ? "letter" : "page" });
    if (table)
-      chips.push_back({ "F / Hold Start", "favorite" });
+      chips.push_back({ "F2 / Hold Start", "favorite" });
    chips.push_back({ "Tab / Hold Launch", "manage" });
    chips.push_back({ "Esc / Exit", nav.Depth() > 0 ? "back" : "quit" });
    chips.push_back({ "Type / Both MagnaSaves", nav.Filter().empty() ? "filter" : "filter: " + nav.Filter() });
