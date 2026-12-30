@@ -87,6 +87,18 @@
     <ClCompile Include="../../tests/core/test-tablebrowsernav.cpp">
         <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="../../tests/core/test-collectionsmodel.cpp">
+        <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="../../tests/core/test-collectionsnav.cpp">
+        <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="../../tests/core/test-tableorganizer.cpp">
+        <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="../../tests/core/test-tableprovenance.cpp">
+        <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="../../tests/core/test-inputlayers.cpp">
         <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>

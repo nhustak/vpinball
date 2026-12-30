@@ -7,6 +7,7 @@
 #include "core/VPApp.h"
 #include "core/TableCatalog.h"
 #include "utils/TableFoldersList.h"
+#include "utils/CollectionsModel.h"
 #include "utils/SevenZipTool.h"
 
 #include <algorithm>
@@ -284,6 +285,111 @@ std::filesystem::path TableBrowserService::CacheFolderFromSettings()
    return custom.empty() ? DefaultCacheFolder() : PathFromUTF8OrString(custom);
 }
 
+std::filesystem::path TableBrowserService::ImportHistoryFromSettings() { return CacheFolderFromSettings() / "imported-tables.tsv"; }
+
+std::optional<Provenance::Record> TableBrowserService::ReadProvenance(const std::filesystem::path& tablePath)
+{
+   const std::filesystem::path file = PathFromUTF8(Provenance::SidecarPathFor(PathToUTF8(tablePath)));
+   std::ifstream in(file, std::ios::binary);
+   if (!in)
+      return std::nullopt;
+   std::stringstream ss;
+   ss << in.rdbuf();
+   return Provenance::FromJson(ss.str());
+}
+
+bool TableBrowserService::MergeProvenance(const std::filesystem::path& tablePath, const Provenance::Record& update)
+{
+   std::optional<Provenance::Record> record = ReadProvenance(tablePath);
+   if (record)
+      Provenance::Merge(*record, update);
+   else
+      record = update;
+   const std::filesystem::path file = PathFromUTF8(Provenance::SidecarPathFor(PathToUTF8(tablePath)));
+   std::filesystem::path temp = file;
+   temp += ".tmp";
+   {
+      std::ofstream out(temp, std::ios::binary | std::ios::trunc);
+      if (!out)
+         return false;
+      out << Provenance::ToJson(*record);
+      if (!out)
+         return false;
+   }
+   std::error_code ec;
+   std::filesystem::rename(temp, file, ec);
+   if (ec)
+   {
+      std::filesystem::remove(temp, ec);
+      return false;
+   }
+   return true;
+}
+
+void TableBrowserService::RecordProvenance(const TableImport::ImportResult& result, const std::string& downloadName)
+{
+   // The table the pieces belong to: the imported table file, else the installed table of the pick's kit,
+   // else the single table of the import folder
+   std::filesystem::path tablePath;
+   bool importedTable = false;
+   for (const auto& file : result.files)
+   {
+      const std::string ext = lowerCase(PathToUTF8(file.path.extension()));
+      if (ext == ".vpx" || ext == ".vpz")
+      {
+         tablePath = file.path;
+         importedTable = true;
+         break;
+      }
+   }
+   std::optional<TableKit::Checklist> list;
+   if (!result.gameId.empty())
+   {
+      std::lock_guard lock(m_mutex);
+      for (size_t i = 0; i < m_kits.size(); i++)
+         if (m_kits[i].list.gameId == result.gameId)
+         {
+            list = m_kits[i].list;
+            if (tablePath.empty() && i < m_kitTablePaths.size() && !m_kitTablePaths[i].empty())
+               tablePath = PathFromUTF8(m_kitTablePaths[i]);
+         }
+   }
+   if (tablePath.empty() && !result.tableFolder.empty())
+   {
+      std::error_code ec;
+      int found = 0;
+      for (auto it = std::filesystem::directory_iterator(result.tableFolder, ec); !ec && it != std::filesystem::directory_iterator(); it.increment(ec))
+         if (lowerCase(PathToUTF8(it->path().extension())) == ".vpx")
+         {
+            tablePath = it->path();
+            found++;
+         }
+      if (found != 1)
+         tablePath.clear();
+   }
+   if (tablePath.empty())
+      return;
+   const std::shared_ptr<const Vps::Catalog> catalog = GetCatalog();
+   const Vps::Game* game = nullptr;
+   if (catalog && !result.gameId.empty())
+      for (const Vps::Game& g : catalog->games)
+         if (g.id == result.gameId)
+         {
+            game = &g;
+            break;
+         }
+   std::vector<TableKit::ImportedPiece> pieces = result.pieces;
+   if (importedTable && std::none_of(pieces.begin(), pieces.end(), [](const TableKit::ImportedPiece& p) { return p.kind == TableKit::ItemKind::Table; }))
+      pieces.insert(pieces.begin(), TableKit::ImportedPiece { TableKit::ItemKind::Table, {} });
+   if (pieces.empty())
+      return;
+   const Provenance::Record record = Provenance::RecordImport(game, list ? &*list : nullptr, pieces, downloadName, Vps::FormatDate(NowMs()));
+   if (MergeProvenance(tablePath, record))
+      PLOGI << "TableBrowser: recorded the source of '" << downloadName << "' in " << Provenance::SidecarPathFor(PathToUTF8(tablePath));
+   else
+      PLOGW << "TableBrowser: could not write the source file of " << PathToUTF8(tablePath);
+}
+
 TableBrowserService::WatchConfig TableBrowserService::ConfigFromSettings()
 {
    const Settings& s = g_settingsService.GetAppSettings();
@@ -297,6 +403,7 @@ TableBrowserService::WatchConfig TableBrowserService::ConfigFromSettings()
    c.import.romsFolder = roms.empty() ? std::filesystem::path() : PathFromUTF8OrString(roms);
    c.import.pupVideosFolder = PupVideosFolderFromSettings();
    c.import.sevenZipExe = SevenZipFromSettings();
+   c.importHistoryFile = ImportHistoryFromSettings();
    return c;
 }
 
@@ -727,6 +834,25 @@ void TableBrowserService::WatchWorker()
          {
          case TableImport::ImportStatus::Imported:
          {
+            // Remember the imported tables for the Collections home's New Downloads
+            if (!config.importHistoryFile.empty())
+            {
+               const std::string today = Vps::FormatDate(NowMs());
+               std::string lines;
+               for (const auto& file : result.files)
+               {
+                  const std::string ext = lowerCase(PathToUTF8(file.path.extension()));
+                  if (ext == ".vpx" || ext == ".vpz")
+                     lines += Collections::FormatImportLine(today, PathToUTF8(file.path));
+               }
+               if (!lines.empty())
+               {
+                  std::error_code ec;
+                  std::filesystem::create_directories(config.importHistoryFile.parent_path(), ec);
+                  std::ofstream(config.importHistoryFile, std::ios::app | std::ios::binary) << lines;
+               }
+            }
+            RecordProvenance(result, name);
             PushEvent({ Event::Kind::Imported, result.message + " -> " + PathToUTF8(result.tableFolder), name });
             std::lock_guard lock(m_mutex);
             m_libraryChanged = true;

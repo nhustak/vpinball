@@ -43,6 +43,10 @@ namespace VPX::Frontend
 {
 
 class CatalogFolderWatcher;
+struct CollectionsState;
+
+// The configured table folders (Frontend.TableFolders, else the default tables folder)
+vector<std::filesystem::path> GetTableFolderRoots();
 
 // The mini frontend's main window, rendered with ImGui on top of a player session running on a
 // synthetic empty table. For now it shows a text-only table wheel and a small action menu; media
@@ -104,6 +108,8 @@ public:
    bool ConsumeJukeboxAxisInput(uint16_t deviceId, uint16_t axisId, bool mappedPressed);
 
    bool HasSelection() const;
+   // Collections home (Frontend.HomeStyle = Collections) instead of the classic wheel
+   bool IsCollectionsHome() const;
    const TableCatalog::Entry *GetSelected();
    void EnsureSelectedDetails();
    const TableCatalog::Entry *FindEntry(const std::filesystem::path &tablePath);
@@ -114,6 +120,19 @@ public:
 
 private:
    void HandleInput();
+
+   // Collections home (FrontendCollections.cpp): an alternative home screen built on the pure
+   // VPX::Collections model / navigation and the VPX::Organizer table and group management
+   friend struct CollectionsState;
+   std::shared_ptr<CollectionsState> m_collections;
+   CollectionsState &CollectionsHome();
+   void UpdateCollectionsHome();
+   // keyDown(key, SDL scancode): the key is down and not bound to a frontend input action
+   void HandleCollectionsInput(bool leftFlipper, bool rightFlipper, const std::function<bool(ImGuiKey, int)> &keyDown);
+   void BlockCollectionsInput();
+   void DrawCollectionsHome();
+   bool OnCollectionsBack();
+   const TableCatalog::Entry *CollectionsFocusedEntry();
 
    // Edge detection with key repeat for a held action, following the InGameUI navigation pattern
    bool NavTriggered(const bool pressed, uint32_t &heldSince, uint32_t &lastTrigger);

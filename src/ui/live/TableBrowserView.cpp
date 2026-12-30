@@ -981,6 +981,7 @@ void TableBrowserView::RenderDetails(const Vps::Game& game, float dpi)
    ImGui::Separator();
    RenderChecklist(game, checklistTable);
    ImGui::Separator();
+   RenderSource(game);
 
    const auto ranked = Vps::RankTableFiles(game, m_vpxOnly);
    ImGui::Text("Tables (%d)", static_cast<int>(ranked.size()));
@@ -1208,6 +1209,58 @@ void TableBrowserView::RenderChecklist(const Vps::Game& game, size_t tableIndex)
          ImGui::TextDisabled("      %s%s", item.detail.c_str(), item.alternatives > 0 ? std::format("  (+{} other on VPS)", item.alternatives).c_str() : "");
       ImGui::PopID();
    }
+}
+
+void TableBrowserView::RenderSource(const Vps::Game& game)
+{
+   const string installed = TableBrowserService::GetInstance().InstalledTablePath(game);
+   if (installed.empty())
+      return;
+   // The sidecar is read again every few seconds at most (an import may write it while the view is open)
+   struct Cached
+   {
+      string path;
+      std::optional<Provenance::Record> record;
+      uint64_t readAt = 0;
+   };
+   static Cached s_cached;
+   const uint64_t now = SDL_GetTicks();
+   if (s_cached.path != installed || now - s_cached.readAt > 5000)
+   {
+      s_cached.path = installed;
+      s_cached.record = TableBrowserService::ReadProvenance(PathFromUTF8OrString(installed));
+      s_cached.readAt = now;
+   }
+   std::optional<Provenance::Record> match;
+   if (!s_cached.record)
+   {
+      const std::filesystem::path p = PathFromUTF8OrString(installed);
+      const size_t index = Provenance::MatchTableFile(game, PathToUTF8(p.stem()), string());
+      if (index != TableKit::kNone)
+         match = Provenance::RecordFromVpsMatch(game, index);
+   }
+   const Provenance::Summary summary = Provenance::Summarize(s_cached.record, match);
+   const Provenance::NewerCheck newer = Provenance::CheckNewer(summary, &game);
+   ImGui::Text("Source of the installed table");
+   for (const string& line : Provenance::SummaryLines(summary))
+      ImGui::TextDisabled("  %s", line.c_str());
+   if (!newer.message.empty())
+   {
+      if (newer.state == Provenance::NewerCheck::State::Newer)
+         ImGui::TextColored(kErrorText, ICON_LC_TRIANGLE_ALERT " %s", newer.message.c_str());
+      else
+         ImGui::TextColored(kInfoText, "%s", newer.message.c_str());
+   }
+   // Same control kind as the checklist links (focusable with the keyboard and the cabinet), own index range
+   const bool hasPage = !summary.pageUrl.empty();
+   ImGui::BeginDisabled(!hasPage);
+   const bool clicked = ImGui::SmallButton(ICON_LC_EXTERNAL_LINK " Open source page");
+   ImGui::EndDisabled();
+   if (Control(Kind::ChecklistOpen, 100000, hasPage, clicked))
+      SDL_OpenURL(summary.pageUrl.c_str());
+   if (hasPage && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
+      ImGui::SetTooltip("%s", summary.pageUrl.c_str());
+   ImGui::Separator();
 }
 
 namespace

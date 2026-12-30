@@ -16,6 +16,7 @@
 // owns threads, files, HTTP and settings plumbing.
 
 #include "VpsCatalog.h"
+#include "TableProvenance.h"
 #include "TableImport.h"
 #include "TableImporter.h"
 #include "TableKit.h"
@@ -77,6 +78,7 @@ public:
       bool enabled = false;
       std::filesystem::path downloadsFolder;
       TableImport::ImportSettings import;
+      std::filesystem::path importHistoryFile; // Imported tables log (Collections home: New Downloads)
       bool operator==(const WatchConfig& o) const
       {
          return enabled == o.enabled && downloadsFolder == o.downloadsFolder && import.tableRoot == o.import.tableRoot && import.romsFolder == o.import.romsFolder
@@ -159,6 +161,13 @@ public:
    // Builds the config from the current application settings
    static WatchConfig ConfigFromSettings();
    static std::filesystem::path CacheFolderFromSettings();
+   // Log of the tables imported by the auto-import ("<ISO date>\t<table path>" lines), read by the Collections home
+   static std::filesystem::path ImportHistoryFromSettings();
+
+   // Table provenance sidecar ("<table>.source.json", next to the table): read (nullopt when none / not
+   // readable) and merge-write (keeps the entries of earlier imports)
+   static std::optional<Provenance::Record> ReadProvenance(const std::filesystem::path& tablePath);
+   static bool MergeProvenance(const std::filesystem::path& tablePath, const Provenance::Record& update);
    // Configured PUP packs folder, empty when the per table 'pupvideos' folder is used
    static std::filesystem::path PupVideosFolderFromSettings();
 
@@ -180,6 +189,8 @@ private:
    static KitFolders KitFoldersFromSettings();
    static void EvaluateKit(Kit& kit, const std::string& installedTablePath, const KitFolders& folders, const std::set<std::string>& importedIds);
    void PushEvent(Event e);
+   // Writes where the imported table / companion files came from into the table's provenance sidecar (watcher thread)
+   void RecordProvenance(const TableImport::ImportResult& result, const std::string& downloadName);
    void SetStatus(CatalogState state, const std::string& message);
 
    mutable std::mutex m_mutex;

@@ -475,6 +475,7 @@ set(VPX_SOURCES
    src/ui/live/frontend/FrontendJukeboxOrder.cpp
    src/ui/live/frontend/FrontendJukeboxOrder.h
    src/ui/live/frontend/FrontendNavView.cpp
+   src/ui/live/frontend/FrontendCollections.cpp
    src/ui/live/frontend/FrontendNavView.h
    src/ui/live/frontend/FrontendUI.cpp
    src/ui/live/frontend/FrontendUI.h
@@ -639,6 +640,14 @@ set(VPX_SOURCES
    src/utils/FrontendButtonActions.h
    src/utils/TableBrowserNav.cpp
    src/utils/TableBrowserNav.h
+   src/utils/CollectionsModel.cpp
+   src/utils/CollectionsModel.h
+   src/utils/CollectionsNav.cpp
+   src/utils/CollectionsNav.h
+   src/utils/TableOrganizer.cpp
+   src/utils/TableOrganizer.h
+   src/utils/TableProvenance.cpp
+   src/utils/TableProvenance.h
    src/utils/InputLayers.cpp
    src/utils/InputLayers.h
    src/utils/AutoInstallPolicy.cpp
@@ -1152,6 +1161,10 @@ set_source_files_properties(
    src/utils/FrontendButtonActions.cpp
    src/utils/TableBrowserNav.cpp
    src/utils/InputLayers.cpp
+   src/utils/CollectionsModel.cpp
+   src/utils/CollectionsNav.cpp
+   src/utils/TableOrganizer.cpp
+   src/utils/TableProvenance.cpp
    src/utils/AutoInstallPolicy.cpp
    third-party/include/libarchive/archive_acl.c
    third-party/include/libarchive/archive_blake2s_ref.c
