@@ -41,6 +41,7 @@ struct InputUiGateState
    bool isButtonCaptureActive = false;
    bool isEditorUiOpen = false;
    bool isUpdatePromptOpen = false;
+   bool isTableBrowserOpen = false; // Dedicated Table Browser view: owns every input while open
 };
 
 [[nodiscard]] constexpr bool IsGameplayGated(const InputUiGateState& state) noexcept
@@ -48,7 +49,8 @@ struct InputUiGateState
    return state.isInGameUiSessionActive
       || state.isButtonCaptureActive
       || state.isEditorUiOpen
-      || state.isUpdatePromptOpen;
+      || state.isUpdatePromptOpen
+      || state.isTableBrowserOpen;
 }
 
 [[nodiscard]] constexpr bool ShouldAllowPauseToggle(const InputUiGateState& state) noexcept

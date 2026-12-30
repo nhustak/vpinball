@@ -26,7 +26,7 @@ void HomePage::BuildPage()
    constexpr bool hasKeyboard = !(g_isAndroid || g_isIOS);
 
    // First item, above the table options: the Table Browser is also bound to the Open Table Browser input action (F8 by default)
-   AddItem(std::make_unique<InGameUIItem>("Table Browser (VPS)"s, "Find and download tables from the Virtual Pinball Spreadsheet catalog, with automatic import of the downloads (F8)"s, "tables/browser"s));
+   AddItem(std::make_unique<InGameUIItem>("Table Browser (VPS)"s, "Find and download tables from the Virtual Pinball Spreadsheet catalog, with automatic import of the downloads (F8). Opens full screen; Esc / Exit returns here"s, [this]() { m_player->m_liveUI->OpenTableBrowser(); }));
 
    ////////////////////////////////////////////////////////////////////////////////////////////////
    AddItem(std::make_unique<InGameUIItem>(InGameUIItem::LabelType::Header, "Table options"s));

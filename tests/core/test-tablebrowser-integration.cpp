@@ -79,15 +79,19 @@ std::string ChangelogSection(const std::string& changelog, const std::string& ta
 TEST_CASE("Table browser: pages, menu entries and settings are wired")
 {
    const std::string ingame = ReadRepo("src/ui/live/ingameui/InGameUI.cpp");
-   CHECK(ingame.find(R"(AddPage("tables/browser"s, []() { return std::make_unique<TableBrowserPage>(); });)") != std::string::npos);
+   // nh.24: the browser is a dedicated full-screen view, never a settings page (keys there changed settings / popped out)
+   CHECK(ingame.find("\"tables/browser\"s") == std::string::npos);
+   CHECK(ingame.find("TableBrowserPage>") == std::string::npos);
    CHECK(ingame.find(R"(AddPage("settings/table_browser"s, []() { return std::make_unique<TableBrowserSettingsPage>(); });)") != std::string::npos);
    for (const char* page : { "src/ui/live/ingameui/HomePage.cpp", "src/ui/live/ingameui/FrontendHomePage.cpp" })
    {
       INFO(page);
       CHECK(ReadRepo(page).find(R"x("Table Browser (VPS)"s)x") != std::string::npos);
+      CHECK(ReadRepo(page).find("[this]() { m_player->m_liveUI->OpenTableBrowser(); }") != std::string::npos); // A launcher, not a page link
+      CHECK(ReadRepo(page).find("\"tables/browser\"s") == std::string::npos);
    }
-   const std::string browser = ReadRepo("src/ui/live/ingameui/TableBrowserPage.cpp");
-   CHECK(browser.find("\"settings/table_browser\"s") != std::string::npos);
+   const std::string browser = ReadRepo("src/ui/live/TableBrowserView.cpp");
+   CHECK(browser.find("m_liveUI.OpenInGameUI(\"settings/table_browser\"s)") != std::string::npos); // Settings only after a confirmation
    CHECK(browser.find("SDL_OpenURL") != std::string::npos); // Downloads open in the default browser
    CHECK(browser.find("AddPick") != std::string::npos);     // ... and are remembered for the auto-import
 
@@ -117,15 +121,24 @@ TEST_CASE("Table browser: pure modules build without the precompiled header in e
    }
    CHECK(items.find("src/utils/TableBrowserService.cpp\" />") != std::string::npos);
    CHECK(items.find("src/ui/live/ingameui/TableBrowserPage.cpp\" />") != std::string::npos);
+   CHECK(items.find("src/ui/live/TableBrowserView.cpp\" />") != std::string::npos);
+   CHECK(items.find("src/ui/live/TableBrowserView.h\" />") != std::string::npos);
+   for (const char* file : { "TableBrowserNav", "InputLayers", "AutoInstallPolicy" })
+   {
+      INFO(file);
+      CHECK(items.find(std::string("src/utils/") + file + ".cpp\">\n      <PrecompiledHeader>NotUsing</PrecompiledHeader>") != std::string::npos);
+      CHECK(items.find(std::string("src/utils/") + file + ".h\" />") != std::string::npos);
+      CHECK(ReadRepo("make/vpx-core.vcxitems.filters").find(std::string("src/utils/") + file + ".cpp") != std::string::npos);
+   }
 
    const std::string cmake = ReadRepo("make/CMakeLists_sources.txt");
-   for (const char* file : { "src/utils/VpsCatalog.cpp", "src/utils/TableImport.cpp", "src/utils/TableImporter.cpp", "src/utils/TableKit.cpp", "src/utils/SevenZipReader.cpp", "src/utils/TableBrowserService.cpp", "src/ui/live/ingameui/TableBrowserPage.cpp" })
+   for (const char* file : { "src/utils/VpsCatalog.cpp", "src/utils/TableImport.cpp", "src/utils/TableImporter.cpp", "src/utils/TableKit.cpp", "src/utils/SevenZipReader.cpp", "src/utils/TableBrowserService.cpp", "src/ui/live/ingameui/TableBrowserPage.cpp", "src/ui/live/TableBrowserView.cpp", "src/utils/TableBrowserNav.cpp", "src/utils/InputLayers.cpp", "src/utils/AutoInstallPolicy.cpp" })
    {
       INFO(file);
       CHECK(cmake.find(file) != std::string::npos);
    }
    const std::string tests = ReadRepo("make/vpx-test.vcxproj");
-   for (const char* file : { "test-vpscatalog.cpp", "test-tableimport.cpp", "test-tablebrowser-integration.cpp", "test-tablekit.cpp" })
+   for (const char* file : { "test-vpscatalog.cpp", "test-tableimport.cpp", "test-tablebrowser-integration.cpp", "test-tablekit.cpp", "test-tablebrowsernav.cpp", "test-inputlayers.cpp", "test-autoinstall.cpp" })
    {
       INFO(file);
       CHECK(tests.find(std::string("tests/core/") + file + "\">\n        <PrecompiledHeader>NotUsing</PrecompiledHeader>") != std::string::npos);
@@ -182,12 +195,13 @@ TEST_CASE("Table browser: Get it, screenshots and the missing warning are wired"
       CHECK(service.find(plugin) != std::string::npos);
    }
 
+   const std::string view = ReadRepo("src/ui/live/TableBrowserView.cpp");
+   CHECK(view.find("service.StartKit(game, tableIndex, includeOptional)") != std::string::npos);
+   CHECK(view.find("TableKit::MissingSummary(list)") != std::string::npos);
+   CHECK(view.find("TableKit::GameImageUrls(game, tableIndex)") != std::string::npos);
+   CHECK(view.find("BaseTexture::CreateFromFile(path, 768)") != std::string::npos);
+   CHECK(view.find("GetIt(*game, ChecklistTable(*game), cmd == Command::GetItExtras);") != std::string::npos); // G / X keys
    const std::string page = ReadRepo("src/ui/live/ingameui/TableBrowserPage.cpp");
-   CHECK(page.find("service.StartKit(game, tableIndex, includeOptional)") != std::string::npos);
-   CHECK(page.find("VPX::TableKit::MissingSummary(list)") != std::string::npos);
-   CHECK(page.find("VPX::TableKit::GameImageUrls(game, tableIndex)") != std::string::npos);
-   CHECK(page.find("BaseTexture::CreateFromFile(path, 768)") != std::string::npos);
-   CHECK(page.find("GetIt(*game, ChecklistTable(*game), false);") != std::string::npos); // Right flipper / Enter
    CHECK(page.find("Settings::m_propTableBrowser_PupVideosFolder") != std::string::npos);
    CHECK(page.find("Settings::m_propTableBrowser_ShowScreenshots") != std::string::npos);
    CHECK(page.find(".rar archives must be unpacked manually") == std::string::npos);
@@ -220,7 +234,7 @@ TEST_CASE("Upstream f860b25b merge keeps the fork changes and brings the upstrea
 TEST_CASE("Fork changelog: every release has a section, upstream merges are one-liners")
 {
    const std::string changelog = ReadRepo("CHANGELOG.md");
-   for (int n = 1; n <= 23; n++)
+   for (int n = 1; n <= 24; n++)
    {
       const std::string tag = "v10.9.0-nh." + std::to_string(n);
       INFO(tag);
@@ -230,6 +244,7 @@ TEST_CASE("Fork changelog: every release has a section, upstream merges are one-
          CHECK_FALSE(ChangelogSection(changelog, tag).empty());
    }
    // Newest first
+   CHECK(changelog.find("## [v10.9.0-nh.24]") < changelog.find("## [v10.9.0-nh.23]"));
    CHECK(changelog.find("## [v10.9.0-nh.23]") < changelog.find("## [v10.9.0-nh.22]"));
    CHECK(changelog.find("## [v10.9.0-nh.22]") < changelog.find("## [v10.9.0-nh.21]"));
    CHECK(changelog.find("## [v10.9.0-nh.21]") < changelog.find("## [v10.9.0-nh.20]"));
@@ -259,6 +274,14 @@ TEST_CASE("Fork changelog: every release has a section, upstream merges are one-
    CHECK(nh23.find("Frontend Button Actions") != std::string::npos);
    CHECK(nh23.find("first item") != std::string::npos);
    CHECK(nh23.find("upstream vpinball") == std::string::npos); // Upstream had not moved: no merge line
+   const std::string nh24 = ChangelogSection(changelog, "v10.9.0-nh.24");
+   CHECK(nh24.find("- Updated to upstream vpinball 10.9.0 RC5+ (8fe515ec).") == 0); // One line for the upstream merge, first
+   CHECK(nh24.find("upstream vpinball", 20) == std::string::npos);
+   CHECK(nh24.find("keyboard") != std::string::npos);
+   CHECK(nh24.find("flipper") != std::string::npos);
+   CHECK(nh24.find("full-screen") != std::string::npos);
+   CHECK(nh24.find("Auto-install updates on startup") != std::string::npos);
+   CHECK(nh24.find("-Play") != std::string::npos);
    CHECK(ChangelogSection(changelog, "v10.9.0-nh.99").empty());
 
    // No upstream commit clutter: no merge commit subjects, no "Merge pull request", no upstream PR lists
@@ -276,7 +299,7 @@ TEST_CASE("Fork changelog: every release has a section, upstream merges are one-
       INFO(line);
       CHECK(std::regex_match(line, std::regex(R"(- (Updated to|Based on) upstream vpinball [0-9a-z.]+( RC[0-9]+\+?)?( \([0-9a-f]{7,9}\))?\.)")));
    }
-   CHECK(upstreamLines == 10); // nh.1 base + the nh.12, 14, 15, 16, 17, 19, 20, 21 and 22 syncs
+   CHECK(upstreamLines == 11); // nh.1 base + the nh.12, 14, 15, 16, 17, 19, 20, 21, 22 and 24 syncs
 
    // No personal names
    for (const char* name : { "Nick", "Hustak" })
@@ -348,11 +371,13 @@ TEST_CASE("Table browser: .rar support (libarchive subset + 7-Zip fallback) is b
    CHECK(service.find("kind == TableImport::DownloadKind::RarArchive") != std::string::npos);
    CHECK(service.find("if (result.needsSevenZip)") != std::string::npos);
    CHECK(ReadRepo("src/utils/TableBrowserService.h").find("import.sevenZipExe == o.import.sevenZipExe") != std::string::npos);
+   const std::string view = ReadRepo("src/ui/live/TableBrowserView.cpp");
+   CHECK(view.find("Install 7-Zip to unpack .rar files") != std::string::npos);
+   CHECK(view.find("if (Control(Kind::GetSevenZip, 0, true, ImGui::SmallButton(ICON_LC_EXTERNAL_LINK \" Get 7-Zip\")))\n         SDL_OpenURL(SevenZipTool::kDownloadUrl);") != std::string::npos);
+   CHECK(view.find("service.DismissSevenZipHint()") != std::string::npos);
    const std::string page = ReadRepo("src/ui/live/ingameui/TableBrowserPage.cpp");
-   CHECK(page.find("Install 7-Zip to unpack .rar files") != std::string::npos);
    CHECK(page.find("SDL_OpenURL(VPX::SevenZipTool::kDownloadUrl)") != std::string::npos);
    CHECK(page.find("Settings::m_propTableBrowser_SevenZipPath") != std::string::npos);
-   CHECK(page.find("service.DismissSevenZipHint()") != std::string::npos);
 }
 
 TEST_CASE("Table browser: first menu item and Open Table Browser input action")
@@ -386,10 +411,10 @@ TEST_CASE("Table browser: first menu item and Open Table Browser input action")
    REQUIRE(reg != std::string::npos);
    CHECK(input.find("m_openTableBrowserActionId = AddAction(") != std::string::npos);
    CHECK(input.find("SDL_SCANCODE_F8") == input.rfind("SDL_SCANCODE_F8")); // Only this action
-   const size_t body = input.find("OpenInGameUI(\"tables/browser\"s)", reg);
+   const size_t body = input.find("if (VPX::InputLayers::CanOpenTableBrowser(GetInputLayerState()))\n               m_player->m_liveUI->OpenTableBrowser();", reg);
    CHECK(body != std::string::npos);
    CHECK(body < input.find("AddAction(", reg + action.size()));
-   CHECK(input.find("m_inGameUI.NavigateTo(\"tables/browser\"s)", reg) != std::string::npos);
+   CHECK(input.find("\"tables/browser\"s") == std::string::npos); // No settings page detour anymore
    CHECK(ReadRepo("src/input/InputManager.h").find("unsigned int GetOpenTableBrowserActionId() const { return m_openTableBrowserActionId; }") != std::string::npos);
    // The other default function keys stay where they were (F10 stereo, F11 perf. overlay, F12 in-game UI)
    CHECK(input.find("\"ToggleStereo\"s, \"Select Stereo Mode\"s, keyMapping(SDL_SCANCODE_F10)") != std::string::npos);
@@ -428,7 +453,7 @@ TEST_CASE("Frontend Button Actions: settings, page and dispatcher are wired")
    const std::string ui = ReadRepo("src/ui/live/frontend/FrontendUI.cpp");
    CHECK(ui.find("m_buttonDispatcher.Update(pressed, GetButtonActions(") != std::string::npos);
    CHECK(ui.find("case Action::LaunchTable: LaunchSession(Player::PlayMode::Play); break;") != std::string::npos);
-   CHECK(ui.find("m_liveUI.OpenInGameUI(\"tables/browser\"s)") != std::string::npos);
+   CHECK(ui.find("case Action::OpenTableBrowser: m_buttonDispatcher.Block(); m_liveUI.OpenTableBrowser(); return;") != std::string::npos);
    CHECK(ui.find("m_liveUI.OpenInGameUI(\"frontend/home\"s)") != std::string::npos);
    CHECK(ui.find("JumpLetter(command.letterDirection)") != std::string::npos);
    CHECK(ui.find("fallbackKeyDown(ImGuiKey_Space, SDL_SCANCODE_SPACE)") != std::string::npos); // Space = Start
@@ -438,4 +463,53 @@ TEST_CASE("Frontend Button Actions: settings, page and dispatcher are wired")
    CHECK(ui.find("VPX::FrontendButtons::HintChips(") != std::string::npos);
    CHECK(ui.find("{ \"Start\", \"table actions\" }") == std::string::npos); // Hints follow the settings
    CHECK(ui.find("m_confirmWasPressed") == std::string::npos);
+}
+
+TEST_CASE("Table browser view and input routing are wired (nh.24)")
+{
+   const std::string input = ReadRepo("src/input/InputManager.cpp");
+   // One owner: the browser / update prompt capture presses before any action callback runs, with press ownership
+   const size_t capture = input.find("const Layer top = VPX::InputLayers::TopLayer(layers);");
+   REQUIRE(capture != std::string::npos);
+   CHECK(capture < input.find("const bool forwardGameplay = m_uiGateTracker.OnActionEvent(id, action->IsPressed(), GetUiGateState());"));
+   CHECK(input.find("m_pressOwnership.OnPress(id, top) : m_pressOwnership.OnRelease(id, top)") != std::string::npos);
+   CHECK(input.find("RouteToTableBrowser(id, isPressed, fromKeyboard);") != std::string::npos);
+   CHECK(input.find("m_player->m_liveUI->OnUpdatePromptInput(VPX::InputLayers::MapPromptInput(ToLayerAction(id)));") != std::string::npos);
+   CHECK(input.find(".isTableBrowserOpen = hasLiveUI && m_player->m_liveUI->IsTableBrowserOpen(),") != std::string::npos);
+   const std::string gate = ReadRepo("src/input/InputUiGatePolicy.h");
+   CHECK(gate.find("      || state.isTableBrowserOpen;") != std::string::npos); // Gameplay gated (synthetic releases) while browsing
+
+   const std::string frontend = ReadRepo("src/ui/live/frontend/FrontendUI.cpp");
+   CHECK(frontend.find("      IsJukeboxInputSuppressed(),\n      m_liveUI.IsTableBrowserOpen(),\n   };") != std::string::npos);
+   CHECK(ReadRepo("src/ui/live/ingameui/UIKeyboardNav.cpp").find("&& !gate.tableBrowserOpened;") != std::string::npos);
+
+   const std::string live = ReadRepo("src/ui/live/LiveUI.cpp");
+   CHECK(live.find("m_tableBrowserView.Update();") != std::string::npos);
+   CHECK(live.find("if (IsEditorUIOpened() || IsInGameUIOpened() || IsTableBrowserOpen())") != std::string::npos); // No update prompt over the browser
+   CHECK(live.find("returnPage = m_inGameUI.GetNavigationHistory().back();") != std::string::npos);           // Back to where it was opened
+   CHECK(live.find("!m_tableBrowserView.IsOpen() && m_player->m_playMode != Player::PlayMode::Frontend") != std::string::npos); // No ball control
+
+   const std::string view = ReadRepo("src/ui/live/TableBrowserView.cpp");
+   // Every control is registered in the focus order (nothing mouse-only)
+   for (const char* kind : { "Kind::Search", "Kind::VpxOnly", "Kind::HideInstalled", "Kind::Refresh", "Kind::Settings", "Kind::CloseButton", "Kind::GetSevenZip",
+           "Kind::DismissSevenZip", "Kind::GameList", "Kind::OpenOnVps", "Kind::Screenshot", "Kind::GetIt", "Kind::GetItExtras", "Kind::StopTracking",
+           "Kind::ChecklistOpen", "Kind::VersionGetIt", "Kind::VersionCheck", "Kind::VersionPage", "Kind::Backglass", "Kind::Rom" })
+   {
+      INFO(kind);
+      CHECK((view.find(std::string("Control(") + kind) != std::string::npos || view.find(std::string("Element { ") + kind) != std::string::npos));
+   }
+   CHECK(view.find("ImGui::IsItemClicked()") != std::string::npos);          // Thumbnails: clickable and focusable
+   CHECK(view.find("kNoNav") != std::string::npos);                          // ImGui's own keyboard nav never double-activates
+   CHECK(view.find("m_keySuppressed[KeyIndex(static_cast<ImGuiKey>(k))] = ImGui::IsKeyDown(") != std::string::npos); // Keys held when opening are ignored
+   CHECK(view.find("IsKeyBoundToBrowserAction(key)") != std::string::npos);  // A key bound to a cabinet action is handled once
+   CHECK(view.find("m_confirmOpen = true;") != std::string::npos);          // Settings need a confirmation
+
+   const std::string updates = ReadRepo("src/ui/live/ingameui/UpdateSettingsPage.cpp");
+   CHECK(updates.find("Settings::m_propUpdates_AutoInstallOnStartup") != std::string::npos);
+   const std::string props = ReadRepo("src/core/Settings_properties.inl");
+   CHECK(props.find("PropBool(Updates, AutoInstallOnStartup, \"Auto-install Updates on Startup\"s") != std::string::npos);
+   CHECK(props.find("(-Play)\"s, false);") != std::string::npos); // Off by default
+   CHECK(live.find("AI::Decide(in)") != std::string::npos);
+   CHECK(live.find("in.launchedIntoTable = m_player->m_playMode != Player::PlayMode::Frontend;") != std::string::npos);
+   CHECK(live.find("BeginUpdateInstall(VPX::GitHubUpdater::InstallMode::SilentRelaunch)") != std::string::npos);
 }

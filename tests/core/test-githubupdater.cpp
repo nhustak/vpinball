@@ -4,6 +4,7 @@
 #include "../vpx-test.h"
 
 #include "utils/GitHubUpdater.h"
+#include "utils/AutoInstallPolicy.h"
 
 #include "doctest.h"
 
@@ -230,4 +231,35 @@ TEST_CASE("GitHubUpdater install screen support: download phase and ReturnToUpda
       updater.ReturnToUpdateAvailable();
       CHECK(updater.GetStateRevision() == rev2);
    }
+}
+
+TEST_CASE("GitHubUpdater + auto-install on startup: the nh.N comparison decides the install")
+{
+   namespace AI = VPX::AutoInstall;
+   const auto decide = [](const std::string& running, const std::string& candidate, bool prerelease)
+   {
+      AI::Inputs in;
+      in.settingEnabled = true;
+      in.check = AI::CheckState::UpdateAvailable;
+      in.elapsedMs = 1500;
+      in.candidateTag = candidate;
+      in.candidateIsNewer = GitHubUpdater::IsUpdateAvailable(running, candidate, false);
+      in.candidatePrerelease = prerelease;
+      in.installerAvailable = true;
+      in.devBuild = GitHubUpdater::IsDevBuild(running);
+      return AI::Decide(in);
+   };
+   CHECK(decide("v10.9.0-nh.23", "v10.9.0-nh.25", false).decision == AI::Decision::Install);
+   CHECK(decide("v10.9.0-nh.9", "v10.9.0-nh.10", false).decision == AI::Decision::Install); // Numeric, not text, comparison
+   const AI::Result same = decide("v10.9.0-nh.24", "v10.9.0-nh.24", false);
+   CHECK(same.decision == AI::Decision::Skip);
+   CHECK(same.reason == AI::SkipReason::NotNewer);
+   CHECK(decide("v10.9.0-nh.25", "v10.9.0-nh.24", false).reason == AI::SkipReason::NotNewer);
+   CHECK(decide("v10.9.0-nh.23", "v10.9.0-nh.25", true).reason == AI::SkipReason::Prerelease);
+   CHECK(decide("dev", "v10.9.0-nh.25", false).reason == AI::SkipReason::DevBuild);
+   // The loop guard counts per version: a newer version is tried again
+   AI::GuardState guard = AI::OnAttempt(AI::OnAttempt({}, "v10.9.0-nh.25"), "v10.9.0-nh.25");
+   CHECK(AI::IsBlockedByGuard(guard, "v10.9.0-nh.25"));
+   CHECK_FALSE(AI::IsBlockedByGuard(guard, "v10.9.0-nh.26"));
+   CHECK(AI::OnStartup(guard, "v10.9.0-nh.25").attempts == 0);
 }

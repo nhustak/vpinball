@@ -21,7 +21,7 @@ FrontendHomePage::FrontendHomePage()
 void FrontendHomePage::BuildPage()
 {
    // First item: the Table Browser is also bound to the Open Table Browser input action (F8 by default)
-   AddItem(std::make_unique<InGameUIItem>("Table Browser (VPS)"s, "Find and download tables from the Virtual Pinball Spreadsheet catalog, with automatic import of the downloads (F8)"s, "tables/browser"s));
+   AddItem(std::make_unique<InGameUIItem>("Table Browser (VPS)"s, "Find and download tables from the Virtual Pinball Spreadsheet catalog, with automatic import of the downloads (F8). Opens full screen; Esc / Exit returns here"s, [this]() { m_player->m_liveUI->OpenTableBrowser(); }));
    AddItem(std::make_unique<InGameUIItem>("Table Actions"s, ""s, "frontend/table"s));
    AddItem(std::make_unique<InGameUIItem>("Table Info"s, ""s, "table/info"s));
    AddItem(std::make_unique<InGameUIItem>("Manage Media"s, ""s, "table/media"s));

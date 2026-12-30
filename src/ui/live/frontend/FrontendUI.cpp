@@ -988,6 +988,7 @@ void FrontendUI::HandleInput()
       ImGui::IsAnyItemActive(),
       m_tableLoad != nullptr,
       IsJukeboxInputSuppressed(),
+      m_liveUI.IsTableBrowserOpen(),
    };
    if (!VPX::InGameUI::KeyboardNav::ShouldFrontendHandleInput(inputGate))
    {
@@ -1110,7 +1111,7 @@ void FrontendUI::HandleInput()
       case Action::LaunchTable: LaunchSession(Player::PlayMode::Play); break;
       case Action::OpenTableActions: m_buttonDispatcher.Block(); OpenActionsView(); return;
       case Action::OpenMenu: m_buttonDispatcher.Block(); EnsureSelectedDetails(); m_liveUI.OpenInGameUI("frontend/home"s); return;
-      case Action::OpenTableBrowser: m_buttonDispatcher.Block(); m_liveUI.OpenInGameUI("tables/browser"s); return;
+      case Action::OpenTableBrowser: m_buttonDispatcher.Block(); m_liveUI.OpenTableBrowser(); return;
       case Action::JumpByLetter: JumpLetter(command.letterDirection); break;
       case Action::Nothing: break;
       }
@@ -1491,7 +1492,7 @@ void FrontendUI::UpdateJukebox()
    const uint32_t now = FrontendTimeMs();
    if (!m_jukeboxActive)
    {
-      if (count >= 2 && !m_liveUI.IsInGameUIOpened() && m_tableLoad == nullptr && now - m_lastInteractionAt >= static_cast<uint32_t>(idleDelay) * 1000)
+      if (count >= 2 && !m_liveUI.IsInGameUIOpened() && !m_liveUI.IsTableBrowserOpen() && m_tableLoad == nullptr && now - m_lastInteractionAt >= static_cast<uint32_t>(idleDelay) * 1000)
          EnterJukebox();
       return;
    }
@@ -2816,7 +2817,7 @@ void FrontendUI::DrawWheelElement(ThemeOutput &output, const FrontendTheme::Whee
       if (point[2] > point[1])
          narrowestBand = std::min(narrowestBand, point[2] - point[1]);
    const bool playfieldOutput = output.display == ThemeDisplay::Playfield;
-   const bool wheelInteractive = playfieldOutput && !m_liveUI.IsInGameUIOpened() && m_tableLoad == nullptr && !IsJukeboxInputSuppressed();
+   const bool wheelInteractive = playfieldOutput && !m_liveUI.IsInGameUIOpened() && !m_liveUI.IsTableBrowserOpen() && m_tableLoad == nullptr && !IsJukeboxInputSuppressed();
 
    if (playfieldOutput)
       m_wheelDragging = false;
@@ -3058,7 +3059,7 @@ void FrontendUI::DrawListElement(ThemeOutput &output, const size_t index, const 
    if (fabsf(target - scroll) < 0.02f)
       scroll = target;
 
-   const bool interactive = output.display == ThemeDisplay::Playfield && !m_liveUI.IsInGameUIOpened() && m_tableLoad == nullptr && !IsJukeboxInputSuppressed();
+   const bool interactive = output.display == ThemeDisplay::Playfield && !m_liveUI.IsInGameUIOpened() && !m_liveUI.IsTableBrowserOpen() && m_tableLoad == nullptr && !IsJukeboxInputSuppressed();
    drawList->PushClipRect(pos, ImVec2(pos.x + size.x, pos.y + size.y), true);
    const int firstRow = std::max(0, static_cast<int>(floorf(scroll)));
    const int lastRow = std::min(count - 1, static_cast<int>(ceilf(scroll)) + visibleRows);
@@ -3097,7 +3098,7 @@ void FrontendUI::DrawListElement(ThemeOutput &output, const size_t index, const 
 void FrontendUI::DrawInfoBand()
 {
    // The in-game UI chrome draws its own hint bar at the same place when it is open
-   if (m_liveUI.IsInGameUIOpened() || HideJukeboxOverlays())
+   if (m_liveUI.IsInGameUIOpened() || m_liveUI.IsTableBrowserOpen() || HideJukeboxOverlays())
       return;
    ImDrawList *const drawList = ImGui::GetWindowDrawList();
    const ImGuiIO &io = ImGui::GetIO();

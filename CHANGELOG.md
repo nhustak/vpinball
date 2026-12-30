@@ -4,6 +4,37 @@ Changes made in this fork (Visual Pinball X, Windows x64 BGFX builds). Upstream 
 
 The release workflow (`.github/workflows/fork-release.yml`) uses the section of the version being released as its release notes, so add a section here before cutting a release.
 
+## [v10.9.0-nh.24] - 2026-12-30
+- Updated to upstream vpinball 10.9.0 RC5+ (8fe515ec).
+
+### Changed
+- **Table Browser** is now a dedicated full-screen view instead of a settings menu page. In the settings menu a flipper switched the settings tab and popped out of the browser, and Start could land on a settings item. While the browser is open it owns every key and cabinet button: nothing reaches the settings, the frontend or the table (a running game is paused). It opens with **F8**, the **Table Browser (VPS)** menu entries or the frontend button action, and **Esc**, **Exit**, **Menu** (F12) or **F8** close it and return to where it was opened (the same settings page, the frontend or the game).
+- **Table Browser keyboard and cabinet controls**, with the focused control always outlined and a hint bar at the bottom:
+  - Keyboard: arrows move (Left / Right across the top bar, Right / Enter into a game's details, Left back to the list), Tab / Shift+Tab switch between the top bar, the list and the details, Enter / Space select, Esc / Backspace go back, PgUp / PgDn / Home / End scroll, `/` or Ctrl+F search (any other letter starts a search), G Get it, X Get it + extras, O open the focused link, C check the focused version, T stop tracking, R refresh.
+  - Cabinet: the flippers walk every control (holding scrolls), Start / Launch Ball select, Exit goes back, the MagnaSaves jump to the previous / next letter in the list (page in the details), Start on the search box opens an on-screen letter picker, holding Start toggles VPX only and holding Launch Ball toggles Hide installed (staged flippers too when they have their own buttons).
+  - Nothing is mouse-only anymore: screenshot thumbnails open an enlarged preview, every version row, checklist Open, backglass and ROM link, Get 7-Zip and Dismiss can be focused and run.
+  - **Table Browser Settings** stays a page of the settings menu. The browser's Settings button asks for confirmation before leaving for it.
+- **Input routing:** exactly one layer owns input at any time (update install screen, Table Browser, update prompt, settings / menus, frontend, game, top first). A button press and its release go to the layer that owned the press, so the press that opens or closes a layer is consumed by that change and never reaches the layer below. Leaks found and fixed:
+  - A flipper in the browser changed the settings tab, and Start opened Table Browser Settings.
+  - F8 in settings navigated away from the page being edited. It now opens the browser and returns to the same page.
+  - A button pressed in the browser and released after closing it reached the frontend, where buttons launch on release.
+  - Esc in the browser search box also closed the browser when Esc is the Exit key.
+  - The frontend kept handling mouse wheel, attract-mode and table-audio input under the browser.
+- The **Update available** prompt can be answered with the cabinet buttons: flippers / MagnaSaves move, Start / Launch Ball press, Exit means Later. Before, only the keyboard worked, and the cabinet buttons were blocked while it was shown.
+
+### Added
+- **Auto-install updates on startup** (`[Updates] AutoInstallOnStartup`, Settings > Updates, off by default). At startup, before a table is loaded, a newer non-prerelease fork release (nh.N build number included in the comparison) is downloaded and installed right away with the blocking update install screen, then VPX relaunches into it.
+  - It is skipped quietly, and VPX starts normally, when offline, on GitHub errors or rate limits, when the check takes more than 10 seconds, or when a menu or the Table Browser is opened meanwhile.
+  - Never with `-Play`: a table started from the command line (or the editor) starts right away, and the update is offered the next time VPX starts into the frontend.
+  - Loop guard: a version that failed to install twice (VPX still on the old version afterwards) is not retried automatically, and a notification says so.
+- Unit tests:
+  - The Table Browser control map in every context, the focus model, and reachability of every control with the keyboard alone and with the cabinet buttons alone.
+  - A flipper regression test: a flipper never leaves the browser.
+  - Jump by letter, the letter picker and Start / Launch Ball hold.
+  - An action x layer-state routing matrix with open / close transitions and held keys.
+  - The update prompt cabinet map.
+  - Every auto-install skip path, the 10 second timeout and the loop guard.
+
 ## [v10.9.0-nh.23] - 2026-12-30
 ### Added
 - **.rar archives** are now unpacked by the Downloads auto-import (table archives, PUP / alt sound / alt color packs), with the same routing, path traversal ("zip-slip") protection and duplicate handling as `.zip` / `.7z`.

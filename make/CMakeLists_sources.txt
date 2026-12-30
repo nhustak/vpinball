@@ -563,6 +563,8 @@ set(VPX_SOURCES
    src/ui/live/ingameui/TableFoldersPage.cpp
    src/ui/live/ingameui/TableBrowserPage.h
    src/ui/live/ingameui/TableBrowserPage.cpp
+   src/ui/live/TableBrowserView.h
+   src/ui/live/TableBrowserView.cpp
    src/ui/live/ingameui/TableMiscPage.h
    src/ui/live/ingameui/TableMiscPage.cpp
    src/ui/live/ingameui/TableOptionsPage.h
@@ -635,6 +637,12 @@ set(VPX_SOURCES
    src/utils/SevenZipTool.h
    src/utils/FrontendButtonActions.cpp
    src/utils/FrontendButtonActions.h
+   src/utils/TableBrowserNav.cpp
+   src/utils/TableBrowserNav.h
+   src/utils/InputLayers.cpp
+   src/utils/InputLayers.h
+   src/utils/AutoInstallPolicy.cpp
+   src/utils/AutoInstallPolicy.h
    src/utils/TableBrowserService.cpp
    src/utils/TableBrowserService.h
    src/utils/PackInventory.cpp
@@ -1142,6 +1150,9 @@ set_source_files_properties(
    src/utils/RarArchive.cpp
    src/utils/SevenZipTool.cpp
    src/utils/FrontendButtonActions.cpp
+   src/utils/TableBrowserNav.cpp
+   src/utils/InputLayers.cpp
+   src/utils/AutoInstallPolicy.cpp
    third-party/include/libarchive/archive_acl.c
    third-party/include/libarchive/archive_blake2s_ref.c
    third-party/include/libarchive/archive_blake2sp_ref.c

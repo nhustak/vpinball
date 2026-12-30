@@ -17,6 +17,8 @@
 #include "PlumbOverlay.h"
 #include "BallControl.h"
 #include "DebuggerUI.h"
+#include "TableBrowserView.h"
+#include "utils/InputLayers.h"
 #include "utils/UpdateInstallFlow.h"
 
 struct UIListGeometry;
@@ -88,6 +90,13 @@ public:
    void OnUpdateInstallOverlayInput(VPX::UpdateInstall::OverlayInput input);
    bool IsGameplayInputSuspended() const { return m_inGameUI.IsGameplayInputSuspended(); }
 
+   // Opens the Table Browser view (F8, menu entries, frontend button action); it returns to the current
+   // settings / menu page, the frontend or the game when closed
+   void OpenTableBrowser();
+   bool IsTableBrowserOpen() const { return m_tableBrowserView.IsOpen(); }
+   // Cabinet buttons routed by InputManager while the "Update available" prompt owns input
+   void OnUpdatePromptInput(VPX::InputLayers::PromptCommand command);
+
    void ToggleFPS() { m_perfUI.NextPerfMode(); }
    bool IsShowingFPSDetails() const { return m_perfUI.GetPerfMode() != PerfUI::PerfMode::PM_DISABLED; }
 
@@ -121,6 +130,9 @@ public:
 
    // Mini frontend UI (displayed in frontend play mode)
    VPX::Frontend::FrontendUI m_frontendUI;
+
+   // Dedicated full-screen Table Browser (a layer of its own above the settings pages, the frontend and the game)
+   VPX::TableBrowserView m_tableBrowserView;
 
    // Profiler display data
    PerfUI m_perfUI;
@@ -235,6 +247,9 @@ private:
    bool m_updateToastShown = false;
    bool m_updatePromptOpen = false;
    int m_updatePromptFocusIndex = 0;
+   VPX::InputLayers::PromptCommand m_updatePromptPendingCommand = VPX::InputLayers::PromptCommand::None;
+   void UpdateAutoInstallOnStartup();
+   bool IsAutoInstallPending() const;
    VPX::UpdateInstall::InstallFlow m_updateInstallFlow;
 
    // MarkDown support

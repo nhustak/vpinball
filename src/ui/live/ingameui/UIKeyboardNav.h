@@ -245,6 +245,7 @@ struct FrontendInputGate
    bool textInputActive = false;
    bool tableLoading = false;
    bool jukeboxInputSuppressed = false;
+   bool tableBrowserOpened = false; // Dedicated Table Browser view (a layer above the frontend)
 };
 
 // Strict input isolation: returns true ONLY when no Settings/Wizard/Editor/Updater/Modal overlay owns input.
