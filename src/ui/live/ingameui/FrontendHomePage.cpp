@@ -20,6 +20,8 @@ FrontendHomePage::FrontendHomePage()
 
 void FrontendHomePage::BuildPage()
 {
+   // First item: the Table Browser is also bound to the Open Table Browser input action (F8 by default)
+   AddItem(std::make_unique<InGameUIItem>("Table Browser (VPS)"s, "Find and download tables from the Virtual Pinball Spreadsheet catalog, with automatic import of the downloads (F8)"s, "tables/browser"s));
    AddItem(std::make_unique<InGameUIItem>("Table Actions"s, ""s, "frontend/table"s));
    AddItem(std::make_unique<InGameUIItem>("Table Info"s, ""s, "table/info"s));
    AddItem(std::make_unique<InGameUIItem>("Manage Media"s, ""s, "table/media"s));
@@ -53,8 +55,6 @@ void FrontendHomePage::BuildPage()
    AddItem(std::make_unique<InGameUIItem>("Logging Settings"s, ""s, "settings/logging"s));
 
    AddItem(std::make_unique<InGameUIItem>("Updates"s, "Check for and install nhustak/vpinball releases from GitHub"s, "settings/updates"s));
-
-   AddItem(std::make_unique<InGameUIItem>("Table Browser (VPS)"s, "Find and download tables from the Virtual Pinball Spreadsheet catalog, with automatic import of the downloads"s, "tables/browser"s));
 
    AddItem(std::make_unique<InGameUIItem>("Table Folders"s, "Manage local and network (UNC) directories scanned for tables"s, "settings/table_folders"s));
 

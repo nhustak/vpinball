@@ -111,7 +111,17 @@ DownloadKind ClassifyDownload(std::string_view fileName)
    if (ext == ".7z")
       return DownloadKind::SevenZipArchive;
    if (ext == ".rar")
-      return DownloadKind::UnsupportedArchive;
+   {
+      // Multi-volume sets: only the first volume (name.part1.rar / name.part01.rar) starts an import
+      const std::string stem = ToLower(std::string(fileName.substr(0, fileName.size() - ext.size())));
+      if (const size_t dot = stem.rfind(".part"); dot != std::string::npos && dot + 5 < stem.size())
+      {
+         const std::string digits = stem.substr(dot + 5);
+         if (digits.size() <= 4 && std::all_of(digits.begin(), digits.end(), [](char ch) { return ch >= '0' && ch <= '9'; }) && std::stoi(digits) > 1)
+            return DownloadKind::Other;
+      }
+      return DownloadKind::RarArchive;
+   }
    return DownloadKind::Other;
 }
 

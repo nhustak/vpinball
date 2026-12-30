@@ -52,6 +52,7 @@ public:
    unsigned int GetUIRightActionId() const { return m_uiRightActionId; }
    unsigned int GetExitGameActionId() const { return m_exitGameActionId; }
    unsigned int GetOpenInGameUIActionId() const { return m_openInGameUIActionId; }
+   unsigned int GetOpenTableBrowserActionId() const { return m_openTableBrowserActionId; }
    unsigned int GetLockbarActionId() const { return m_lockbarActionId; }
    unsigned int GetJoyCustomActionId(int idx) const { assert(0 <= idx && idx < 4); return m_joyCustomActionId[idx]; }
    unsigned int GetVolumeDownActionId() const { return m_volumeDownActionId; }
@@ -278,6 +279,7 @@ private:
    unsigned int m_uiRightActionId;
    unsigned int m_exitGameActionId;
    unsigned int m_openInGameUIActionId;
+   unsigned int m_openTableBrowserActionId;
    unsigned int m_lockbarActionId;
    unsigned int m_joyCustomActionId[4];
    unsigned int m_volumeDownActionId;

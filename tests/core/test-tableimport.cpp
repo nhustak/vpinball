@@ -106,7 +106,7 @@ TEST_CASE("TableImport: download classification")
    CHECK(ClassifyDownload("MM.directb2s") == DownloadKind::Backglass);
    CHECK(ClassifyDownload("MM.DirectB2S") == DownloadKind::Backglass);
    CHECK(ClassifyDownload("MM.zip") == DownloadKind::ZipArchive);
-   CHECK(ClassifyDownload("MM.rar") == DownloadKind::UnsupportedArchive);
+   CHECK(ClassifyDownload("MM.rar") == DownloadKind::RarArchive);
    CHECK(ClassifyDownload("MM.7z") == DownloadKind::SevenZipArchive);
    CHECK(ClassifyDownload("MM.zip.crdownload") == DownloadKind::Partial);
    CHECK(ClassifyDownload("MM.zip.part") == DownloadKind::Partial);
@@ -480,12 +480,14 @@ TEST_CASE("TableImporter: single files, ROM sets and ignored downloads")
    CHECK(r.status == ImportStatus::Failed);
    CHECK_FALSE(r.message.empty());
 
-   // .rar: reported as unsupported only for picked tables; an invalid .7z without a pick is ignored
+   // .rar: an invalid archive fails cleanly only for picked tables; an invalid .7z without a pick is ignored
    const fs::path rar = tmp.path / "Attack from Mars.rar";
    WriteText(rar, "RAR");
    r = ImportDownload(rar, settings, picks);
-   CHECK(r.status == ImportStatus::Unsupported);
-   CHECK(r.message.find("manually") != std::string::npos);
+   CHECK(r.status == ImportStatus::Failed);
+   CHECK(r.message.find("damaged") != std::string::npos);
+   WriteText(tmp.path / "Whatever.rar", "RAR");
+   CHECK(ImportDownload(tmp.path / "Whatever.rar", settings, picks).status == ImportStatus::Ignored);
    const fs::path rar2 = tmp.path / "Whatever.7z";
    WriteText(rar2, "7Z");
    CHECK(ImportDownload(rar2, settings, picks).status == ImportStatus::Ignored);

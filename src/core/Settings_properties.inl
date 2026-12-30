@@ -19,6 +19,7 @@ PropString(TableBrowser, ImportFolder, "Import Table Folder"s, "Folder receiving
 PropString(TableBrowser, RomsFolder, "ROMs Folder"s, "PinMAME roms folder for imported ROM zips. Empty uses the VPX layout: a 'pinmame/roms' folder next to each imported table"s, ""s);
 PropString(TableBrowser, PupVideosFolder, "PUP Packs Folder"s, "PUPVideos folder receiving the PUP packs of 'Get it'. Empty uses the VPX layout: a 'pupvideos' folder next to each table"s, ""s);
 PropBool(TableBrowser, ShowScreenshots, "Show Screenshots"s, "Download and show the VPS screenshots of the selected game in the table browser"s, true);
+PropString(TableBrowser, SevenZipPath, "7-Zip Path"s, "7-Zip executable (7z.exe) or its folder, used to unpack the .rar downloads the built-in reader can't (solid RAR4, multi-volume). Empty finds an installed 7-Zip (registry, Program Files, PATH)"s, ""s);
 PropString(TableBrowser, CachePath, "Catalog Cache Folder"s, "Folder holding the cached VPS catalog (vpsdb.json). Empty uses a 'vps' folder in the VPX preferences folder"s, ""s);
 // Profile settings
 PropString(Global, ProfileName, "Profile Name"s, "Profile name spliced into the table ini filename as '<table><profile>.ini' to select a profile specific override. Empty disables profiles"s, ""s);
@@ -293,7 +294,15 @@ PropString(Frontend, NavFilterValue, "Table Filter Value"s, "Value of the fronte
 PropEnum(Frontend, NavSort, "Table Sort"s, "Sort key of the tables displayed in the frontend"s, int, 0, "Title"s, "Year"s, "Manufacturer"s, "Last played"s, "Play count"s);
 PropBool(Frontend, NavSortAscending, "Table Sort Ascending"s, "Sort frontend tables in ascending order of the sort key"s, true);
 PropBool(Frontend, NavSortIgnoreArticles, "Ignore Leading Articles"s, "Ignore a leading 'The', 'A' or 'An' when sorting frontend tables by title"s, false);
-PropEnum(Frontend, MagnaSaveAction, "MagnaSave Table Action"s, "Action performed when pressing Left or Right MagnaSave on the frontend table select screen"s, int, 0, "Launch table"s, "Jump by letter"s);
+// Legacy single MagnaSave setting: still read (migrated into Left/RightMagnaSaveButtonAction while they are not set), no longer shown
+PropEnum(Frontend, MagnaSaveAction, "MagnaSave Table Action"s, "Legacy: action of Left and Right MagnaSave on the frontend table select screen, replaced by the Frontend Button Actions settings"s, int, 0, "Launch table"s, "Jump by letter"s);
+// Frontend Button Actions: values follow VPX::FrontendButtons::Action
+PropEnum(Frontend, StartButtonAction, "Start"s, "Action of the Start button (and Space) on the frontend table select screen. Jump by letter goes to the previous letter group"s, int, 0, "Launch table"s, "Open table actions"s, "Open menu"s, "Jump by letter"s, "Open Table Browser"s, "Nothing"s);
+PropEnum(Frontend, LaunchBallButtonAction, "Launch Ball"s, "Action of the Launch Ball button (and Enter) on the frontend table select screen. Jump by letter goes to the next letter group"s, int, 0, "Launch table"s, "Open table actions"s, "Open menu"s, "Jump by letter"s, "Open Table Browser"s, "Nothing"s);
+PropEnum(Frontend, LeftMagnaSaveButtonAction, "Left MagnaSave"s, "Action of the Left MagnaSave button on the frontend table select screen. Jump by letter goes to the previous letter group"s, int, 3, "Launch table"s, "Open table actions"s, "Open menu"s, "Jump by letter"s, "Open Table Browser"s, "Nothing"s);
+PropEnum(Frontend, RightMagnaSaveButtonAction, "Right MagnaSave"s, "Action of the Right MagnaSave button on the frontend table select screen. Jump by letter goes to the next letter group"s, int, 3, "Launch table"s, "Open table actions"s, "Open menu"s, "Jump by letter"s, "Open Table Browser"s, "Nothing"s);
+PropEnum(Frontend, StagedLeftFlipperButtonAction, "Staged Left Flipper"s, "Action of the Staged Left Flipper button (only when bound apart from the left flipper) on the frontend table select screen. Jump by letter goes to the previous letter group"s, int, 0, "Launch table"s, "Open table actions"s, "Open menu"s, "Jump by letter"s, "Open Table Browser"s, "Nothing"s);
+PropEnum(Frontend, StagedRightFlipperButtonAction, "Staged Right Flipper"s, "Action of the Staged Right Flipper button (only when bound apart from the right flipper) on the frontend table select screen. Jump by letter goes to the next letter group"s, int, 0, "Launch table"s, "Open table actions"s, "Open menu"s, "Jump by letter"s, "Open Table Browser"s, "Nothing"s);
 PropEnum(Frontend, CaptureMode, "Capture Mode"s, "Type of table media captured by the frontend"s, int, 0, "Video"s, "Still image"s);
 PropInt(Frontend, CaptureStartupWait, "Capture Startup Wait"s, "Seconds of attract mode simulated before capture starts"s, 0, 300, 30);
 PropInt(Frontend, CaptureVideoLength, "Capture Video Length"s, "Maximum target video length in seconds (attract loop detection may produce a shorter video)"s, 1, 300, 30);

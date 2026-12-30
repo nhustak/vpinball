@@ -27,7 +27,7 @@ enum class DownloadKind
    Backglass,          // .directb2s
    ZipArchive,         // .zip (table archive, pack or ROM set)
    SevenZipArchive,    // .7z (table archive or pack), unpacked with the LZMA SDK decoder
-   UnsupportedArchive, // .rar: recognized, not extracted (manual extraction)
+   RarArchive,         // .rar (RAR4 / RAR5), unpacked with libarchive, else an installed 7-Zip (later volumes of a set are Other)
    Partial,            // Browser download in progress (.crdownload, .part, .tmp, .download, .partial)
    Other               // Anything else: ignored
 };

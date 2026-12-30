@@ -15,6 +15,7 @@
 #include "FrontendMedia.h"
 #include "FrontendNavView.h"
 #include "FrontendTheme.h"
+#include "utils/FrontendButtonActions.h"
 
 #include <deque>
 #include <optional>
@@ -62,6 +63,12 @@ public:
    // Opens the in-game UI chrome on the TABLE view: the page proposing the actions
    // on the selected catalog entry (Play, Edit, media management, ...)
    void OpenActionsView();
+
+   // Frontend Button Actions settings: the stored value of a button (nullopt when not set, the
+   // MagnaSaves then follow the legacy Frontend.MagnaSaveAction) and the effective actions of all buttons
+   static std::optional<int> GetStoredButtonAction(const Settings &settings, VPX::FrontendButtons::Button button);
+   static void SetButtonAction(Settings &settings, VPX::FrontendButtons::Button button, int action, bool asTableOverride);
+   static VPX::FrontendButtons::Actions GetButtonActions(const Settings &settings);
 
    // Catalog actions (also the frontend's InGameUI "frontend/table" page)
    // Drops the table launch loading screen (loading page and loading input state). The screen stays up through the session
@@ -369,12 +376,8 @@ private:
 
    uint32_t m_prevHeldSince = 0, m_prevLastTrigger = 0;
    uint32_t m_nextHeldSince = 0, m_nextLastTrigger = 0;
-   bool m_confirmWasPressed = false;
-   bool m_launchWasPressed = false;
-   bool m_stagedLaunchWasPressed = false;
+   VPX::FrontendButtons::Dispatcher m_buttonDispatcher; // Frontend Button Actions (Start, Launch Ball, MagnaSaves, staged flippers)
    bool m_bothFlippersWasPressed = false;
-   bool m_leftMagnaWasPressed = false;
-   bool m_rightMagnaWasPressed = false;
    int m_wheelNavDir = 0;         // Held wheel navigation direction, 0 when none
    bool m_wheelNavResync = false;
    uint32_t m_wheelNavSince = 0;  // Hold start of the current navigation direction

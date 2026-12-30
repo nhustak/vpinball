@@ -993,9 +993,8 @@ void FrontendUI::HandleInput()
    {
       m_wheelNavDir = m_wheelNavSince = 0;
       m_wheelNavResync = true;
-      m_confirmWasPressed = m_launchWasPressed = m_stagedLaunchWasPressed = true;
+      m_buttonDispatcher.Block(); // Held buttons must be released (and pending launches are cancelled)
       m_bothFlippersWasPressed = true; // Require releasing the chord after closing the menu/modal
-      m_leftMagnaWasPressed = m_rightMagnaWasPressed = true;
       return;
    }
    InputManager &input = m_player->m_pininput;
@@ -1030,6 +1029,7 @@ void FrontendUI::HandleInput()
       m_wheelNavDir = m_wheelNavSince = 0;
       m_wheelNavResync = true;
       EnsureSelectedDetails();
+      m_buttonDispatcher.Block();
       m_liveUI.OpenInGameUI();
       return;
    }
@@ -1089,41 +1089,74 @@ void FrontendUI::HandleInput()
       return false;
    };
 
-   // Start (or Space) opens the table actions view; Launch Ball (Enter), dedicated Staged Flippers
-   // (Flippers 3 & 4), and optionally MagnaSave start the selected table directly
-   const bool tablePressed = input.IsPressed(input.GetStartActionId()) || fallbackKeyDown(ImGuiKey_Space, SDL_SCANCODE_SPACE);
-   const bool launchPressed = input.IsPressed(input.GetLaunchBallActionId()) || fallbackKeyDown(ImGuiKey_Enter, SDL_SCANCODE_RETURN)
+   // Frontend Button Actions: each button runs its configured action (Settings > Frontend Settings >
+   // Frontend Button Actions) through the table driven dispatcher. Space acts as Start and Enter as
+   // Launch Ball; staged flippers only count when bound apart from the main flippers.
+   using VPX::FrontendButtons::Action;
+   using VPX::FrontendButtons::Button;
+   VPX::FrontendButtons::Pressed pressed {};
+   pressed[static_cast<size_t>(Button::Start)] = input.IsPressed(input.GetStartActionId()) || fallbackKeyDown(ImGuiKey_Space, SDL_SCANCODE_SPACE);
+   pressed[static_cast<size_t>(Button::LaunchBall)] = input.IsPressed(input.GetLaunchBallActionId()) || fallbackKeyDown(ImGuiKey_Enter, SDL_SCANCODE_RETURN)
       || fallbackKeyDown(ImGuiKey_KeypadEnter, SDL_SCANCODE_KP_ENTER);
-   const bool stagedLaunchPressed = hasIndependentStagedPress(input.GetStagedLeftFlipperActionId(), input.GetLeftFlipperActionId())
-      || hasIndependentStagedPress(input.GetStagedRightFlipperActionId(), input.GetRightFlipperActionId());
-   const bool magnaPrevPressed = input.IsPressed(input.GetLeftMagnaActionId());
-   const bool magnaNextPressed = input.IsPressed(input.GetRightMagnaActionId());
-   const bool magnaLaunches = g_settingsService.GetActiveSettings().GetFrontend_MagnaSaveAction() == 0;
+   pressed[static_cast<size_t>(Button::LeftMagnaSave)] = input.IsPressed(input.GetLeftMagnaActionId());
+   pressed[static_cast<size_t>(Button::RightMagnaSave)] = input.IsPressed(input.GetRightMagnaActionId());
+   pressed[static_cast<size_t>(Button::StagedLeftFlipper)] = hasIndependentStagedPress(input.GetStagedLeftFlipperActionId(), input.GetLeftFlipperActionId());
+   pressed[static_cast<size_t>(Button::StagedRightFlipper)] = hasIndependentStagedPress(input.GetStagedRightFlipperActionId(), input.GetRightFlipperActionId());
 
-   if (tablePressed && !m_confirmWasPressed)
-      OpenActionsView();
-
-   bool launchTriggered = (launchPressed && !m_launchWasPressed) || (stagedLaunchPressed && !m_stagedLaunchWasPressed);
-   if (magnaLaunches)
+   for (const VPX::FrontendButtons::Command &command : m_buttonDispatcher.Update(pressed, GetButtonActions(g_settingsService.GetActiveSettings())))
    {
-      if ((magnaPrevPressed && !m_leftMagnaWasPressed) || (magnaNextPressed && !m_rightMagnaWasPressed))
-         launchTriggered = true;
+      switch (command.action)
+      {
+      case Action::LaunchTable: LaunchSession(Player::PlayMode::Play); break;
+      case Action::OpenTableActions: m_buttonDispatcher.Block(); OpenActionsView(); return;
+      case Action::OpenMenu: m_buttonDispatcher.Block(); EnsureSelectedDetails(); m_liveUI.OpenInGameUI("frontend/home"s); return;
+      case Action::OpenTableBrowser: m_buttonDispatcher.Block(); m_liveUI.OpenInGameUI("tables/browser"s); return;
+      case Action::JumpByLetter: JumpLetter(command.letterDirection); break;
+      case Action::Nothing: break;
+      }
    }
-   else
-   {
-      if (magnaPrevPressed && !m_leftMagnaWasPressed)
-         JumpLetter(-1);
-      if (magnaNextPressed && !m_rightMagnaWasPressed)
-         JumpLetter(1);
-   }
-   if (launchTriggered)
-      LaunchSession(Player::PlayMode::Play);
+}
 
-   m_confirmWasPressed = tablePressed;
-   m_launchWasPressed = launchPressed;
-   m_stagedLaunchWasPressed = stagedLaunchPressed;
-   m_leftMagnaWasPressed = magnaPrevPressed;
-   m_rightMagnaWasPressed = magnaNextPressed;
+std::optional<int> FrontendUI::GetStoredButtonAction(const Settings &settings, const VPX::FrontendButtons::Button button)
+{
+   using VPX::FrontendButtons::Button;
+   switch (button)
+   {
+   case Button::Start: return settings.IsDefined(Settings::m_propFrontend_StartButtonAction) ? std::optional<int>(settings.GetFrontend_StartButtonAction()) : std::nullopt;
+   case Button::LaunchBall: return settings.IsDefined(Settings::m_propFrontend_LaunchBallButtonAction) ? std::optional<int>(settings.GetFrontend_LaunchBallButtonAction()) : std::nullopt;
+   case Button::LeftMagnaSave: return settings.IsDefined(Settings::m_propFrontend_LeftMagnaSaveButtonAction) ? std::optional<int>(settings.GetFrontend_LeftMagnaSaveButtonAction()) : std::nullopt;
+   case Button::RightMagnaSave: return settings.IsDefined(Settings::m_propFrontend_RightMagnaSaveButtonAction) ? std::optional<int>(settings.GetFrontend_RightMagnaSaveButtonAction()) : std::nullopt;
+   case Button::StagedLeftFlipper: return settings.IsDefined(Settings::m_propFrontend_StagedLeftFlipperButtonAction) ? std::optional<int>(settings.GetFrontend_StagedLeftFlipperButtonAction()) : std::nullopt;
+   case Button::StagedRightFlipper: return settings.IsDefined(Settings::m_propFrontend_StagedRightFlipperButtonAction) ? std::optional<int>(settings.GetFrontend_StagedRightFlipperButtonAction()) : std::nullopt;
+   }
+   return std::nullopt;
+}
+
+void FrontendUI::SetButtonAction(Settings &settings, const VPX::FrontendButtons::Button button, const int action, const bool asTableOverride)
+{
+   using VPX::FrontendButtons::Button;
+   switch (button)
+   {
+   case Button::Start: settings.SetFrontend_StartButtonAction(action, asTableOverride); break;
+   case Button::LaunchBall: settings.SetFrontend_LaunchBallButtonAction(action, asTableOverride); break;
+   case Button::LeftMagnaSave: settings.SetFrontend_LeftMagnaSaveButtonAction(action, asTableOverride); break;
+   case Button::RightMagnaSave: settings.SetFrontend_RightMagnaSaveButtonAction(action, asTableOverride); break;
+   case Button::StagedLeftFlipper: settings.SetFrontend_StagedLeftFlipperButtonAction(action, asTableOverride); break;
+   case Button::StagedRightFlipper: settings.SetFrontend_StagedRightFlipperButtonAction(action, asTableOverride); break;
+   }
+}
+
+VPX::FrontendButtons::Actions FrontendUI::GetButtonActions(const Settings &settings)
+{
+   // The legacy single MagnaSave setting is still read so existing configurations keep their behavior
+   const std::optional<int> legacyMagna = settings.IsDefined(Settings::m_propFrontend_MagnaSaveAction) ? std::optional<int>(settings.GetFrontend_MagnaSaveAction()) : std::nullopt;
+   VPX::FrontendButtons::Actions actions {};
+   for (size_t i = 0; i < VPX::FrontendButtons::kButtonCount; i++)
+   {
+      const auto button = static_cast<VPX::FrontendButtons::Button>(i);
+      actions[i] = VPX::FrontendButtons::Resolve(button, GetStoredButtonAction(settings, button), legacyMagna);
+   }
+   return actions;
 }
 
 void FrontendUI::JumpLetter(const int dir)
@@ -3078,9 +3111,11 @@ void FrontendUI::DrawInfoBand()
    }
    else
    {
-      const bool magnaLaunches = g_settingsService.GetActiveSettings().GetFrontend_MagnaSaveAction() == 0;
-      hints.insert(hints.end(), { { "Flippers", "navigate" }, { "Both Flippers", "settings" }, { "Magna", magnaLaunches ? "play" : "letter" } });
-      hints.insert(hints.end(), { { "Start", "table actions" }, { "Launch", "play" }, { "Esc", "quit" } });
+      hints.insert(hints.end(), { { "Flippers", "navigate" }, { "Both Flippers", "settings" } });
+      // Button hints follow the Frontend Button Actions settings
+      for (const auto &[button, hint] : VPX::FrontendButtons::HintChips(GetButtonActions(g_settingsService.GetActiveSettings())))
+         hints.push_back({ button, hint });
+      hints.push_back({ "Esc", "quit" });
       if (IsVRAvailable())
          hints.insert(hints.end() - 1, { "Stereo", m_player->IsVR() ? "desktop" : "VR" });
    }

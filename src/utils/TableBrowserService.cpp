@@ -7,6 +7,7 @@
 #include "core/VPApp.h"
 #include "core/TableCatalog.h"
 #include "utils/TableFoldersList.h"
+#include "utils/SevenZipTool.h"
 
 #include <algorithm>
 #include <chrono>
@@ -295,7 +296,42 @@ TableBrowserService::WatchConfig TableBrowserService::ConfigFromSettings()
    const string roms = s.GetTableBrowser_RomsFolder();
    c.import.romsFolder = roms.empty() ? std::filesystem::path() : PathFromUTF8OrString(roms);
    c.import.pupVideosFolder = PupVideosFolderFromSettings();
+   c.import.sevenZipExe = SevenZipFromSettings();
    return c;
+}
+
+std::filesystem::path TableBrowserService::SevenZipFromSettings()
+{
+   // ConfigFromSettings runs every frame: the registry / disk lookup is cached and re-checked every 5 s
+   // (or at once when the setting changes), so installing 7-Zip is picked up without a restart
+   static std::mutex cacheMutex;
+   static std::string cachedSetting;
+   static std::filesystem::path cachedExe;
+   static std::chrono::steady_clock::time_point cachedAt;
+   static bool cached = false;
+   const string setting = g_settingsService.GetAppSettings().GetTableBrowser_SevenZipPath();
+   const auto now = std::chrono::steady_clock::now();
+   std::lock_guard lock(cacheMutex);
+   if (!cached || setting != cachedSetting || now - cachedAt > std::chrono::seconds(5))
+   {
+      cachedExe = SevenZipTool::Locate(setting);
+      cachedSetting = setting;
+      cachedAt = now;
+      cached = true;
+   }
+   return cachedExe;
+}
+
+bool TableBrowserService::NeedsSevenZip() const
+{
+   std::lock_guard lock(m_mutex);
+   return m_needsSevenZip;
+}
+
+void TableBrowserService::DismissSevenZipHint()
+{
+   std::lock_guard lock(m_mutex);
+   m_needsSevenZip = false;
 }
 
 std::filesystem::path TableBrowserService::PupVideosFolderFromSettings()
@@ -659,9 +695,18 @@ void TableBrowserService::WatchWorker()
          const auto kind = TableImport::ClassifyDownload(name);
          const std::vector<TableImport::Pick> picks = GetPicks();
          // Progress toast for the slow cases (archive extraction / big copies)
-         if (kind == TableImport::DownloadKind::ZipArchive || kind == TableImport::DownloadKind::SevenZipArchive || kind == TableImport::DownloadKind::Table)
+         const bool slowKind = kind == TableImport::DownloadKind::ZipArchive || kind == TableImport::DownloadKind::SevenZipArchive
+            || kind == TableImport::DownloadKind::RarArchive || kind == TableImport::DownloadKind::Table;
+         if (slowKind)
             PushEvent({ Event::Kind::Importing, "Checking download " + name + "...", name });
          const TableImport::ImportResult result = TableImport::ImportDownload(path, config.import, picks, NowMs());
+         {
+            std::lock_guard lock(m_mutex);
+            if (result.needsSevenZip)
+               m_needsSevenZip = true;
+            else if (!config.import.sevenZipExe.empty() || result.unpackedWithSevenZip)
+               m_needsSevenZip = false;
+         }
          PLOGI << "TableBrowser: auto-import of '" << name << "': " << ImportKindLabel(result.status) << (result.message.empty() ? "" : " - ") << result.message;
          for (const auto& skipped : result.skipped)
             PLOGD << "TableBrowser:   skipped " << skipped;
@@ -691,7 +736,7 @@ void TableBrowserService::WatchWorker()
          case TableImport::ImportStatus::Unsupported: PushEvent({ Event::Kind::Info, result.message, name }); break;
          case TableImport::ImportStatus::Failed: PushEvent({ Event::Kind::Error, "Import failed: " + result.message, name }); break;
          case TableImport::ImportStatus::Ignored:
-            if (kind == TableImport::DownloadKind::ZipArchive || kind == TableImport::DownloadKind::SevenZipArchive || kind == TableImport::DownloadKind::Table)
+            if (slowKind)
                PushEvent({ Event::Kind::Info, "", name }); // Clears the progress toast
             break;
          }
