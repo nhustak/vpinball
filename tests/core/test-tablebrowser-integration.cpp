@@ -513,3 +513,22 @@ TEST_CASE("Table browser view and input routing are wired (nh.24)")
    CHECK(live.find("in.launchedIntoTable = m_player->m_playMode != Player::PlayMode::Frontend;") != std::string::npos);
    CHECK(live.find("BeginUpdateInstall(VPX::GitHubUpdater::InstallMode::SilentRelaunch)") != std::string::npos);
 }
+
+TEST_CASE("InputManager never silently discards the UI gate tracker result (MSVC C4834)")
+{
+   const std::string input = ReadRepo("src/input/InputManager.cpp");
+   std::istringstream in(input);
+   std::string line;
+   int calls = 0;
+   while (std::getline(in, line))
+   {
+      if (line.find("m_uiGateTracker.OnActionEvent(") == std::string::npos)
+         continue;
+      ++calls;
+      // Every call must either use the result or discard it explicitly
+      const bool used = line.find('=') != std::string::npos || line.find("return") != std::string::npos || line.find("if (") != std::string::npos;
+      const bool explicitDiscard = line.find("static_cast<void>(") != std::string::npos;
+      CHECK_MESSAGE((used || explicitDiscard), "bare OnActionEvent call discards a [[nodiscard]] result: " << line);
+   }
+   CHECK(calls >= 2);
+}
