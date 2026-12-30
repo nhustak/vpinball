@@ -1074,6 +1074,7 @@
     <ClCompile Include="$(SolutionDir)/../../src/ui/live/ingameui/StartupWizardPage.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/ui/live/ingameui/StereoSettingsPage.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/ui/live/ingameui/TableFoldersPage.cpp" />
+    <ClCompile Include="$(SolutionDir)/../../src/ui/live/ingameui/TableBrowserPage.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/ui/live/ingameui/TableMiscPage.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/ui/live/ingameui/TableOptionsPage.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/ui/live/ingameui/TableRulesPage.cpp" />
@@ -1218,6 +1219,16 @@
     <ClCompile Include="$(SolutionDir)/../../src/utils/TableFoldersList.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../src/utils/VpsCatalog.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../src/utils/TableImport.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../src/utils/TableImporter.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../src/utils/TableBrowserService.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/utils/TableHash.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/utils/TableTelemetry.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
@@ -2155,6 +2166,7 @@
     <ClInclude Include="$(SolutionDir)/../../src/ui/live/ingameui/StartupWizardPage.h" />
     <ClInclude Include="$(SolutionDir)/../../src/ui/live/ingameui/StereoSettingsPage.h" />
     <ClInclude Include="$(SolutionDir)/../../src/ui/live/ingameui/TableFoldersPage.h" />
+    <ClInclude Include="$(SolutionDir)/../../src/ui/live/ingameui/TableBrowserPage.h" />
     <ClInclude Include="$(SolutionDir)/../../src/ui/live/ingameui/TableMiscPage.h" />
     <ClInclude Include="$(SolutionDir)/../../src/ui/live/ingameui/TableOptionsPage.h" />
     <ClInclude Include="$(SolutionDir)/../../src/ui/live/ingameui/TableRulesPage.h" />
@@ -2293,6 +2305,10 @@
     <ClInclude Include="$(SolutionDir)/../../src/utils/SingleInstanceGuard.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/StackTrace.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/TableFoldersList.h" />
+    <ClInclude Include="$(SolutionDir)/../../src/utils/VpsCatalog.h" />
+    <ClInclude Include="$(SolutionDir)/../../src/utils/TableImport.h" />
+    <ClInclude Include="$(SolutionDir)/../../src/utils/TableImporter.h" />
+    <ClInclude Include="$(SolutionDir)/../../src/utils/TableBrowserService.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/TableHash.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/TableTelemetry.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/TrayIcon.h" />

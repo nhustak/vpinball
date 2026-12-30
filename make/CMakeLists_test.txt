@@ -24,6 +24,9 @@ set(VPX_TEST_SOURCES
    tests/core/test-upstream-merge.cpp
    tests/core/test-githubupdater.cpp
    tests/core/test-updateinstallflow.cpp
+   tests/core/test-vpscatalog.cpp
+   tests/core/test-tableimport.cpp
+   tests/core/test-tablebrowser-integration.cpp
    tests/core/test-inputjump.cpp
    tests/core/test-layeredinipropertystore.cpp
    tests/core/test-pinundo.cpp
@@ -45,6 +48,7 @@ set(VPX_TEST_SOURCES
    tests/input/test-inputaction.cpp
    tests/input/test-touchregions.cpp
    tests/input/test-plunger-kalman.cpp
+   tests/input/test-plunger-sensor.cpp
    tests/input/test-scancodes.cpp
    tests/input/test-sensormapping.cpp
    tests/misc/test-collection.cpp

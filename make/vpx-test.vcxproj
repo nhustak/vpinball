@@ -66,6 +66,15 @@
     <ClCompile Include="../../tests/core/test-updateinstallflow.cpp">
         <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="../../tests/core/test-vpscatalog.cpp">
+        <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="../../tests/core/test-tableimport.cpp">
+        <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="../../tests/core/test-tablebrowser-integration.cpp">
+        <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="../../tests/core/test-layeredinipropertystore.cpp" />
     <ClCompile Include="../../tests/core/test-pinundo.cpp" />
     <ClCompile Include="../../tests/core/test-player.cpp" />
@@ -101,6 +110,7 @@
     <ClCompile Include="../../tests/input/test-inputaction.cpp" />
     <ClCompile Include="../../tests/input/test-touchregions.cpp" />
     <ClCompile Include="../../tests/input/test-plunger-kalman.cpp" />
+    <ClCompile Include="../../tests/input/test-plunger-sensor.cpp" />
     <ClCompile Include="../../tests/input/test-scancodes.cpp" />
     <ClCompile Include="../../tests/input/test-sensormapping.cpp" />
     <ClCompile Include="../../tests/misc/test-bc6h.cpp">

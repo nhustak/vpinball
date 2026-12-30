@@ -65,7 +65,7 @@ Sampler::Sampler(RenderDevice* rd, string name, std::shared_ptr<const BaseTextur
 #if defined(ENABLE_BGFX)
    m_usePrecompressed = surf->m_compressed && m_rd->m_compressTextures;
    m_bgfx_format = m_usePrecompressed ? surf->m_compressed->format : UncompressedBgfxFormat(surf->m_format);
-   UpdateTexture(surf, force_linear_rgb);
+   UploadTexture(surf, force_linear_rgb);
 
 #elif defined(ENABLE_OPENGL)
    m_rd->m_curTextureUpdates++;
@@ -298,6 +298,7 @@ Sampler::~Sampler()
       bgfx::release(m_textureUpdate);
    if (m_ownTexture)
    {
+      DestroyMipResources();
       if (bgfx::isValid(m_nomipsTexture))
          bgfx::destroy(m_nomipsTexture);
       if (bgfx::isValid(m_mipsTexture))
@@ -325,11 +326,32 @@ void Sampler::ReleaseCoreTexture()
    m_mipsTexture = BGFX_INVALID_HANDLE;
 }
 
+void Sampler::DestroyMipResources()
+{
+   if (bgfx::isValid(m_mipFramebuffer))
+      bgfx::destroy(m_mipFramebuffer);
+   m_mipFramebuffer = BGFX_INVALID_HANDLE;
+   if (bgfx::isValid(m_mipComputeTexture))
+      bgfx::destroy(m_mipComputeTexture);
+   m_mipComputeTexture = BGFX_INVALID_HANDLE;
+}
+
+void Sampler::ReleaseStaleMipResources()
+{
+   constexpr uint32_t minVideoUpdateRate = 20;
+   constexpr uint32_t maxDisplayRefreshRate = 144;
+   constexpr uint32_t keepFrames = (maxDisplayRefreshRate + minVideoUpdateRate - 1) / minVideoUpdateRate;
+   if ((bgfx::isValid(m_mipComputeTexture) || bgfx::isValid(m_mipFramebuffer)) && m_rd->GetFrameIndex() - m_mipResourcesFrame > keepFrames)
+      DestroyMipResources();
+}
+
 bgfx::TextureHandle Sampler::GetCoreTexture(bool withMipmaps)
 {
    // If this is an external render target texture, just return it (no update or mipmap generation allowed)
    if (!m_ownTexture)
       return m_nomipsTexture;
+
+   ReleaseStaleMipResources();
 
    if (m_usePrecompressed)
    {
@@ -337,6 +359,7 @@ bgfx::TextureHandle Sampler::GetCoreTexture(bool withMipmaps)
       const uint64_t flags = m_isTextureUpdateLinear ? BGFX_TEXTURE_NONE : BGFX_TEXTURE_SRGB;
       if (m_compressedUploadPending)
       {
+         DestroyMipResources();
          if (bgfx::isValid(m_mipsTexture))
             bgfx::destroy(m_mipsTexture);
          if (bgfx::isValid(m_nomipsTexture))
@@ -371,12 +394,16 @@ bgfx::TextureHandle Sampler::GetCoreTexture(bool withMipmaps)
    if (m_textureUpdate)
    {
       const std::lock_guard lock(m_textureUpdateMutex);
-      if (!bgfx::isValid(m_nomipsTexture))
+      bgfx::TextureHandle updatedTexture = m_nomipsTexture;
+      if (!bgfx::isValid(updatedTexture) && bgfx::isValid(m_mipsTexture))
+         updatedTexture = m_mipsTexture;
+      if (!bgfx::isValid(updatedTexture))
       {
          m_nomipsTexture = bgfx::createTexture2D(m_width, m_height, false, 1, m_bgfx_format, m_isTextureUpdateLinear ? BGFX_TEXTURE_NONE : BGFX_TEXTURE_SRGB);
          bgfx::setName(m_nomipsTexture, (m_name + ".NoMipMap").c_str());
+         updatedTexture = m_nomipsTexture;
       }
-      bgfx::updateTexture2D(m_nomipsTexture, 0, 0, 0, 0, m_width, m_height, m_textureUpdate);
+      bgfx::updateTexture2D(updatedTexture, 0, 0, 0, 0, m_width, m_height, m_textureUpdate);
       m_textureUpdate = nullptr;
       m_pendingMipMapGen = true;
    }
@@ -400,15 +427,16 @@ bgfx::TextureHandle Sampler::GetCoreTexture(bool withMipmaps)
       if (!hasAutoMipGen && !useCustomMipGen)
       {
          m_pendingMipMapGen = false; // Mipmaps will never be generated for this format, so don't keep the request pending
-         return m_nomipsTexture;
+         return bgfx::isValid(m_nomipsTexture) ? m_nomipsTexture : m_mipsTexture;
       }
 
       // Defer mipmap generation if we are approaching BGFX limits or it is not supported
       if (m_rd->m_activeViewId < 2 // Check that we have enough views available to perform the resolution mipmapping
          || m_rd->m_activeViewId >= static_cast<int>(bgfx::getCaps()->limits.maxFrameBuffers) - 16 // We approximate the number of framebuffer used by the view index
          || m_rd->m_activeViewId >= static_cast<int>(bgfx::getCaps()->limits.maxViews) - 32)
-         return m_nomipsTexture;
+         return bgfx::isValid(m_nomipsTexture) ? m_nomipsTexture : m_mipsTexture;
 
+      const bool keepMipResources = m_dynamic;
       if (useCustomMipGen)
       {
          // Select the cs_mipmap shader variant matching the texture format
@@ -430,11 +458,25 @@ bgfx::TextureHandle Sampler::GetCoreTexture(bool withMipmaps)
 
          // Generate mipmap
          const int numMipLevels = static_cast<int>(floor(log2(max(m_width, m_height)))) + 1;
-         bgfx::TextureHandle csTexture = bgfx::createTexture2D(m_width, m_height, true, 1, m_bgfx_format, BGFX_TEXTURE_COMPUTE_WRITE | BGFX_TEXTURE_BLIT_DST);
-         bgfx::setName(csTexture, (m_name + ".RGB").c_str());
+         bgfx::TextureHandle csTexture;
+         if (keepMipResources)
+         {
+            if (!bgfx::isValid(m_mipComputeTexture))
+            {
+               m_mipComputeTexture = bgfx::createTexture2D(m_width, m_height, true, 1, m_bgfx_format, BGFX_TEXTURE_COMPUTE_WRITE | BGFX_TEXTURE_BLIT_DST);
+               bgfx::setName(m_mipComputeTexture, (m_name + ".RGB").c_str());
+            }
+            csTexture = m_mipComputeTexture;
+            m_mipResourcesFrame = m_rd->GetFrameIndex();
+         }
+         else
+         {
+            csTexture = bgfx::createTexture2D(m_width, m_height, true, 1, m_bgfx_format, BGFX_TEXTURE_COMPUTE_WRITE | BGFX_TEXTURE_BLIT_DST);
+            bgfx::setName(csTexture, (m_name + ".RGB").c_str());
+         }
          {
             bgfx::TextureRegion src;
-            src.init(m_nomipsTexture);
+            src.init(bgfx::isValid(m_nomipsTexture) ? m_nomipsTexture : m_mipsTexture);
             bgfx::TextureRegion dst;
             dst.init(csTexture);
             bgfx::blit(m_rd->m_activeViewId, dst, src);
@@ -467,7 +509,8 @@ bgfx::TextureHandle Sampler::GetCoreTexture(bool withMipmaps)
          if (activeRT)
             activeRT->Activate();
 
-         bgfx::destroy(csTexture);
+         if (!keepMipResources)
+            bgfx::destroy(csTexture);
       }
       else
       {
@@ -477,6 +520,7 @@ bgfx::TextureHandle Sampler::GetCoreTexture(bool withMipmaps)
             m_mipsTexture = bgfx::createTexture2D(m_width, m_height, true, 1, m_bgfx_format, (m_isTextureUpdateLinear ? BGFX_TEXTURE_NONE : BGFX_TEXTURE_SRGB) | BGFX_TEXTURE_RT | BGFX_TEXTURE_BLIT_DST);
             bgfx::setName(m_mipsTexture, m_name.c_str());
          }
+         if (bgfx::isValid(m_nomipsTexture))
          {
             bgfx::TextureRegion src;
             src.init(m_nomipsTexture);
@@ -487,7 +531,16 @@ bgfx::TextureHandle Sampler::GetCoreTexture(bool withMipmaps)
 
          // Create a frame buffer with the mipmap texture and force its resolution, in turns causing mipmap generation
          m_rd->NextView();
-         bgfx::FrameBufferHandle mipsFramebuffer = bgfx::createFrameBuffer(1, &m_mipsTexture);
+         bgfx::FrameBufferHandle mipsFramebuffer;
+         if (keepMipResources)
+         {
+            if (!bgfx::isValid(m_mipFramebuffer))
+               m_mipFramebuffer = bgfx::createFrameBuffer(1, &m_mipsTexture);
+            mipsFramebuffer = m_mipFramebuffer;
+            m_mipResourcesFrame = m_rd->GetFrameIndex();
+         }
+         else
+            mipsFramebuffer = bgfx::createFrameBuffer(1, &m_mipsTexture);
          bgfx::setViewFrameBuffer(m_rd->m_activeViewId, mipsFramebuffer);
 
          // Get back to the rendering view
@@ -497,11 +550,12 @@ bgfx::TextureHandle Sampler::GetCoreTexture(bool withMipmaps)
             activeRT->Activate();
 
          // Mipmaps have been generated, we can release the framebuffer and base version of the texture (on a view processed after the one actually generating the mipmaps, to ensure correct command execution order)
-         bgfx::destroy(mipsFramebuffer);
+         if (!keepMipResources)
+            bgfx::destroy(mipsFramebuffer);
       }
 
       m_pendingMipMapGen = false;
-      if (!m_useNoMip)
+      if (!m_useNoMip && bgfx::isValid(m_nomipsTexture))
       {
          bgfx::destroy(m_nomipsTexture);
          m_nomipsTexture = BGFX_INVALID_HANDLE;
@@ -544,6 +598,12 @@ void Sampler::Unbind()
 }
 
 void Sampler::UpdateTexture(std::shared_ptr<const BaseTexture> surf, const bool force_linear_rgb)
+{
+   m_dynamic = true;
+   UploadTexture(surf, force_linear_rgb);
+}
+
+void Sampler::UploadTexture(std::shared_ptr<const BaseTexture> surf, const bool force_linear_rgb)
 {
    assert(m_ownTexture);
    assert(surf != nullptr); // Same invariant as the constructor: callers can substitute the fallback texture
@@ -608,6 +668,7 @@ void Sampler::UpdateTexture(std::shared_ptr<const BaseTexture> surf, const bool 
       m_compressedUploadPending = false;
       m_bgfx_format = UncompressedBgfxFormat(surf->m_format);
       // Previous GPU textures were created with the compressed format, they must be recreated
+      DestroyMipResources();
       if (bgfx::isValid(m_mipsTexture))
          bgfx::destroy(m_mipsTexture);
       m_mipsTexture = BGFX_INVALID_HANDLE;

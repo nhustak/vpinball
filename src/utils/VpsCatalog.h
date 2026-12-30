@@ -1,0 +1,156 @@
+// license:GPLv3+
+
+#pragma once
+
+// Pure, UI-agnostic model of the Virtual Pinball Spreadsheet (VPS) catalog used by the in-app
+// table browser: JSON parsing (db/vpsdb.json from github.com/VirtualPinballSpreadsheet/vps-db),
+// cache freshness decisions (lastUpdated.json), search / filtering, builder ranking of the table
+// versions and matching against the user's local table library.
+//
+// Nothing in here touches ImGui, SDL, Win32 or the network so it is unit tested directly.
+
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <unordered_set>
+#include <vector>
+
+namespace VPX::Vps
+{
+
+// Official catalog locations (raw GitHub content of the vps-db repository)
+inline constexpr const char* kCatalogUrl = "https://raw.githubusercontent.com/VirtualPinballSpreadsheet/vps-db/main/db/vpsdb.json";
+inline constexpr const char* kLastUpdatedUrl = "https://raw.githubusercontent.com/VirtualPinballSpreadsheet/vps-db/main/lastUpdated.json";
+inline constexpr const char* kWebsiteUrl = "https://virtual-pinball-spreadsheet.web.app/";
+
+struct Url
+{
+   std::string url;
+   bool broken = false;
+};
+
+// One downloadable resource of a game (table, backglass or ROM entry)
+struct FileEntry
+{
+   std::string id;
+   std::string name; // ROM entries: ROM set name (e.g. "mm_109c")
+   std::string version;
+   std::string comment;
+   std::string tableFormat; // Table entries: "VPX", "FP", "FX3", ...
+   std::string edition;
+   std::string parentId;
+   std::vector<std::string> authors;
+   std::vector<std::string> features;
+   std::vector<Url> urls;
+   int64_t createdAt = 0; // ms since epoch, 0 when unknown
+   int64_t updatedAt = 0; // ms since epoch, 0 when unknown
+
+   bool IsVpx() const;
+   bool IsMod() const; // Patch / MOD entries that require the original table
+   // First URL not flagged as broken, else the first URL, else empty
+   std::string PrimaryUrl() const;
+   bool HasUsableUrl() const;
+   // Most recent of updatedAt / createdAt
+   int64_t LastChange() const { return updatedAt > createdAt ? updatedAt : createdAt; }
+   std::string AuthorsLabel(size_t maxAuthors = 4) const;
+};
+
+struct Game
+{
+   std::string id;
+   std::string name;
+   std::string manufacturer;
+   int year = 0; // 0 when unknown
+   std::string type; // "SS", "EM", "PM", ...
+   std::vector<std::string> theme;
+   std::vector<FileEntry> tableFiles;
+   std::vector<FileEntry> b2sFiles;
+   std::vector<FileEntry> romFiles;
+   int64_t updatedAt = 0;
+
+   bool HasVpxTable() const;
+   // "Medieval Madness (Williams 1997)" style label
+   std::string DisplayName() const;
+};
+
+struct Catalog
+{
+   std::vector<Game> games;
+   size_t skippedEntries = 0; // Malformed games (non objects, missing id/name) ignored while parsing
+};
+
+// Parses the VPS database. The root must be a JSON array; malformed or missing fields are tolerated
+// (wrong types are ignored, entries without a usable id/name are skipped and counted).
+// Returns false (with outError) only when the document itself is not a usable catalog.
+bool ParseCatalog(std::string_view jsonText, Catalog& outCatalog, std::string& outError);
+
+// Parses lastUpdated.json: a bare number (ms since epoch), a numeric string, or an object with a
+// numeric "lastUpdated" / "updatedAt" field. Returns nullopt when no positive stamp can be read.
+std::optional<int64_t> ParseLastUpdated(std::string_view text);
+
+// Cache freshness ----------------------------------------------------------------------------------
+
+enum class CacheDecision
+{
+   UseCache,     // Cached copy is current (or the remote stamp is unknown / offline): use it
+   Download,     // No usable cache, or the remote stamp differs from the cached one
+};
+
+// remoteStamp is nullopt when lastUpdated.json could not be fetched (offline)
+CacheDecision DecideCacheAction(bool cacheUsable, std::optional<int64_t> cachedStamp, std::optional<int64_t> remoteStamp);
+
+// Whether lastUpdated.json should be queried again (throttles network checks)
+bool ShouldCheckRemote(int64_t nowMs, int64_t lastCheckMs, int64_t intervalMs, bool forced);
+
+// Ranking ------------------------------------------------------------------------------------------
+
+// 0 = VPW / VPin Workshop, 1 = Apophis, 2 = Tomate, 3 = anyone else (lowest tier among the authors)
+int BuilderTier(const std::vector<std::string>& authors);
+
+// Indices into game.tableFiles, best first: top builders by tier, then most recently updated,
+// then non MOD entries first, then entries with a working URL first, then by id (stable).
+std::vector<size_t> RankTableFiles(const Game& game, bool vpxOnly);
+
+// Indices into a file list (B2S / ROM), most recently updated first
+std::vector<size_t> RankByRecency(const std::vector<FileEntry>& files);
+
+// Search -------------------------------------------------------------------------------------------
+
+// Lower case, ASCII letters / digits kept, every other run of characters becomes one space,
+// '&' becomes "and", leading "the " dropped. Used for search and library matching.
+std::string NormalizeTitle(std::string_view text);
+
+struct Filter
+{
+   std::string query; // Space separated terms, all of which must match the name, manufacturer or year
+   bool vpxOnly = true;
+};
+
+// Matching game indices, sorted by name (case insensitive) then year
+std::vector<size_t> FilterGames(const Catalog& catalog, const Filter& filter);
+
+// Library matching ---------------------------------------------------------------------------------
+
+// Index of the user's local tables (file stems or titles) to flag catalog games already installed.
+class LibraryIndex
+{
+public:
+   void Clear();
+   // Adds a local table name, e.g. "Medieval Madness (Williams 1997) VPW 1.0.1"
+   void Add(std::string_view tableNameOrStem);
+   size_t Size() const { return m_names.size(); }
+   // True when a local table name equals the normalized game name, or starts with it at a word
+   // boundary (the following word must not be a digit-only sequel marker like "2" or "ii" when the
+   // game name itself has none).
+   bool Contains(const Game& game) const;
+
+private:
+   std::vector<std::string> m_names;
+   std::unordered_set<std::string> m_exact;
+};
+
+std::string FormatDate(int64_t msSinceEpoch); // "2026-12-30", empty when 0
+
+}

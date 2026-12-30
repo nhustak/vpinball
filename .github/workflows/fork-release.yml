@@ -180,7 +180,34 @@ jobs:
           $notesFile = Join-Path $env:RUNNER_TEMP "release-notes.md"
           $bt = [char]96
           $fence = "$bt$bt$bt"
+
+          # Release notes come from this version's CHANGELOG.md section (fork changes only, upstream
+          # merges are one line each) instead of GitHub's auto-generated commit / PR list.
+          $changelogNotes = ''
+          if (Test-Path -LiteralPath 'CHANGELOG.md') {
+            $inSection = $false
+            $sectionLines = New-Object System.Collections.Generic.List[string]
+            $headerPattern = '^## \[?' + [regex]::Escape($tag) + '\]?(\s|$)'
+            foreach ($line in (Get-Content -LiteralPath 'CHANGELOG.md' -Encoding utf8)) {
+              if ($line -match '^## ') {
+                if ($inSection) { break }
+                if ($line -match $headerPattern) { $inSection = $true }
+                continue
+              }
+              if ($inSection) { $sectionLines.Add($line) }
+            }
+            $changelogNotes = ($sectionLines -join "`n").Trim()
+          }
+          if (-not $changelogNotes) {
+            Write-Warning "No CHANGELOG.md section found for $tag"
+            $changelogNotes = "See [CHANGELOG.md](https://github.com/${{ github.repository }}/blob/master/CHANGELOG.md) for the fork changes."
+          }
+
           $notesLines = @(
+            "## What's changed in $tag",
+            '',
+            $changelogNotes,
+            '',
             '## Downloads (Windows x64 — BGFX)',
             '',
             "- **Installer (recommended):** ${bt}VPinballX-BGFX-$version-win-x64-Setup.exe${bt} — installs per-user by default (no admin required) or for all users, creates Start Menu and optional Desktop shortcuts, preserves existing configs/tables on upgrade, and registers a standard Windows uninstaller.",
@@ -226,8 +253,7 @@ jobs:
               $setupExe, $portableZip, $checksums,
               '--target', "${{ github.sha }}",
               '--title', "Visual Pinball X (BGFX) $tag",
-              '--notes-file', $notesFile,
-              '--generate-notes'
+              '--notes-file', $notesFile
             )
             if ("${{ steps.meta.outputs.prerelease }}" -eq "true") {
               $createArgs += '--prerelease'

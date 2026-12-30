@@ -29,6 +29,7 @@
 #include "PointOfViewSettingsPage.h"
 #include "StartupWizardPage.h"
 #include "StereoSettingsPage.h"
+#include "TableBrowserPage.h"
 #include "TableFoldersPage.h"
 #include "TableMiscPage.h"
 #include "TableOptionsPage.h"
@@ -74,6 +75,8 @@ InGameUI::InGameUI(LiveUI &liveUI)
    AddPage("table/navigation"s, []() { return std::make_unique<FrontendNavigationPage>(); });
    AddPage("settings/frontend"s, []() { return std::make_unique<FrontendSettingsPage>(); });
    AddPage("settings/table_folders"s, []() { return std::make_unique<TableFoldersPage>(); });
+   AddPage("tables/browser"s, []() { return std::make_unique<TableBrowserPage>(); });
+   AddPage("settings/table_browser"s, []() { return std::make_unique<TableBrowserSettingsPage>(); });
    AddPage("homepage"s, []() { return std::make_unique<HomePage>(); });
    AddPage("progress/loading"s, []() { return std::make_unique<LoadingPage>("LOADING"s); });
    AddPage("progress/preparing"s, []() { return std::make_unique<LoadingPage>("PREPARING"s); });

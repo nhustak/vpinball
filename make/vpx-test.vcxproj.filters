@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
     <Filter Include="audio">
@@ -74,6 +74,15 @@
     <ClCompile Include="../../tests/core/test-updateinstallflow.cpp">
       <Filter>core</Filter>
     </ClCompile>
+    <ClCompile Include="../../tests/core/test-vpscatalog.cpp">
+      <Filter>core</Filter>
+    </ClCompile>
+    <ClCompile Include="../../tests/core/test-tableimport.cpp">
+      <Filter>core</Filter>
+    </ClCompile>
+    <ClCompile Include="../../tests/core/test-tablebrowser-integration.cpp">
+      <Filter>core</Filter>
+    </ClCompile>
     <ClCompile Include="../../tests/core/test-layeredinipropertystore.cpp">
       <Filter>core</Filter>
     </ClCompile>
@@ -132,6 +141,9 @@
       <Filter>input</Filter>
     </ClCompile>
     <ClCompile Include="../../tests/input/test-plunger-kalman.cpp">
+      <Filter>input</Filter>
+    </ClCompile>
+    <ClCompile Include="../../tests/input/test-plunger-sensor.cpp">
       <Filter>input</Filter>
     </ClCompile>
     <ClCompile Include="../../tests/input/test-scancodes.cpp">

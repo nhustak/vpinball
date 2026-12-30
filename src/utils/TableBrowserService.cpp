@@ -1,0 +1,647 @@
+// license:GPLv3+
+
+#include "core/stdafx.h"
+#include "TableBrowserService.h"
+
+#include "core/SettingsService.h"
+#include "core/VPApp.h"
+#include "core/TableCatalog.h"
+#include "utils/TableFoldersList.h"
+
+#include <algorithm>
+#include <chrono>
+#include <iterator>
+#include <fstream>
+#include <map>
+#include <sstream>
+
+#ifdef _WIN32
+#include <winhttp.h>
+#include <shlobj.h>
+#ifdef _MSC_VER
+#pragma comment(lib, "winhttp.lib")
+#endif
+#endif
+
+namespace VPX
+{
+
+namespace
+{
+   constexpr int64_t kRemoteCheckIntervalMs = 6ll * 3600ll * 1000ll; // lastUpdated.json checked at most every 6 hours
+   constexpr size_t kMaxCatalogBytes = 96u * 1024u * 1024u;
+   constexpr size_t kMaxRecentEvents = 8;
+   constexpr size_t kMaxPicks = 64;
+   constexpr auto kWatchInterval = std::chrono::milliseconds(2000);
+
+   int64_t NowMs() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count(); }
+
+   bool ReadWholeFile(const std::filesystem::path& path, std::string& out)
+   {
+      std::ifstream in(path, std::ios::binary);
+      if (!in)
+         return false;
+      std::ostringstream ss;
+      ss << in.rdbuf();
+      out = ss.str();
+      return true;
+   }
+
+   bool WriteWholeFile(const std::filesystem::path& path, const std::string& data)
+   {
+      std::error_code ec;
+      std::filesystem::create_directories(path.parent_path(), ec);
+      std::filesystem::path temp = path;
+      temp += ".tmp";
+      {
+         std::ofstream out(temp, std::ios::binary | std::ios::trunc);
+         if (!out)
+            return false;
+         out.write(data.data(), static_cast<std::streamsize>(data.size()));
+         if (!out.good())
+            return false;
+      }
+      std::filesystem::rename(temp, path, ec);
+      if (ec)
+      {
+         std::filesystem::remove(temp, ec);
+         return false;
+      }
+      return true;
+   }
+
+   // Cache stamp file: "<lastUpdated> <lastRemoteCheckMs>"
+   struct CacheStamp
+   {
+      std::optional<int64_t> lastUpdated;
+      int64_t lastCheckMs = 0;
+   };
+
+   CacheStamp ReadStamp(const std::filesystem::path& path)
+   {
+      CacheStamp s;
+      std::string text;
+      if (!ReadWholeFile(path, text))
+         return s;
+      std::istringstream ss(text);
+      int64_t a = 0, b = 0;
+      if (ss >> a && a > 0)
+         s.lastUpdated = a;
+      if (ss >> b && b > 0)
+         s.lastCheckMs = b;
+      return s;
+   }
+
+   void WriteStamp(const std::filesystem::path& path, const CacheStamp& s) { WriteWholeFile(path, std::to_string(s.lastUpdated.value_or(0)) + ' ' + std::to_string(s.lastCheckMs) + '\n'); }
+
+#ifdef _WIN32
+   struct WinHttpHandle
+   {
+      HINTERNET h = nullptr;
+      explicit WinHttpHandle(HINTERNET handle) : h(handle) { }
+      ~WinHttpHandle()
+      {
+         if (h)
+            WinHttpCloseHandle(h);
+      }
+      WinHttpHandle(const WinHttpHandle&) = delete;
+      WinHttpHandle& operator=(const WinHttpHandle&) = delete;
+   };
+#endif
+
+   bool HttpsGet(const std::string& url, size_t maxBytes, std::string& body, std::string& error)
+   {
+      body.clear();
+#ifdef _WIN32
+      const std::wstring wUrl = MakeWString(url);
+      URL_COMPONENTS comps {};
+      comps.dwStructSize = sizeof(comps);
+      wchar_t host[256] {};
+      wchar_t path[2048] {};
+      comps.lpszHostName = host;
+      comps.dwHostNameLength = static_cast<DWORD>(std::size(host));
+      comps.lpszUrlPath = path;
+      comps.dwUrlPathLength = static_cast<DWORD>(std::size(path));
+      if (!WinHttpCrackUrl(wUrl.c_str(), static_cast<DWORD>(wUrl.size()), 0, &comps) || comps.nScheme != INTERNET_SCHEME_HTTPS)
+      {
+         error = "Invalid URL";
+         return false;
+      }
+      WinHttpHandle session(WinHttpOpen(L"VPinballX-TableBrowser", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0));
+      if (!session.h)
+         session.h = WinHttpOpen(L"VPinballX-TableBrowser", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+      if (!session.h)
+      {
+         error = "Network unavailable";
+         return false;
+      }
+      WinHttpSetTimeouts(session.h, 10000, 15000, 15000, 60000);
+#ifdef WINHTTP_OPTION_DECOMPRESSION
+      DWORD decompression = WINHTTP_DECOMPRESSION_FLAG_ALL;
+      WinHttpSetOption(session.h, WINHTTP_OPTION_DECOMPRESSION, &decompression, sizeof(decompression));
+#endif
+      WinHttpHandle connect(WinHttpConnect(session.h, host, comps.nPort, 0));
+      if (!connect.h)
+      {
+         error = "Cannot connect";
+         return false;
+      }
+      WinHttpHandle request(WinHttpOpenRequest(connect.h, L"GET", path, nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE));
+      if (!request.h)
+      {
+         error = "Cannot create request";
+         return false;
+      }
+      if (!WinHttpSendRequest(request.h, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) || !WinHttpReceiveResponse(request.h, nullptr))
+      {
+         error = "Network request failed (offline?)";
+         return false;
+      }
+      DWORD status = 0, statusSize = sizeof(status);
+      if (!WinHttpQueryHeaders(request.h, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &status, &statusSize, WINHTTP_NO_HEADER_INDEX) || status != 200)
+      {
+         error = "HTTP " + std::to_string(status);
+         return false;
+      }
+      char buffer[65536];
+      for (;;)
+      {
+         DWORD read = 0;
+         if (!WinHttpReadData(request.h, buffer, static_cast<DWORD>(sizeof(buffer)), &read))
+         {
+            error = "Download interrupted";
+            return false;
+         }
+         if (read == 0)
+            break;
+         if (body.size() + read > maxBytes)
+         {
+            error = "Response too large";
+            return false;
+         }
+         body.append(buffer, read);
+      }
+      return true;
+#else
+      (void)url;
+      (void)maxBytes;
+      error = "Catalog download is only available on Windows builds (using the local cache)";
+      return false;
+#endif
+   }
+
+   const char* ImportKindLabel(TableImport::ImportStatus s)
+   {
+      switch (s)
+      {
+      case TableImport::ImportStatus::Imported: return "imported";
+      case TableImport::ImportStatus::UpToDate: return "up to date";
+      case TableImport::ImportStatus::Ignored: return "ignored";
+      case TableImport::ImportStatus::Unsupported: return "unsupported";
+      case TableImport::ImportStatus::Failed: return "failed";
+      }
+      return "";
+   }
+}
+
+TableBrowserService& TableBrowserService::GetInstance()
+{
+   // Intentionally leaked: its worker threads may be blocked in network / disk I/O at process exit,
+   // joining them from a static destructor would stall the application shutdown.
+   static TableBrowserService* const instance = new TableBrowserService();
+   return *instance;
+}
+
+// Folders --------------------------------------------------------------------------------------------
+
+std::filesystem::path TableBrowserService::DefaultDownloadsFolder()
+{
+#ifdef _WIN32
+   // FOLDERID_Downloads, defined here so no extra GUID library is needed
+   static constexpr GUID kFolderIdDownloads = { 0x374DE290, 0x123F, 0x4565, { 0x91, 0x64, 0x39, 0xC4, 0x92, 0x5E, 0x46, 0x7B } };
+   PWSTR raw = nullptr;
+   std::filesystem::path result;
+   if (SUCCEEDED(SHGetKnownFolderPath(kFolderIdDownloads, 0, nullptr, &raw)) && raw)
+      result = raw;
+   if (raw)
+      CoTaskMemFree(raw);
+   return result;
+#else
+   if (const char* home = getenv("HOME"))
+      return std::filesystem::path(home) / "Downloads";
+   return {};
+#endif
+}
+
+std::filesystem::path TableBrowserService::DefaultCacheFolder() { return g_app->m_fileLocator.GetAppPath(FileLocator::AppSubFolder::Preferences) / "vps"; }
+
+std::filesystem::path TableBrowserService::DefaultImportFolder()
+{
+   const VPX::TableFoldersList list = VPX::TableFoldersList::Parse(g_settingsService.GetAppSettings().GetFrontend_TableFolders());
+   if (!list.GetFolders().empty())
+      return PathFromUTF8OrString(list.GetFolders().front());
+   return g_app->m_fileLocator.GetAppPath(FileLocator::AppSubFolder::Tables);
+}
+
+std::filesystem::path TableBrowserService::CacheFolderFromSettings()
+{
+   const string custom = g_settingsService.GetAppSettings().GetTableBrowser_CachePath();
+   return custom.empty() ? DefaultCacheFolder() : PathFromUTF8OrString(custom);
+}
+
+TableBrowserService::WatchConfig TableBrowserService::ConfigFromSettings()
+{
+   const Settings& s = g_settingsService.GetAppSettings();
+   WatchConfig c;
+   c.enabled = s.GetTableBrowser_AutoImport();
+   const string downloads = s.GetTableBrowser_DownloadsFolder();
+   c.downloadsFolder = downloads.empty() ? DefaultDownloadsFolder() : PathFromUTF8OrString(downloads);
+   const string importFolder = s.GetTableBrowser_ImportFolder();
+   c.import.tableRoot = importFolder.empty() ? DefaultImportFolder() : PathFromUTF8OrString(importFolder);
+   const string roms = s.GetTableBrowser_RomsFolder();
+   c.import.romsFolder = roms.empty() ? std::filesystem::path() : PathFromUTF8OrString(roms);
+   return c;
+}
+
+// Catalog --------------------------------------------------------------------------------------------
+
+void TableBrowserService::SetStatus(CatalogState state, const std::string& message)
+{
+   std::lock_guard lock(m_mutex);
+   m_status.state = state;
+   m_status.message = message;
+   m_status.revision++;
+}
+
+void TableBrowserService::RequestCatalog(bool forceRefresh)
+{
+   if (!forceRefresh && GetCatalog())
+      return;
+   bool expected = false;
+   if (!m_catalogBusy.compare_exchange_strong(expected, true))
+      return;
+   if (m_catalogThread.joinable())
+      m_catalogThread.join();
+   SetStatus(CatalogState::Loading, forceRefresh ? "Refreshing the VPS catalog..."s : "Loading the VPS catalog..."s);
+   m_catalogThread = std::thread([this, forceRefresh, folder = CacheFolderFromSettings()]() { CatalogWorker(forceRefresh, folder); });
+}
+
+void TableBrowserService::CatalogWorker(bool forceRefresh, std::filesystem::path cacheFolder)
+{
+   const std::filesystem::path dbPath = cacheFolder / "vpsdb.json";
+   const std::filesystem::path stampPath = cacheFolder / "vpsdb.stamp";
+   CacheStamp stamp = ReadStamp(stampPath);
+
+   // 1. Cached copy (works offline)
+   std::shared_ptr<Vps::Catalog> cached;
+   {
+      std::string text, error;
+      if (ReadWholeFile(dbPath, text))
+      {
+         auto c = std::make_shared<Vps::Catalog>();
+         if (Vps::ParseCatalog(text, *c, error))
+            cached = std::move(c);
+         else
+            PLOGW << "TableBrowser: ignoring corrupt VPS cache: " << error;
+      }
+   }
+   const bool cacheUsable = cached != nullptr;
+   if (cacheUsable)
+   {
+      std::lock_guard lock(m_mutex);
+      m_catalog = cached;
+      m_status.catalogStamp = stamp.lastUpdated.value_or(0);
+      m_status.revision++;
+   }
+
+   // 2. Remote freshness (throttled unless forced or no cache)
+   std::optional<int64_t> remoteStamp;
+   bool remoteChecked = false;
+   const int64_t now = NowMs();
+   if (!cacheUsable || Vps::ShouldCheckRemote(now, stamp.lastCheckMs, kRemoteCheckIntervalMs, forceRefresh))
+   {
+      std::string body, error;
+      remoteChecked = true;
+      if (HttpsGet(Vps::kLastUpdatedUrl, 4096, body, error))
+         remoteStamp = Vps::ParseLastUpdated(body);
+      else
+         PLOGW << "TableBrowser: cannot query VPS lastUpdated: " << error;
+   }
+   else
+      remoteStamp = stamp.lastUpdated; // Recently checked: consider the cache current
+
+   std::string downloadError;
+   if (Vps::DecideCacheAction(cacheUsable, stamp.lastUpdated, remoteStamp) == Vps::CacheDecision::Download)
+   {
+      std::string body;
+      if (HttpsGet(Vps::kCatalogUrl, kMaxCatalogBytes, body, downloadError))
+      {
+         auto fresh = std::make_shared<Vps::Catalog>();
+         std::string error;
+         if (Vps::ParseCatalog(body, *fresh, error))
+         {
+            if (!WriteWholeFile(dbPath, body))
+               PLOGW << "TableBrowser: cannot write VPS cache " << PathToUTF8(dbPath);
+            stamp.lastUpdated = remoteStamp;
+            stamp.lastCheckMs = now;
+            WriteStamp(stampPath, stamp);
+            PLOGI << "TableBrowser: VPS catalog updated (" << fresh->games.size() << " games)";
+            std::lock_guard lock(m_mutex);
+            m_catalog = std::move(fresh);
+            m_status.catalogStamp = stamp.lastUpdated.value_or(0);
+            m_status.fromCacheOffline = false;
+            m_status.revision++;
+         }
+         else
+            downloadError = "downloaded catalog is invalid (" + error + ")";
+      }
+   }
+   else if (remoteChecked && remoteStamp.has_value())
+   {
+      stamp.lastCheckMs = now;
+      WriteStamp(stampPath, stamp);
+   }
+
+   std::shared_ptr<const Vps::Catalog> catalog = GetCatalog();
+   if (!catalog)
+   {
+      PLOGE << "TableBrowser: VPS catalog unavailable: " << downloadError;
+      SetStatus(CatalogState::Error, "Could not load the VPS catalog (" + (downloadError.empty() ? "no cache"s : downloadError) + "). Check your internet connection and press Refresh.");
+   }
+   else
+   {
+      const bool offline = remoteChecked && !remoteStamp.has_value();
+      std::string msg = std::to_string(catalog->games.size()) + " games in the VPS catalog";
+      const int64_t catalogStamp = GetCatalogStatus().catalogStamp;
+      if (catalogStamp > 0)
+         msg += ", updated " + Vps::FormatDate(catalogStamp);
+      if (offline || !downloadError.empty())
+         msg += " (offline: using the cached copy)";
+      {
+         std::lock_guard lock(m_mutex);
+         m_status.fromCacheOffline = offline || !downloadError.empty();
+      }
+      SetStatus(CatalogState::Ready, msg);
+   }
+   m_catalogBusy = false;
+}
+
+std::shared_ptr<const Vps::Catalog> TableBrowserService::GetCatalog() const
+{
+   std::lock_guard lock(m_mutex);
+   return m_catalog;
+}
+
+TableBrowserService::CatalogStatus TableBrowserService::GetCatalogStatus() const
+{
+   std::lock_guard lock(m_mutex);
+   return m_status;
+}
+
+// Library --------------------------------------------------------------------------------------------
+
+void TableBrowserService::RequestLibraryScan()
+{
+   bool expected = false;
+   if (!m_libraryBusy.compare_exchange_strong(expected, true))
+      return;
+   if (m_libraryThread.joinable())
+      m_libraryThread.join();
+   // Settings are read on the calling (main) thread
+   vector<std::filesystem::path> roots;
+   const VPX::TableFoldersList list = VPX::TableFoldersList::Parse(g_settingsService.GetAppSettings().GetFrontend_TableFolders());
+   for (const string& folder : list.GetFolders())
+      roots.emplace_back(PathFromUTF8OrString(folder));
+   std::filesystem::path importRoot = GetConfig().import.tableRoot;
+   if (importRoot.empty())
+      importRoot = ConfigFromSettings().import.tableRoot;
+   const std::filesystem::path cachePath = g_app->m_fileLocator.GetAppPath(FileLocator::AppSubFolder::Preferences) / "table-catalog.cache"s;
+   m_libraryThread = std::thread([this, roots = std::move(roots), importRoot, cachePath]() { LibraryWorker(roots, importRoot, cachePath); });
+}
+
+void TableBrowserService::LibraryWorker(const vector<std::filesystem::path>& roots, const std::filesystem::path& importRoot, const std::filesystem::path& cachePath)
+{
+
+   Vps::LibraryIndex index;
+   size_t count = 0;
+   // Frontend catalog cache: instant, no (network) folder walk
+   TableCatalog cached;
+   if (!roots.empty() && cached.LoadCacheFile(cachePath, roots))
+   {
+      for (const auto& e : cached.GetEntries())
+      {
+         index.Add(PathToUTF8(e.tablePath.stem()));
+         if (!e.title.empty())
+            index.Add(e.title);
+         count++;
+      }
+   }
+   // Plus a shallow walk of the import folder (freshly imported tables) and, without cache, the roots
+   vector<std::filesystem::path> walk;
+   if (count == 0)
+      walk = roots;
+   if (!importRoot.empty() && std::find(walk.begin(), walk.end(), importRoot) == walk.end())
+      walk.push_back(importRoot);
+   for (const auto& root : walk)
+   {
+      std::error_code ec;
+      std::filesystem::recursive_directory_iterator it(root, std::filesystem::directory_options::skip_permission_denied, ec), end;
+      for (int visited = 0; !ec && it != end && visited < 200000; it.increment(ec), visited++)
+      {
+         if (it.depth() > 3)
+         {
+            it.disable_recursion_pending();
+            continue;
+         }
+         std::error_code ec2;
+         if (it->is_regular_file(ec2) && TableImport::LowerExtension(PathToUTF8(it->path().filename())) == ".vpx")
+            index.Add(PathToUTF8(it->path().stem()));
+      }
+   }
+   {
+      std::lock_guard lock(m_mutex);
+      m_library = std::move(index);
+      m_status.revision++;
+   }
+   m_libraryBusy = false;
+}
+
+bool TableBrowserService::IsInLibrary(const Vps::Game& game) const
+{
+   std::lock_guard lock(m_mutex);
+   return m_library.Contains(game);
+}
+
+size_t TableBrowserService::GetLibrarySize() const
+{
+   std::lock_guard lock(m_mutex);
+   return m_library.Size();
+}
+
+// Picks / auto-import ----------------------------------------------------------------------------------
+
+void TableBrowserService::Configure(const WatchConfig& config)
+{
+   bool start = false;
+   {
+      std::lock_guard lock(m_mutex);
+      if (m_config == config && (m_watchThread.joinable() || !config.enabled))
+         return;
+      m_config = config;
+      m_configGeneration++;
+      start = config.enabled && !m_watchThread.joinable();
+   }
+   m_watchCv.notify_all();
+   if (start)
+      m_watchThread = std::thread([this]() { WatchWorker(); });
+}
+
+TableBrowserService::WatchConfig TableBrowserService::GetConfig() const
+{
+   std::lock_guard lock(m_mutex);
+   return m_config;
+}
+
+void TableBrowserService::AddPick(const Vps::Game& game)
+{
+   TableImport::Pick p;
+   p.gameId = game.id;
+   p.gameName = game.name;
+   p.folderName = game.DisplayName();
+   for (const auto& r : game.romFiles)
+      if (!r.name.empty())
+         p.romNames.push_back(r.name);
+   p.pickedAtMs = NowMs();
+   std::lock_guard lock(m_mutex);
+   std::erase_if(m_picks, [&](const TableImport::Pick& o) { return o.gameId == p.gameId; });
+   m_picks.push_back(std::move(p));
+   if (m_picks.size() > kMaxPicks)
+      m_picks.erase(m_picks.begin());
+}
+
+std::vector<TableImport::Pick> TableBrowserService::GetPicks() const
+{
+   std::lock_guard lock(m_mutex);
+   return m_picks;
+}
+
+void TableBrowserService::PushEvent(Event e)
+{
+   std::lock_guard lock(m_mutex);
+   if (e.kind != Event::Kind::Importing && !e.message.empty())
+   {
+      m_recent.push_back(e);
+      while (m_recent.size() > kMaxRecentEvents)
+         m_recent.pop_front();
+   }
+   m_events.push_back(std::move(e));
+   while (m_events.size() > 64)
+      m_events.pop_front();
+   m_status.revision++;
+}
+
+std::vector<TableBrowserService::Event> TableBrowserService::DrainEvents()
+{
+   std::lock_guard lock(m_mutex);
+   std::vector<Event> out(m_events.begin(), m_events.end());
+   m_events.clear();
+   return out;
+}
+
+std::vector<TableBrowserService::Event> TableBrowserService::GetRecentEvents() const
+{
+   std::lock_guard lock(m_mutex);
+   return std::vector<Event>(m_recent.begin(), m_recent.end());
+}
+
+bool TableBrowserService::ConsumeLibraryChanged()
+{
+   std::lock_guard lock(m_mutex);
+   const bool changed = m_libraryChanged;
+   m_libraryChanged = false;
+   return changed;
+}
+
+void TableBrowserService::WatchWorker()
+{
+   TableImport::StableFileDetector detector(2);
+   uint64_t generation = ~0ull;
+   std::filesystem::path folder;
+   for (;;)
+   {
+      WatchConfig config;
+      {
+         std::unique_lock lock(m_mutex);
+         if (generation != ~0ull)
+            m_watchCv.wait_for(lock, kWatchInterval, [this, generation]() { return m_watchStop || m_configGeneration != generation; });
+         if (m_watchStop)
+            return;
+         config = m_config;
+         if (generation != m_configGeneration)
+         {
+            generation = m_configGeneration;
+            if (config.downloadsFolder != folder)
+            {
+               folder = config.downloadsFolder;
+               detector = TableImport::StableFileDetector(2); // Re-prime: files already there are not imported
+            }
+         }
+      }
+      if (!config.enabled || folder.empty())
+         continue;
+
+      std::map<std::string, TableImport::FileStamp> snapshot;
+      std::error_code ec;
+      for (std::filesystem::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec))
+      {
+         std::error_code ec2;
+         if (!it->is_regular_file(ec2))
+            continue;
+         const std::string name = PathToUTF8(it->path().filename());
+         const TableImport::DownloadKind kind = TableImport::ClassifyDownload(name);
+         if (kind == TableImport::DownloadKind::Other)
+            continue;
+         TableImport::FileStamp st;
+         st.size = it->file_size(ec2);
+         st.writeTime = static_cast<int64_t>(it->last_write_time(ec2).time_since_epoch().count());
+         snapshot[name] = st;
+      }
+      if (ec)
+         continue; // Folder missing / offline: try again later
+
+      for (const std::string& name : detector.Poll(snapshot))
+      {
+         const std::filesystem::path path = folder / PathFromUTF8(name);
+         const auto kind = TableImport::ClassifyDownload(name);
+         const std::vector<TableImport::Pick> picks = GetPicks();
+         // Progress toast for the slow cases (archive extraction / big copies)
+         if (kind == TableImport::DownloadKind::ZipArchive || kind == TableImport::DownloadKind::Table)
+            PushEvent({ Event::Kind::Importing, "Checking download " + name + "...", name });
+         const TableImport::ImportResult result = TableImport::ImportDownload(path, config.import, picks);
+         PLOGI << "TableBrowser: auto-import of '" << name << "': " << ImportKindLabel(result.status) << (result.message.empty() ? "" : " - ") << result.message;
+         for (const auto& skipped : result.skipped)
+            PLOGD << "TableBrowser:   skipped " << skipped;
+         if (result.rejectedUnsafe > 0)
+            PLOGW << "TableBrowser: " << result.rejectedUnsafe << " unsafe archive entries rejected in '" << name << "'";
+         switch (result.status)
+         {
+         case TableImport::ImportStatus::Imported:
+         {
+            PushEvent({ Event::Kind::Imported, result.message + " -> " + PathToUTF8(result.tableFolder), name });
+            std::lock_guard lock(m_mutex);
+            m_libraryChanged = true;
+            break;
+         }
+         case TableImport::ImportStatus::UpToDate: PushEvent({ Event::Kind::Info, result.message, name }); break;
+         case TableImport::ImportStatus::Unsupported: PushEvent({ Event::Kind::Info, result.message, name }); break;
+         case TableImport::ImportStatus::Failed: PushEvent({ Event::Kind::Error, "Import failed: " + result.message, name }); break;
+         case TableImport::ImportStatus::Ignored:
+            if (kind == TableImport::DownloadKind::ZipArchive || kind == TableImport::DownloadKind::Table)
+               PushEvent({ Event::Kind::Info, "", name }); // Clears the progress toast
+            break;
+         }
+      }
+   }
+}
+
+}
