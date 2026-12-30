@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <set>
 #include <utility>
 
 namespace VPX
@@ -143,10 +144,12 @@ TableBrowserView::TableBrowserView(LiveUI& liveUI)
 
 TableBrowserView::~TableBrowserView() = default;
 
-void TableBrowserView::Open(const std::string& returnPage)
+void TableBrowserView::Open(const std::string& returnPage, bool downloadsView)
 {
    if (m_open)
       return;
+   if (downloadsView)
+      m_downloadsOnly = true;
    m_returnPage = returnPage;
    m_liveUI.HideUI(); // Closes the settings / menu pages (the browser replaces them, they are reopened on close)
    m_pausedGame = false;
@@ -592,6 +595,12 @@ void TableBrowserView::ToggleHideInstalled()
    Notify(m_hideInstalled ? "Hide installed: on"s : "Hide installed: off"s, 1500);
 }
 
+void TableBrowserView::ToggleDownloadsOnly()
+{
+   m_downloadsOnly = !m_downloadsOnly;
+   Notify(m_downloadsOnly ? "Downloads: only the tracked tables (Stop tracking cancels one)"s : "Downloads: off"s, 2500);
+}
+
 void TableBrowserView::UpdateCatalog()
 {
    auto& service = TableBrowserService::GetInstance();
@@ -605,10 +614,10 @@ void TableBrowserView::UpdateCatalog()
          m_catalog = std::move(catalog);
          m_appliedQuery = "\x01"s; // Force a filter refresh
       }
-      if (m_hideInstalled)
-         m_appliedQuery = "\x01"s; // Library flags changed
+      if (m_hideInstalled || m_downloadsOnly)
+         m_appliedQuery = "\x01"s; // Library flags / tracked tables changed
    }
-   if (m_query != m_appliedQuery || m_vpxOnly != m_appliedVpxOnly || m_hideInstalled != m_appliedHideInstalled)
+   if (m_query != m_appliedQuery || m_vpxOnly != m_appliedVpxOnly || m_hideInstalled != m_appliedHideInstalled || m_downloadsOnly != m_appliedDownloadsOnly)
       RefreshFilter();
    m_frame++;
    if (m_screenshots.size() > kMaxScreenshots)
@@ -621,6 +630,7 @@ void TableBrowserView::RefreshFilter()
    m_appliedQuery = m_query;
    m_appliedVpxOnly = m_vpxOnly;
    m_appliedHideInstalled = m_hideInstalled;
+   m_appliedDownloadsOnly = m_downloadsOnly;
    m_filtered.clear();
    if (m_catalog)
    {
@@ -632,6 +642,14 @@ void TableBrowserView::RefreshFilter()
       {
          auto& service = TableBrowserService::GetInstance();
          std::erase_if(m_filtered, [&](size_t i) { return service.IsInLibrary(m_catalog->games[i]); });
+      }
+      if (m_downloadsOnly)
+      {
+         std::set<string> tracked;
+         for (const auto& kit : TableBrowserService::GetInstance().GetKits())
+            if (!kit.complete)
+               tracked.insert(kit.list.gameId);
+         std::erase_if(m_filtered, [&](size_t i) { return !tracked.contains(m_catalog->games[i].id); });
       }
    }
    m_visibleNames.clear();
@@ -904,6 +922,17 @@ void TableBrowserView::RenderTopBar(float dpi)
    bool hideInstalled = m_hideInstalled;
    if (Control(Kind::HideInstalled, 0, true, ImGui::Checkbox("Hide installed", &hideInstalled)))
       ToggleHideInstalled();
+   {
+      // "Downloads (n)": only the tables still tracked (waiting for downloads); stable ID while the count changes
+      string downloadsLabel = service.GetDownloadsLabel();
+      if (downloadsLabel.empty())
+         downloadsLabel = "Downloads"s;
+      downloadsLabel += "###tbDownloads"s;
+      SameLineIfFits(CheckboxWidth(downloadsLabel.c_str()));
+      bool downloadsOnly = m_downloadsOnly;
+      if (Control(Kind::DownloadsOnly, 0, true, ImGui::Checkbox(downloadsLabel.c_str(), &downloadsOnly)))
+         ToggleDownloadsOnly();
+   }
    SameLineIfFits(ButtonWidth(ICON_LC_REFRESH_CW " Refresh"));
    const bool busy = status.state == TableBrowserService::CatalogState::Loading;
    ImGui::BeginDisabled(busy);

@@ -12,6 +12,7 @@
 #include "TableImport.h"
 #include "TableKit.h"
 
+#include <atomic>
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -19,6 +20,23 @@
 
 namespace VPX::TableImport
 {
+
+// Live control / progress of a running import (quit guard): checked between files, and while copying
+struct ImportControl
+{
+   std::atomic<bool> stopAfterFile { false }; // Stop after the current file: rolled back, resumed on the next start
+   std::atomic<bool> abort { false };         // Stop as soon as possible (force quit)
+   std::atomic<uint64_t> bytesDone { 0 };
+   std::atomic<uint64_t> bytesTotal { 0 };
+   bool Interrupted() const { return stopAfterFile.load() || abort.load(); }
+   void Reset()
+   {
+      stopAfterFile = false;
+      abort = false;
+      bytesDone = 0;
+      bytesTotal = 0;
+   }
+};
 
 struct ImportSettings
 {
@@ -29,6 +47,8 @@ struct ImportSettings
    std::filesystem::path sevenZipExe;     // Installed 7-Zip (7z.exe), fallback for the .rar archives libarchive cannot read; empty = none
    uint64_t maxEntryBytes = 8ull * 1024ull * 1024ull * 1024ull; // Larger archive entries are not unpacked (left for manual extraction)
    int sevenZipTimeoutMs = 30 * 60 * 1000;                      // 7-Zip run time limit
+   std::filesystem::path journalFolder; // Import journals (resume after an interrupted import); empty = none
+   ImportControl* control = nullptr;    // Quit guard control / progress; null = not interruptible
 };
 
 struct ImportedFile
@@ -44,7 +64,8 @@ enum class ImportStatus
    UpToDate,    // Everything already present (identical files)
    Ignored,     // Not a table download (left untouched)
    Unsupported, // Password protected, too large, or a .rar needing 7-Zip: needs manual extraction (or 7-Zip)
-   Failed
+   Failed,
+   Interrupted  // Stopped by a quit before its end: nothing was installed (rolled back), to be imported again on the next start
 };
 
 struct ImportResult

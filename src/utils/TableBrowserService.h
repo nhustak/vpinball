@@ -11,12 +11,18 @@
 //   catalog games already installed.
 // - Auto-import: polls the configured Downloads folder, and imports finished table downloads with the
 //   pure / testable TableImporter. Events are queued for LiveUI, which shows them as notifications.
+//   Runs on its own thread for the whole session (not tied to the browser page being open).
+// - Download tracking survives a restart: the tracked tables and interrupted imports are saved to
+//   downloads.json in the VPS cache folder; on startup interrupted imports are recovered (journal) and
+//   downloads that finished while VPX was closed are imported. Imports are atomic (staged, then renamed)
+//   and can be stopped by the quit guard.
 //
 // The pure logic lives in VpsCatalog / TableImport / TableImporter (unit tested); this class only
 // owns threads, files, HTTP and settings plumbing.
 
 #include "VpsCatalog.h"
 #include "TableProvenance.h"
+#include "DownloadTracking.h"
 #include "TableImport.h"
 #include "TableImporter.h"
 #include "TableKit.h"
@@ -143,6 +149,31 @@ public:
    // Main thread, every frame: re-evaluates the tracked kits after imports / library scans (throttled)
    void UpdateKits();
 
+   // Downloads: tracking across restarts, quit guard ------------------------------------------------
+   struct ImportProgress
+   {
+      bool active = false;
+      std::string name; // Download file name
+      int percent = 0;
+   };
+   ImportProgress GetImportProgress() const;
+   bool IsImportActive() const { return m_importActive.load(); }
+   // Quit guard: stop the running import after its current file / right away. The import is rolled back and
+   // saved as a pending import, imported again on the next start. No new import starts until CancelQuitRequest.
+   void RequestStopAfterFile();
+   // A quit is being asked (quit guard dialog shown): no new import starts meanwhile
+   void HoldNewImports() { m_quitRequested = true; }
+   void RequestAbortImport();
+   // The quit was cancelled: imports go on (an import stopped meanwhile is queued again)
+   void CancelQuitRequest();
+   // Tracked tables still waiting for downloads (the "Downloads (n)" status / menu entry)
+   size_t GetTrackedDownloadsCount() const;
+   std::string GetDownloadsLabel() const;
+   // The tracking toast of a kit is shown for a short while after its start / progress only
+   bool ShowKitToast(const std::string& gameId) const;
+   // Folder of the import journals (crash / quit recovery)
+   static std::filesystem::path JournalFolderFromSettings();
+
    // Screenshots ----------------------------------------------------------------------------------------
    enum class ImageState
    {
@@ -191,6 +222,11 @@ private:
    void PushEvent(Event e);
    // Writes where the imported table / companion files came from into the table's provenance sidecar (watcher thread)
    void RecordProvenance(const TableImport::ImportResult& result, const std::string& downloadName);
+   void HandleDownload(const std::filesystem::path& folder, const std::string& name, const WatchConfig& config);
+   void LoadTrackingAndResume(const WatchConfig& config);
+   void SaveTracking();
+   void RestoreKits(); // Main thread: rebuilds the kits of the tracking restored at startup once the catalog is loaded
+   static DownloadTracking::Entry EntryFromKit(const Kit& kit, const TableImport::Pick* pick, const std::vector<size_t>& opened);
    void SetStatus(CatalogState state, const std::string& message);
 
    mutable std::mutex m_mutex;
@@ -220,6 +256,16 @@ private:
    std::set<std::string> m_importedIds;     // VPS file ids imported this session
    bool m_kitsDirty = false;
    std::map<std::string, std::pair<int64_t, TableKit::Checklist>> m_previews; // "<game>/<table>" -> (time, list)
+
+   DownloadTracking::State m_tracking;                   // Persisted (downloads.json)
+   std::vector<DownloadTracking::Entry> m_restoreEntries; // Loaded at startup, kits rebuilt once the catalog is ready
+   bool m_trackingLoaded = false;
+   std::deque<std::string> m_resumeQueue; // Downloads to import first (finished while closed / interrupted)
+   TableImport::ImportControl m_importControl;
+   std::atomic<bool> m_importActive { false };
+   std::atomic<bool> m_quitRequested { false };
+   std::string m_importName;
+   std::mutex m_saveMutex;
 
    std::thread m_imageThread;
    std::condition_variable m_imageCv;

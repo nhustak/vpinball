@@ -18,6 +18,7 @@
 #include "BallControl.h"
 #include "DebuggerUI.h"
 #include "TableBrowserView.h"
+#include "utils/ExitGuard.h"
 #include "utils/InputLayers.h"
 #include "utils/UpdateInstallFlow.h"
 
@@ -92,8 +93,15 @@ public:
 
    // Opens the Table Browser view (F8, menu entries, frontend button action); it returns to the current
    // settings / menu page, the frontend or the game when closed
-   void OpenTableBrowser();
+   // downloadsView: opens on the "Downloads (n)" list of the tracked tables
+   void OpenTableBrowser(bool downloadsView = false);
    bool IsTableBrowserOpen() const { return m_tableBrowserView.IsOpen(); }
+   // Quit guard: a quit requested while a table install runs shows "Installing <table>... n%" (Wait / Quit after
+   // this file / Force quit) instead. Returns true when the quit is held by the dialog (Player::SetCloseState).
+   bool GuardQuit(int closeState);
+   bool IsQuitGuardOpen() const { return m_exitGuard.IsOpen(); }
+   // Cabinet buttons routed by InputManager while the quit guard dialog owns input
+   void OnQuitGuardInput(VPX::InputLayers::PromptCommand command);
    // Cabinet buttons routed by InputManager while the "Update available" prompt owns input
    void OnUpdatePromptInput(VPX::InputLayers::PromptCommand command);
 
@@ -248,6 +256,13 @@ private:
    bool m_updatePromptOpen = false;
    int m_updatePromptFocusIndex = 0;
    VPX::InputLayers::PromptCommand m_updatePromptPendingCommand = VPX::InputLayers::PromptCommand::None;
+   // Quit guard while a table install runs
+   VPX::ExitGuard m_exitGuard;
+   int m_quitGuardCloseState = 0; // Player::CloseState held by the dialog
+   VPX::InputLayers::PromptCommand m_quitGuardPendingCommand = VPX::InputLayers::PromptCommand::None;
+   void UpdateQuitGuard();
+   void ApplyQuitGuardEffect(VPX::ExitGuard::Effect effect);
+   void RenderDownloadsStatus();
    void UpdateAutoInstallOnStartup();
    bool IsAutoInstallPending() const;
    VPX::UpdateInstall::InstallFlow m_updateInstallFlow;

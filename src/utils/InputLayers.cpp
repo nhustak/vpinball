@@ -16,6 +16,7 @@ const char* LayerName(Layer layer)
    case Layer::UpdatePrompt: return "update prompt";
    case Layer::TableBrowser: return "table browser";
    case Layer::UpdateInstall: return "update install";
+   case Layer::QuitGuard: return "quit guard";
    }
    return "";
 }
@@ -54,6 +55,8 @@ Layer TopLayer(const State& s)
 {
    if (s.updateInstallBlocking)
       return Layer::UpdateInstall;
+   if (s.quitGuardOpen)
+      return Layer::QuitGuard;
    if (s.tableBrowserOpen)
       return Layer::TableBrowser;
    if (s.updatePromptOpen)
@@ -80,7 +83,8 @@ bool CanOpenTableBrowser(const State& s)
    case Layer::Settings: return !s.editorOpen && !s.buttonCaptureActive;
    case Layer::None:
    case Layer::TableBrowser:
-   case Layer::UpdateInstall: return false;
+   case Layer::UpdateInstall:
+   case Layer::QuitGuard: return false;
    }
    return false;
 }
@@ -92,6 +96,7 @@ Decision RoutePress(const State& s, Action action)
    {
    case Layer::None: return {};
    case Layer::UpdateInstall:
+   case Layer::QuitGuard:
    case Layer::TableBrowser:
       // Full capture: every press (incl. F8 / Menu / Exit, which close the browser) belongs to the top layer
       return { top, Reaction::Deliver };

@@ -37,7 +37,8 @@ public:
    ~TableBrowserView();
 
    // returnPage: in-game UI page to reopen when the browser closes (empty = back to the frontend / game)
-   void Open(const std::string& returnPage);
+   // downloadsView: opens on the "Downloads (n)" list (tracked tables still waiting for downloads)
+   void Open(const std::string& returnPage, bool downloadsView = false);
    void Close();
    bool IsOpen() const { return m_open; }
 
@@ -96,6 +97,7 @@ private:
    std::shared_ptr<Sampler> GetScreenshot(const std::string& url, bool& failed);
    void ToggleVpxOnly();
    void ToggleHideInstalled();
+   void ToggleDownloadsOnly();
    void Notify(const std::string& message, int ms = 3000, int tone = 0);
 
    LiveUI& m_liveUI;
@@ -155,6 +157,8 @@ private:
    bool m_appliedVpxOnly = true;
    bool m_hideInstalled = false;
    bool m_appliedHideInstalled = false;
+   bool m_downloadsOnly = false; // Only the tracked tables (Downloads list): each can be stopped with Stop tracking
+   bool m_appliedDownloadsOnly = false;
    std::vector<size_t> m_filtered;
    uint64_t m_lastRevision = ~0ull;
    int m_listPageSize = 10;

@@ -4,7 +4,7 @@ Changes made in this fork (Visual Pinball X, Windows x64 BGFX builds). Upstream 
 
 The release workflow (`.github/workflows/fork-release.yml`) uses the section of the version being released as its release notes, so add a section here before cutting a release.
 
-## [v10.9.0-nh.28] - 2026-12-30
+## [v10.9.0-nh.29] - 2026-12-30
 
 ### Added
 - **Collections home**, an alternative frontend home screen. Turn it on in Settings > Frontend Settings > Home screen > **Home Screen Style = Collections** (the classic wheel stays the default; switching takes effect right away, no restart).
@@ -27,6 +27,16 @@ The release workflow (`.github/workflows/fork-release.yml`) uses the section of 
   - The press that launches a table, opens a dialog or leaves the screen never reaches the table or the next screen (actions run on release, held buttons must be released first).
   - Layout adapts to landscape, portrait and 8K screens with opaque, clipped panels.
 - Unit tests: the collections model (folder to group mapping, nesting, offline and duplicate roots, smart groups, VPS matching, New Downloads window), navigation and the full keyboard and cabinet control maps (every action reachable with either alone), the confirmation defaulting to Cancel, the quick filter and cabinet letter picker, the layout on landscape / portrait / 8K, the organizer (delete scope, shared asset protection, Recycle Bin vs permanent, moves with assets, collisions, cross-volume copy / verify / delete, rollback, group rules) and provenance (recorded on import with companion files, merges, survival across move and rename, VPS fallback, unknown case, newer version check).
+
+## [v10.9.0-nh.28] - 2026-12-30
+### Fixed
+- **Stuck download text.** The "<table> - Missing: ..." toast came back every 10 seconds for as long as a tracked table stayed incomplete, so it could stay on screen forever. It now shows for 2 minutes after tracking starts or makes progress, then clears. A small status in the corner of the frontend (*Downloads (n) - F8*) shows what is still tracked. It takes no input and covers no list.
+- **Quitting during an install.** Exit or Esc from the frontend, closing the window, a Stream Deck Esc or the tray Exit no longer quit VPX in the middle of a table install. A dialog shows *Installing <table>... n%* with **Wait** (the default: VPX quits by itself when the install is done), **Quit after this file** and **Force quit**. Exit or Esc in the dialog cancels the quit. It works with the keyboard (arrows, Tab, Enter, Esc), the cabinet buttons (flippers and MagnaSaves choose, Start and Launch Ball confirm, Exit cancels) and the mouse. Downloads that are only being watched never block a quit; they are saved for the next start.
+- **Atomic installs.** Every file of an install is first written under a temporary name next to its final place (same folder, same drive), then all of them are renamed into place at the end, tables (.vpx) last. A journal records each install. If VPX quits or crashes mid-install, the next start either finishes the install (when all files were complete) or removes the temporary files and installs the download again. An interrupted install never leaves a half-copied table that looks installed.
+
+### Added
+- **Download tracking survives a restart.** Tracked tables (VPS ids, ROM names, missing pieces, the pages opened, start time) and interrupted installs are saved to downloads.json in the VPS cache folder. On startup VPX resumes tracking, imports the downloads that finished while it was closed (files in the Downloads folder newer than the tracking start), treats .crdownload / .part files as still downloading, and shows a one-line summary. Tracking expires after 3 days without progress. A corrupt state file is set aside (downloads.json.corrupt) and VPX starts empty.
+- **Downloads (n)** entry in the menus (Options & Settings and the frontend menu) and a *Downloads (n)* filter in the Table Browser that lists the tracked tables; *Stop tracking* cancels one, including across restarts.
 
 ## [v10.9.0-nh.27] - 2026-12-30
 ### Fixed

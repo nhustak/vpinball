@@ -3,6 +3,7 @@
 // Standalone (no precompiled header): shared with the unit tests
 
 #include "TableImporter.h"
+#include "ImportTransaction.h"
 
 #include "RarArchive.h"
 #include "SevenZipReader.h"
@@ -123,23 +124,20 @@ namespace
       }
    };
 
-   // Writes into folder/fileName through a temporary file renamed on success (no half written tables)
-   template <typename Producer> bool WriteAtomically(const fs::path& folder, const std::string& fileName, Producer&& produce, std::string& error)
+   // Writes folder/fileName to its staged name (renamed into place by the transaction commit, with all the
+   // other files of the import: no half written / half installed tables)
+   template <typename Producer> bool WriteStaged(ImportTransaction& tx, const fs::path& folder, const std::string& fileName, uint64_t size, Producer&& produce, std::string& error)
    {
-      std::error_code ec;
-      fs::create_directories(folder, ec);
-      if (ec && !fs::is_directory(folder))
-      {
-         error = "Cannot create folder " + PathToUtf8(folder);
-         return false;
-      }
       const fs::path target = folder / PathFromUtf8(fileName);
-      const fs::path temp = folder / PathFromUtf8(fileName + ".vpximport.tmp");
+      const fs::path temp = tx.Stage(target, size, error);
+      if (temp.empty())
+         return false;
       bool ok = false;
       {
          std::ofstream out(temp, std::ios::binary | std::ios::trunc);
          if (!out)
          {
+            tx.Unstage(target);
             error = "Cannot write " + PathToUtf8(target);
             return false;
          }
@@ -149,31 +147,41 @@ namespace
       }
       if (!ok)
       {
-         fs::remove(temp, ec);
+         tx.Unstage(target);
          if (error.empty())
             error = "Failed writing " + PathToUtf8(target);
-         return false;
-      }
-      fs::rename(temp, target, ec);
-      if (ec)
-      {
-         fs::remove(temp, ec);
-         error = "Cannot finalize " + PathToUtf8(target);
          return false;
       }
       return true;
    }
 
-   bool CopyFileAtomically(const fs::path& src, const fs::path& folder, const std::string& fileName, std::string& error)
+   bool CopyFileStaged(ImportTransaction& tx, const fs::path& src, const fs::path& folder, const std::string& fileName, uint64_t size, ImportControl* control, std::string& error)
    {
-      return WriteAtomically(folder, fileName,
+      return WriteStaged(tx, folder, fileName, size,
          [&](std::ofstream& out)
          {
             std::ifstream in(src, std::ios::binary);
             if (!in)
                return false;
-            out << in.rdbuf();
-            return true;
+            std::vector<char> buffer(1 << 20);
+            while (in)
+            {
+               if (control != nullptr && control->abort.load())
+               {
+                  error = "Interrupted";
+                  return false;
+               }
+               in.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+               const std::streamsize n = in.gcount();
+               if (n <= 0)
+                  break;
+               out.write(buffer.data(), n);
+               if (!out)
+                  return false;
+               if (control != nullptr)
+                  control->bytesDone += static_cast<uint64_t>(n);
+            }
+            return in.eof();
          },
          error);
    }
@@ -626,6 +634,35 @@ ImportResult ImportDownload(const fs::path& downloadPath, const ImportSettings& 
       return r;
    }
 
+   // Every file is staged, then renamed into place at the end (tables last); any early return rolls back
+   ImportControl* const control = settings.control;
+   ImportTransaction tx(settings.journalFolder, fileName);
+   if (control != nullptr)
+   {
+      control->bytesDone = 0;
+      control->bytesTotal = downloadSize;
+   }
+   const auto interrupted = [&]()
+   {
+      if (control == nullptr || !control->Interrupted())
+         return false;
+      tx.Rollback();
+      r.files.clear();
+      r.status = ImportStatus::Interrupted;
+      r.message = "Install of " + fileName + " interrupted by quit, it is resumed on the next start";
+      return true;
+   };
+   const auto commit = [&]()
+   {
+      std::string error;
+      if (tx.Commit(error))
+         return true;
+      r.files.clear();
+      r.status = ImportStatus::Failed;
+      r.message = error;
+      return false;
+   };
+
    auto setTableFolder = [&](const std::string& fallbackTitle)
    {
       r.gameId = pick.has_value() ? picks[*pick].gameId : std::string();
@@ -644,7 +681,13 @@ ImportResult ImportDownload(const fs::path& downloadPath, const ImportSettings& 
 
    auto place = [&](const fs::path& folder, const std::string& name, uint64_t size, Destination dest, auto&& writer) -> bool
    {
-      const ConflictResolution res = ResolveConflict(name, size, [&](const std::string& n) { return ExistingSize(folder, n); });
+      const ConflictResolution res = ResolveConflict(name, size,
+         [&](const std::string& n)
+         {
+            if (const auto staged = tx.StagedSize(folder / PathFromUtf8(n)))
+               return staged; // Already written by this import (same final name twice in an archive)
+            return ExistingSize(folder, n);
+         });
       const fs::path finalPath = folder / PathFromUtf8(res.fileName);
       if (res.action == ConflictAction::SkipIdentical)
       {
@@ -668,8 +711,10 @@ ImportResult ImportDownload(const fs::path& downloadPath, const ImportSettings& 
       // A backglass is named after the table next to it so B2S picks it up
       const std::string name = kind == DownloadKind::Backglass ? TableKit::BackglassFileName(ListFolderFiles(r.tableFolder), fileName) : fileName;
       const bool ok = place(r.tableFolder, name, downloadSize, Destination::TableFolder,
-         [&](const fs::path& folder, const std::string& n, std::string& error) { return CopyFileAtomically(downloadPath, folder, n, error); });
-      if (ok)
+         [&](const fs::path& folder, const std::string& n, std::string& error) { return CopyFileStaged(tx, downloadPath, folder, n, downloadSize, control, error); });
+      if (!ok && interrupted())
+         return r;
+      if (ok && commit())
       {
          ApplyBackglassRenames(r);
          CollectPieces(r);
@@ -779,8 +824,10 @@ ImportResult ImportDownload(const fs::path& downloadPath, const ImportSettings& 
       setTableFolder(pick.has_value() ? picks[*pick].folderName : StemOf(fileName));
       r.tableName = StemOf(fileName);
       const bool ok = place(r.romsFolder, fileName, downloadSize, Destination::RomsFolder,
-         [&](const fs::path& folder, const std::string& name, std::string& err) { return CopyFileAtomically(downloadPath, folder, name, err); });
-      if (ok)
+         [&](const fs::path& folder, const std::string& name, std::string& err) { return CopyFileStaged(tx, downloadPath, folder, name, downloadSize, control, err); });
+      if (!ok && interrupted())
+         return r;
+      if (ok && commit())
       {
          CollectPieces(r);
          Summarize(r);
@@ -822,8 +869,17 @@ ImportResult ImportDownload(const fs::path& downloadPath, const ImportSettings& 
          archiveTables.push_back(PathToUtf8(PathFromUtf8(e).filename()));
 
    const auto& entries = archive->Entries();
+   if (control != nullptr)
+   {
+      uint64_t total = 0;
+      for (const auto& e : entries)
+         total += e.size;
+      control->bytesTotal = std::max<uint64_t>(total, 1);
+   }
    for (size_t i = 0; i < entries.size(); i++)
    {
+      if (interrupted()) // Quit: stop between files (after the current one), nothing is installed
+         return r;
       const std::string& raw = entries[i].raw;
       const auto safe = SanitizeEntryPath(raw);
       if (!safe)
@@ -881,7 +937,7 @@ ImportResult ImportDownload(const fs::path& downloadPath, const ImportSettings& 
       const bool ok = place(folder, name, entries[i].size, dest,
          [&](const fs::path& f, const std::string& n, std::string& err)
          {
-            return WriteAtomically(f, n,
+            return WriteStaged(tx, f, n, entries[i].size,
                [&](std::ofstream& out)
                {
                   if (!archive->Extract(i, out, err))
@@ -895,8 +951,15 @@ ImportResult ImportDownload(const fs::path& downloadPath, const ImportSettings& 
                err);
          });
       if (!ok)
+      {
+         interrupted();
          return r;
+      }
+      if (control != nullptr)
+         control->bytesDone += entries[i].size;
    }
+   if (interrupted())
+      return r;
    if (r.files.empty())
    {
       const bool locked = std::any_of(entries.begin(), entries.end(), [](const ArchiveEntry& e) { return e.unsupported == "password protected"; });
@@ -907,6 +970,8 @@ ImportResult ImportDownload(const fs::path& downloadPath, const ImportSettings& 
                          : fileName + ": no table files found";
       return r;
    }
+   if (!commit())
+      return r;
    ApplyBackglassRenames(r);
    CollectPieces(r);
    std::string packNotes;

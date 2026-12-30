@@ -119,6 +119,15 @@
     <ClCompile Include="../../tests/core/test-tablebrowserlayout.cpp">
       <Filter>core</Filter>
     </ClCompile>
+    <ClCompile Include="../../tests/core/test-downloadtracking.cpp">
+      <Filter>core</Filter>
+    </ClCompile>
+    <ClCompile Include="../../tests/core/test-exitguard.cpp">
+      <Filter>core</Filter>
+    </ClCompile>
+    <ClCompile Include="../../tests/core/test-importtransaction.cpp">
+      <Filter>core</Filter>
+    </ClCompile>
     <ClCompile Include="../../tests/core/test-layeredinipropertystore.cpp">
       <Filter>core</Filter>
     </ClCompile>

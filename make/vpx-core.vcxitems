@@ -1272,6 +1272,15 @@
     <ClCompile Include="$(SolutionDir)/../../src/utils/TableBrowserLayout.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../src/utils/DownloadTracking.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../src/utils/ExitGuard.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../src/utils/ImportTransaction.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="$(SolutionDir)/../../src/utils/TableBrowserService.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/utils/TableHash.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/utils/TableTelemetry.cpp">
@@ -2587,6 +2596,9 @@
     <ClInclude Include="$(SolutionDir)/../../src/utils/OutputPlacement.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/AutoInstallPolicy.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/TableBrowserLayout.h" />
+    <ClInclude Include="$(SolutionDir)/../../src/utils/DownloadTracking.h" />
+    <ClInclude Include="$(SolutionDir)/../../src/utils/ExitGuard.h" />
+    <ClInclude Include="$(SolutionDir)/../../src/utils/ImportTransaction.h" />
     <ClInclude Include="$(SolutionDir)/../../third-party/include/libarchive/archive.h" />
     <ClInclude Include="$(SolutionDir)/../../third-party/include/libarchive/archive_acl_private.h" />
     <ClInclude Include="$(SolutionDir)/../../third-party/include/libarchive/archive_blake2.h" />

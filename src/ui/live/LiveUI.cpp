@@ -25,6 +25,8 @@
 #include "utils/GitHubUpdater.h"
 #include "utils/TableBrowserService.h"
 
+#include <algorithm>
+#include <array>
 #include <chrono>
 #include <utility>
 #include <unordered_map>
@@ -1257,6 +1259,8 @@ void LiveUI::BuildMainUI(const int width, const int height)
 
       UpdateAutoUpdaterUI();
       UpdateTableBrowserService();
+      RenderDownloadsStatus();
+      UpdateQuitGuard(); // Last: drawn above the browser and every page
    }
 
    ImGui::PopFont();
@@ -1284,7 +1288,7 @@ void LiveUI::ProcessUpdateInstallFlow()
       const bool launched = updater.LaunchDownloadedInstaller(error);
       m_updateInstallFlow.OnLaunchAttempt(launched, error, GetUpdateFlowTimeS());
       if (launched)
-         m_player->SetCloseState(Player::CloseState::CS_CLOSE_APP);
+         m_player->SetCloseStateUnguarded(Player::CloseState::CS_CLOSE_APP); // The installer runs: never held by the quit guard
       else
          PLOGE << "Update installer launch failed: " << error;
    }
@@ -1594,7 +1598,9 @@ void LiveUI::UpdateTableBrowserService()
    std::unordered_set<string> incomplete;
    for (const auto& kit : service.GetKits())
    {
-      if (kit.complete || !kitPlan.show)
+      // Shown for a short while after the tracking started or made progress only (never left on screen): the
+      // small "Downloads (n)" status and the Downloads list keep showing what is still tracked
+      if (kit.complete || !kitPlan.show || !service.ShowKitToast(kit.list.gameId))
          continue;
       incomplete.insert(kit.list.gameId);
       const string text = kit.list.displayName + " - " + VPX::TableKit::MissingSummary(kit.list);
@@ -1617,7 +1623,7 @@ void LiveUI::UpdateTableBrowserService()
    }
 }
 
-void LiveUI::OpenTableBrowser()
+void LiveUI::OpenTableBrowser(bool downloadsView)
 {
    if (m_tableBrowserView.IsOpen())
       return;
@@ -1625,8 +1631,183 @@ void LiveUI::OpenTableBrowser()
    string returnPage;
    if (m_inGameUI.IsOpened() && !m_inGameUI.GetNavigationHistory().empty())
       returnPage = m_inGameUI.GetNavigationHistory().back();
-   m_tableBrowserView.Open(returnPage);
+   m_tableBrowserView.Open(returnPage, downloadsView);
 }
+
+// Downloads status / quit guard ------------------------------------------------------------------------
+
+void LiveUI::RenderDownloadsStatus()
+{
+   // Small, non interactive status in a corner of the frontend: never takes input, never covers the lists
+   if (m_player->m_playMode != Player::PlayMode::Frontend || IsTableBrowserOpen() || IsInGameUIOpened() || IsEditorUIOpened() || m_exitGuard.IsOpen())
+      return;
+   auto& service = VPX::TableBrowserService::GetInstance();
+   string text;
+   if (const auto progress = service.GetImportProgress(); progress.active)
+      text = std::format("Installing {}... {}%", progress.name, progress.percent);
+   else
+      text = service.GetDownloadsLabel();
+   if (text.empty())
+      return;
+   text += "  -  F8"s;
+   const ImVec2 displaySize = ImGui::GetIO().DisplaySize;
+   const float margin = 10.f * m_uiScale;
+   ImGui::SetNextWindowPos(ImVec2(margin, displaySize.y - margin), ImGuiCond_Always, ImVec2(0.f, 1.f));
+   ImGui::SetNextWindowBgAlpha(0.55f);
+   constexpr ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoFocusOnAppearing
+      | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoBringToFrontOnFocus;
+   if (ImGui::Begin("##VPXDownloadsStatus", nullptr, flags))
+      ImGui::TextUnformatted(VPX::TableBrowserLayout::Ellipsize(text, displaySize.x * 0.45f, [](std::string_view t) { return ImGui::CalcTextSize(t.data(), t.data() + t.size()).x; }).c_str());
+   ImGui::End();
+}
+
+bool LiveUI::GuardQuit(int closeState)
+{
+   if (IsUnattendedMode() || m_player->m_playMode == Player::PlayMode::CaptureAttract)
+      return false; // Nobody to answer / no UI drawn: an interrupted install is recovered on the next start (journal)
+   auto& service = VPX::TableBrowserService::GetInstance();
+   if (m_exitGuard.IsOpen())
+      return true; // Already asking / waiting: a repeated quit request (Esc, window close, Stream Deck) never bypasses it
+   if (m_exitGuard.OnQuitRequest(service.IsImportActive()))
+      return false; // Nothing installing: quit (watched-only downloads never block, they are saved for the next start)
+   m_quitGuardCloseState = closeState;
+   m_quitGuardPendingCommand = VPX::InputLayers::PromptCommand::None;
+   service.HoldNewImports(); // No other install starts while the dialog is shown
+   PLOGI << "Quit requested during a table install: asking (Wait / Quit after this file / Force quit)";
+   return true;
+}
+
+void LiveUI::OnQuitGuardInput(VPX::InputLayers::PromptCommand command)
+{
+   if (m_exitGuard.IsOpen() && command != VPX::InputLayers::PromptCommand::None)
+      m_quitGuardPendingCommand = command;
+}
+
+void LiveUI::ApplyQuitGuardEffect(VPX::ExitGuard::Effect effect)
+{
+   auto& service = VPX::TableBrowserService::GetInstance();
+   switch (effect)
+   {
+   case VPX::ExitGuard::Effect::None: break;
+   case VPX::ExitGuard::Effect::StopAfterFile: service.RequestStopAfterFile(); break;
+   case VPX::ExitGuard::Effect::AbortAndQuitNow:
+      service.RequestAbortImport(); // Rolled back / resumed on the next start: never a half copied table that looks installed
+      m_player->SetCloseStateUnguarded(static_cast<Player::CloseState>(m_quitGuardCloseState));
+      break;
+   case VPX::ExitGuard::Effect::QuitNow: m_player->SetCloseStateUnguarded(static_cast<Player::CloseState>(m_quitGuardCloseState)); break;
+   case VPX::ExitGuard::Effect::Closed: service.CancelQuitRequest(); break;
+   }
+}
+
+void LiveUI::UpdateQuitGuard()
+{
+   using VPX::ExitGuard;
+   using VPX::InputLayers::PromptCommand;
+   if (!m_exitGuard.IsOpen())
+      return;
+   auto& service = VPX::TableBrowserService::GetInstance();
+   const auto progress = service.GetImportProgress();
+   // Wait (default): quits by itself once the install is done (also when it stopped after its current file)
+   if (const ExitGuard::Effect done = m_exitGuard.Update(progress.active); done != ExitGuard::Effect::None)
+   {
+      ApplyQuitGuardEffect(done);
+      return;
+   }
+
+   // Keys bound to the cabinet actions come from InputManager (OnQuitGuardInput), never twice through ImGui
+   const auto keyBoundToAction = [this](ImGuiKey key)
+   {
+      const InputManager& input = m_player->m_pininput;
+      const uint16_t keyboard = input.GetKeyboardDeviceId();
+      const std::array<unsigned int, 15> ids { input.GetLeftFlipperActionId(), input.GetRightFlipperActionId(), input.GetStagedLeftFlipperActionId(),
+         input.GetStagedRightFlipperActionId(), input.GetLeftMagnaActionId(), input.GetRightMagnaActionId(), input.GetStartActionId(), input.GetLaunchBallActionId(),
+         input.GetExitGameActionId(), input.GetOpenInGameUIActionId(), input.GetOpenTableBrowserActionId(), input.GetUIUpActionId(), input.GetUIDownActionId(),
+         input.GetUILeftActionId(), input.GetUIRightActionId() };
+      for (const auto& action : input.GetInputActions())
+      {
+         if (std::ranges::find(ids, action->GetActionId()) == ids.end())
+            continue;
+         for (const InputAction::Binding& binding : action->GetBindings())
+            for (const ButtonMapping& m : binding.buttons)
+               if (m.GetDeviceId() == keyboard && GetImGuiKeyFromSDLScancode(static_cast<SDL_Scancode>(m.GetAxisOrButtonId())) == key)
+                  return true;
+      }
+      return false;
+   };
+   const auto keyPressed = [&](ImGuiKey key) { return ImGui::IsKeyPressed(key, false) && !keyBoundToAction(key); };
+   PromptCommand command = std::exchange(m_quitGuardPendingCommand, PromptCommand::None);
+   if (command == PromptCommand::None)
+   {
+      const ImGuiIO& io = ImGui::GetIO();
+      if (keyPressed(ImGuiKey_LeftArrow) || keyPressed(ImGuiKey_UpArrow) || (keyPressed(ImGuiKey_Tab) && io.KeyShift))
+         command = PromptCommand::Prev;
+      else if (keyPressed(ImGuiKey_RightArrow) || keyPressed(ImGuiKey_DownArrow) || (keyPressed(ImGuiKey_Tab) && !io.KeyShift))
+         command = PromptCommand::Next;
+      else if (keyPressed(ImGuiKey_Enter) || keyPressed(ImGuiKey_KeypadEnter) || keyPressed(ImGuiKey_Space))
+         command = PromptCommand::Activate;
+      else if (keyPressed(ImGuiKey_Escape))
+         command = PromptCommand::Dismiss;
+   }
+   const auto toGuard = [](PromptCommand c)
+   {
+      switch (c)
+      {
+      case PromptCommand::Prev: return ExitGuard::Command::Prev;
+      case PromptCommand::Next: return ExitGuard::Command::Next;
+      case PromptCommand::Activate: return ExitGuard::Command::Activate;
+      case PromptCommand::Dismiss: return ExitGuard::Command::Dismiss;
+      case PromptCommand::None: break;
+      }
+      return ExitGuard::Command::None;
+   };
+   ExitGuard::Effect effect = m_exitGuard.OnCommand(toGuard(command), progress.active);
+
+   // Centered, opaque, on top of everything (the browser included); mouse clicks work too
+   const ImVec2 displaySize = ImGui::GetIO().DisplaySize;
+   ImGui::SetNextWindowPos(ImVec2(displaySize.x * 0.5f, displaySize.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+   ImGui::SetNextWindowSizeConstraints(ImVec2(0.f, 0.f), ImVec2(displaySize.x * 0.9f, displaySize.y * 0.9f));
+   ImGui::SetNextWindowBgAlpha(1.f);
+   ImGui::SetNextWindowFocus();
+   constexpr ImGuiWindowFlags flags = ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove
+      | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoTitleBar;
+   if (ImGui::Begin("##VPXQuitGuard", nullptr, flags))
+   {
+      const std::string title = ExitGuard::Title(progress.name, progress.percent);
+      ImGui::PushTextWrapPos(displaySize.x * 0.85f);
+      ImGui::TextUnformatted(title.c_str());
+      ImGui::ProgressBar(static_cast<float>(progress.percent) / 100.f, ImVec2(std::min(displaySize.x * 0.6f, 520.f * m_uiScale), 0.f));
+      switch (m_exitGuard.GetPhase())
+      {
+      case ExitGuard::Phase::Asking: ImGui::TextDisabled("%s", "VPX quits when the install is done (Wait), or stop it now: it is rolled back and resumed on the next start."); break;
+      case ExitGuard::Phase::WaitingForImport: ImGui::TextDisabled("%s", "Quitting as soon as the install is done..."); break;
+      case ExitGuard::Phase::WaitingForFile: ImGui::TextDisabled("%s", "Stopping after the current file, then quitting (the install resumes on the next start)..."); break;
+      case ExitGuard::Phase::Idle: break;
+      }
+      ImGui::TextDisabled("%s", "Flippers / arrows: choose   Start / Enter: confirm   Exit / Esc: cancel quit");
+      ImGui::PopTextWrapPos();
+      ImGui::Spacing();
+      const auto choices = m_exitGuard.Choices();
+      for (size_t i = 0; i < choices.size() && effect == ExitGuard::Effect::None; i++)
+      {
+         if (i > 0)
+            ImGui::SameLine();
+         const bool focused = static_cast<int>(i) == m_exitGuard.Focus();
+         if (focused)
+            ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonHovered));
+         const bool clicked = ImGui::Button(ExitGuard::ChoiceLabel(choices[i]));
+         if (focused)
+         {
+            ImGui::PopStyleColor();
+            ImGui::GetWindowDrawList()->AddRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), IM_COL32(110, 180, 255, 255), ImGui::GetStyle().FrameRounding, 0, 2.f * m_uiScale);
+         }
+         if (clicked)
+            effect = m_exitGuard.Choose(choices[i], progress.active);
+      }
+   }
+   ImGui::End();
+   ApplyQuitGuardEffect(effect);
+}
+
 
 void LiveUI::OnUpdatePromptInput(VPX::InputLayers::PromptCommand command)
 {
