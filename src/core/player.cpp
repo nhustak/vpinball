@@ -125,6 +125,7 @@ using namespace VPX;
 namespace
 {
 constexpr uint64_t WINDOW_TITLE_UPDATE_INTERVAL_NS = 100'000'000;
+bool persistedPlayerCursorVisible = false;
 
 void UpdatePlayerWindowTitle(Player *player, const bool force = false)
 {
@@ -194,7 +195,9 @@ Player::Player(PinTable *const table, const PlayMode playMode, LoadProgress &loa
    }
    SDL_DisableScreenSaver(); // The frontend allows it again once idle (set explicitly as SDL may keep the state of a previous session)
 
-   if ((m_playMode == PlayMode::Play) || (m_playMode == PlayMode::CaptureAttract))
+   if (persistedPlayerCursorVisible)
+      SDL_ShowCursor();
+   else
       SDL_HideCursor();
 
    // Load player plugins
@@ -1379,6 +1382,7 @@ void Player::ApplyTableTransition(PinTable *const newTable, const bool stackTabl
 Player::~Player()
 {
    assert(g_pplayer == this && g_pplayer->m_closing != CS_CLOSED);
+   persistedPlayerCursorVisible = SDL_CursorVisible();
 
    // Remove system tray icon immediately on teardown so no ghost icon lingers
    m_trayIcon.Destroy();
@@ -1505,7 +1509,6 @@ Player::~Player()
 
    m_ptable->Release();
 
-   SDL_ShowCursor();
    PLOGI << "Player closed.";
 }
 
