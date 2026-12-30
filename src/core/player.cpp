@@ -21,6 +21,7 @@
 #include "core/VPApp.h"
 #include "core/VPXPluginAPIImpl.h"
 #include "utils/ForkVersionDisplay.h"
+#include "utils/OutputPlacement.h"
 #include "media/H264F4VEncoder.h"
 #include "parts/ball.h"
 #include "parts/flasher.h"
@@ -1219,8 +1220,50 @@ void Player::SetupAncillaryOutputs(bool reapplyWindowLayout)
          if (ancDisplayId == m_createdMainDisplayId)
             targetMode = VPX::RenderOutput::OM_DISABLED;
       }
+      // Startup safety net: a stored placement that would cover the playfield (fullscreen on the playfield display, display
+      // sized window, or a missing display falling back to it) hides the game and the menu drawn over it. Show the output on
+      // its cabinet screen instead (the placement is remembered once shown), or turn it off when the cabinet has none.
+      string overrideDisplay;
+      if (targetMode == VPX::RenderOutput::OM_WINDOW && !IsVR() && !g_isMobile && m_playfieldWnd != nullptr && m_playMode != PlayMode::CaptureAttract)
+      {
+         const vector<VPX::OutputPlacement::Display> displays = VPX::Window::ToPlacementDisplays(VPX::Window::GetDisplays());
+         const string playfieldDisplay = VPX::Window::GetDisplayIdOf(m_playfieldWnd);
+         const VPX::OutputPlacement::Output out = wndId == VPXWindowId::VPXWINDOW_Backglass ? VPX::OutputPlacement::Output::Backglass
+            : wndId == VPXWindowId::VPXWINDOW_ScoreView                                    ? VPX::OutputPlacement::Output::ScoreView
+                                                                                           : VPX::OutputPlacement::Output::Topper;
+         VPX::OutputPlacement::StoredWindow stored;
+         stored.display = settings.GetWindow_Display(wndId);
+         stored.mode = static_cast<VPX::OutputPlacement::Mode>(settings.GetWindow_FullScreen(wndId));
+         stored.wndX = settings.GetWindow_WndX(wndId);
+         stored.wndY = settings.GetWindow_WndY(wndId);
+         stored.width = settings.GetWindow_Width(wndId);
+         stored.height = settings.GetWindow_Height(wndId);
+         const VPX::OutputPlacement::SafetyCheck check = VPX::OutputPlacement::CheckStoredWindow(displays, playfieldDisplay, out, stored);
+         string notice;
+         if (check.fix == VPX::OutputPlacement::Fix::MovedToCabinetScreen)
+         {
+            overrideDisplay = displays[check.display].id;
+            notice = std::format("{} was set to cover the playfield: showing it on {} instead (Display settings > {} to adjust)", VPX::OutputPlacement::OutputName(out),
+               overrideDisplay, VPX::OutputPlacement::OutputName(out));
+         }
+         else if (check.fix == VPX::OutputPlacement::Fix::TurnedOff)
+         {
+            targetMode = VPX::RenderOutput::OM_DISABLED;
+            notice = std::format("{} is off: it would cover the playfield and there is no screen for it. Display settings > {} > 'Top of playfield' shows it there.",
+               VPX::OutputPlacement::OutputName(out), VPX::OutputPlacement::OutputName(out));
+         }
+         if (!notice.empty())
+         {
+            PLOGW << notice << " [stored display "" << stored.display << "", mode " << static_cast<int>(stored.mode) << ", playfield on "" << playfieldDisplay << ""]";
+            if (const unsigned int bit = 1u << wndId; m_liveUI != nullptr && (m_outputSafetyNoticeShown & bit) == 0)
+            {
+               m_outputSafetyNoticeShown |= bit;
+               m_liveUI->PushNotification(notice, 8000, 0, false);
+            }
+         }
+      }
       // Shared windows are reconfigured in place and registered with the render device by the output itself
-      output.SetMode(settings, targetMode, false, false, reapplyWindowLayout);
+      output.SetMode(settings, targetMode, false, false, reapplyWindowLayout, overrideDisplay);
    }
 }
 
@@ -1817,6 +1860,78 @@ SDL_Window *Player::GetInputEventWindow(SDL_WindowID &windowID) const
    return playfield;
 }
 
+bool Player::IsOutputWindow(const SDL_Window *wnd) const
+{
+   if (wnd == nullptr)
+      return false;
+   for (const VPX::RenderOutput *const output : { &m_backglassOutput, &m_scoreViewOutput, &m_topperOutput })
+      if (output->GetMode() == VPX::RenderOutput::OM_WINDOW && output->GetWindow() != nullptr && output->GetWindow()->GetCore() == wnd)
+         return true;
+   return false;
+}
+
+bool Player::IsOutputPlacementPageOpened() const
+{
+   if (m_liveUI == nullptr)
+      return false;
+   for (const char *const path : { "settings/display_backglass", "settings/display_scoreview", "settings/display_topper" })
+      if (m_liveUI->m_inGameUI.IsOpened(path))
+         return true;
+   return false;
+}
+
+bool Player::RouteKeyEventWindow(SDL_WindowID &windowID, const bool outputBeingDragged)
+{
+   SDL_Window *const wnd = GetInputEventWindow(windowID);
+   const bool fromPlayfield = m_playfieldWnd != nullptr && wnd == m_playfieldWnd->GetCore();
+   const bool fromOutput = !fromPlayfield && IsOutputWindow(wnd);
+   const VPX::OutputPlacement::KeyEventRoute route = VPX::OutputPlacement::RouteKeyEvent(fromPlayfield, fromOutput, IsVR(), outputBeingDragged || IsOutputPlacementPageOpened());
+   if (fromOutput && route.handleAsPlayfield && m_playfieldWnd != nullptr && m_playfieldWnd->GetCore() != nullptr)
+      windowID = SDL_GetWindowID(m_playfieldWnd->GetCore()); // Let the UI (ImGui) take it as a playfield key
+   if (route.refocusPlayfield && m_playfieldWnd != nullptr)
+      m_playfieldWnd->RaiseAndFocus();
+   return route.handleAsPlayfield;
+}
+
+void Player::KeepPlayfieldVisible()
+{
+   if (IsVR() || g_isMobile || m_playfieldWnd == nullptr || m_playfieldWnd->GetCore() == nullptr || !m_playfieldWnd->IsPositioningSupported() || !m_playfieldWnd->IsVisible()
+      || m_playfieldWnd->IsMinimized())
+      return;
+   VPX::OutputPlacement::Rect playfield;
+   m_playfieldWnd->GetPos(playfield.x, playfield.y);
+   playfield.w = m_playfieldWnd->GetWidth();
+   playfield.h = m_playfieldWnd->GetHeight();
+   vector<VPX::OutputPlacement::Rect> outputs;
+   bool outputFocused = false;
+   for (const VPX::RenderOutput *const output : { &m_backglassOutput, &m_scoreViewOutput, &m_topperOutput })
+   {
+      VPX::Window *const wnd = output->GetMode() == VPX::RenderOutput::OM_WINDOW ? output->GetWindow() : nullptr;
+      if (wnd == nullptr || wnd->GetCore() == nullptr || !wnd->IsVisible() || wnd->IsMinimized() || !wnd->IsPositioningSupported())
+         continue;
+      VPX::OutputPlacement::Rect r;
+      wnd->GetPos(r.x, r.y);
+      r.w = wnd->GetWidth();
+      r.h = wnd->GetHeight();
+      outputs.push_back(r);
+      outputFocused |= wnd->IsFocused();
+   }
+   if (!VPX::OutputPlacement::ShouldRaisePlayfield(playfield, outputs))
+   {
+      m_playfieldRaisedOverOutputs = false;
+      return;
+   }
+   if (m_playfieldRaisedOverOutputs)
+      return;
+   m_playfieldRaisedOverOutputs = true;
+   // Only when one of our windows is active: never steal the focus from another application
+   if (m_playfieldWnd->IsFocused() || outputFocused)
+   {
+      PLOGI << "An output window covers the playfield, raising the playfield above it";
+      m_playfieldWnd->RaiseAndFocus();
+   }
+}
+
 //+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
 
 void Player::ProcessOSMessages(const bool isInitialized)
@@ -1897,9 +2012,20 @@ void Player::ProcessOSMessages(const bool isInitialized)
       }
 
       case SDL_EVENT_KEY_UP:
-      case SDL_EVENT_KEY_DOWN: isPFWnd = (GetInputEventWindow(e.key.windowID) == m_playfieldWnd->GetCore()) || IsVR(); break;
+      case SDL_EVENT_KEY_DOWN: isPFWnd = RouteKeyEventWindow(e.key.windowID, dragging != 0); break;
 
-      case SDL_EVENT_TEXT_INPUT: isPFWnd = (GetInputEventWindow(e.text.windowID) == m_playfieldWnd->GetCore()) || IsVR(); break;
+      case SDL_EVENT_TEXT_INPUT: isPFWnd = RouteKeyEventWindow(e.text.windowID, dragging != 0); break;
+
+      case SDL_EVENT_WINDOW_FOCUS_GAINED:
+         // Output windows are output only: one that gets the focus (clicked, or activated by the window manager) gives it back to the
+         // playfield, as a playfield without focus pauses the game and does not get the keys (Esc). The display settings pages make
+         // them focusable on purpose to drag them with the mouse.
+         if (!IsVR() && dragging == 0 && m_playfieldWnd != nullptr && IsOutputWindow(SDL_GetWindowFromID(e.window.windowID)) && !IsOutputPlacementPageOpened())
+         {
+            PLOGI << "An output window took the input focus, giving it back to the playfield";
+            m_playfieldWnd->RaiseAndFocus();
+         }
+         break;
       case SDL_EVENT_MOUSE_WHEEL: isPFWnd = (SDL_GetWindowFromID(e.wheel.windowID) == m_playfieldWnd->GetCore()) || IsVR(); break;
       case SDL_EVENT_MOUSE_BUTTON_DOWN:
       case SDL_EVENT_MOUSE_BUTTON_UP:
@@ -1984,6 +2110,14 @@ void Player::ProcessOSMessages(const bool isInitialized)
       // Limit to 1ms of OS message processing per call
       if ((SDL_GetTicksNS() / 1000 - startTick) > 1000ull)
          break;
+   }
+
+   // Never let an output window hide the playfield (and the menu drawn over it)
+   static uint64_t lastCoverCheckTick = 0;
+   if (const uint64_t now = SDL_GetTicksNS() / 1000; isInitialized && now - lastCoverCheckTick > 250000ull)
+   {
+      lastCoverCheckTick = now;
+      KeepPlayfieldVisible();
    }
 
    // Under macOS, follow the current EDR headroom of HDR windows, which changes with the display brightness without SDL reporting it

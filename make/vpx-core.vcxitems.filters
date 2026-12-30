@@ -1326,6 +1326,9 @@
     <ClCompile Include="$(SolutionDir)/../../src/utils/InputLayers.cpp">
       <Filter>utils</Filter>
     </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../src/utils/OutputPlacement.cpp">
+      <Filter>utils</Filter>
+    </ClCompile>
     <ClCompile Include="$(SolutionDir)/../../src/utils/AutoInstallPolicy.cpp">
       <Filter>utils</Filter>
     </ClCompile>
@@ -2880,6 +2883,9 @@
       <Filter>utils</Filter>
     </ClInclude>
     <ClInclude Include="$(SolutionDir)/../../src/utils/InputLayers.h">
+      <Filter>utils</Filter>
+    </ClInclude>
+    <ClInclude Include="$(SolutionDir)/../../src/utils/OutputPlacement.h">
       <Filter>utils</Filter>
     </ClInclude>
     <ClInclude Include="$(SolutionDir)/../../src/utils/AutoInstallPolicy.h">

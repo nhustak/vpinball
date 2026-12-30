@@ -3,6 +3,7 @@
 #include "core/stdafx.h"
 
 #include "InGameUI.h"
+#include "utils/OutputPlacement.h"
 #include "ui/live/LiveUI.h"
 
 #include "AudioSettingsPage.h"
@@ -312,9 +313,17 @@ void InGameUI::Update()
    m_renderer->RenderPages(pages, elapsed);
 }
 
+bool InGameUI::RoutePlacementKey(VPX::OutputPlacement::Key key)
+{
+   InGameUIPage *const page = GetActivePage();
+   return page != nullptr && page->OnPlacementKey(key, ImGui::GetIO().KeyShift);
+}
+
 void InGameUI::OnUIUpAction()
 {
    if (IsAnyWidgetOrPopupActive())
+      return;
+   if (RoutePlacementKey(VPX::OutputPlacement::Key::LeftMagna))
       return;
 
    const bool wasFlipperNav = m_useFlipperNav;
@@ -334,6 +343,8 @@ void InGameUI::OnUIDownAction()
 {
    if (IsAnyWidgetOrPopupActive())
       return;
+   if (RoutePlacementKey(VPX::OutputPlacement::Key::RightMagna))
+      return;
 
    const bool wasFlipperNav = m_useFlipperNav;
    EngageKeyboardNav();
@@ -351,6 +362,8 @@ void InGameUI::OnUIDownAction()
 void InGameUI::OnUIKeyboardUpAction()
 {
    if (IsAnyWidgetOrPopupActive())
+      return;
+   if (RoutePlacementKey(VPX::OutputPlacement::Key::ArrowUp))
       return;
 
    const bool wasFlipperNav = m_useFlipperNav;
@@ -370,6 +383,8 @@ void InGameUI::OnUIKeyboardDownAction()
 {
    if (IsAnyWidgetOrPopupActive())
       return;
+   if (RoutePlacementKey(VPX::OutputPlacement::Key::ArrowDown))
+      return;
 
    const bool wasFlipperNav = m_useFlipperNav;
    EngageKeyboardNav();
@@ -388,6 +403,8 @@ void InGameUI::OnUISwitchTabAction(int direction)
 {
    if (IsAnyWidgetOrPopupActive())
       return;
+   if (RoutePlacementKey(ImGui::GetIO().KeyShift ? (direction < 0 ? VPX::OutputPlacement::Key::ArrowLeft : VPX::OutputPlacement::Key::ArrowRight) : VPX::OutputPlacement::Key::Tab))
+      return;
 
    EngageKeyboardNav();
    m_keyboardContinuousAdjustAllowed = false;
@@ -399,6 +416,8 @@ void InGameUI::OnUISwitchTabAction(int direction)
 void InGameUI::OnUILeftAction()
 {
    if (IsAnyWidgetOrPopupActive())
+      return;
+   if (RoutePlacementKey(VPX::OutputPlacement::Key::LeftFlipper))
       return;
 
    EngageKeyboardNav();
@@ -412,6 +431,8 @@ void InGameUI::OnUIRightAction()
 {
    if (IsAnyWidgetOrPopupActive())
       return;
+   if (RoutePlacementKey(VPX::OutputPlacement::Key::RightFlipper))
+      return;
 
    EngageKeyboardNav();
    if (m_player->ShouldHideDesktopCursor())
@@ -423,6 +444,8 @@ void InGameUI::OnUIRightAction()
 void InGameUI::OnUIKeyboardLeftAction()
 {
    if (IsAnyWidgetOrPopupActive())
+      return;
+   if (RoutePlacementKey(VPX::OutputPlacement::Key::ArrowLeft))
       return;
 
    EngageKeyboardNav();
@@ -438,6 +461,8 @@ void InGameUI::OnUIKeyboardRightAction()
 {
    if (IsAnyWidgetOrPopupActive())
       return;
+   if (RoutePlacementKey(VPX::OutputPlacement::Key::ArrowRight))
+      return;
 
    EngageKeyboardNav();
    if (m_player->ShouldHideDesktopCursor())
@@ -451,6 +476,8 @@ void InGameUI::OnUIKeyboardRightAction()
 void InGameUI::OnUIActivateAction()
 {
    if (IsAnyWidgetOrPopupActive())
+      return;
+   if (RoutePlacementKey(VPX::OutputPlacement::Key::Enter))
       return;
 
    EngageKeyboardNav();
@@ -563,6 +590,8 @@ void InGameUI::OnUIResetToDefaults()
 {
    if (IsAnyWidgetOrPopupActive())
       return;
+   if (RoutePlacementKey(VPX::OutputPlacement::Key::LaunchBall))
+      return;
 
    GetActivePage()->ResetToDefaults();
 }
@@ -571,6 +600,8 @@ void InGameUI::OnUICancelChanges()
 {
    if (IsAnyWidgetOrPopupActive())
       return;
+   if (RoutePlacementKey(VPX::OutputPlacement::Key::Credit))
+      return;
 
    GetActivePage()->ResetToStoredValues();
 }
@@ -578,6 +609,8 @@ void InGameUI::OnUICancelChanges()
 void InGameUI::OnUISaveChanges()
 {
    if (IsAnyWidgetOrPopupActive())
+      return;
+   if (RoutePlacementKey(VPX::OutputPlacement::Key::Start))
       return;
 
    GetActivePage()->Save();
@@ -601,6 +634,8 @@ void InGameUI::OnUISaveShortcut()
 void InGameUI::OnUINavigateBack()
 {
    if (IsAnyWidgetOrPopupActive())
+      return;
+   if (RoutePlacementKey(VPX::OutputPlacement::Key::Escape))
       return;
 
    // Back is a plain navigation request: it must not engage flipper navigation by

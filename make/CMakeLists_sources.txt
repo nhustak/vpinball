@@ -650,6 +650,8 @@ set(VPX_SOURCES
    src/utils/TableProvenance.h
    src/utils/InputLayers.cpp
    src/utils/InputLayers.h
+   src/utils/OutputPlacement.cpp
+   src/utils/OutputPlacement.h
    src/utils/AutoInstallPolicy.cpp
    src/utils/AutoInstallPolicy.h
    src/utils/TableBrowserLayout.cpp
@@ -1167,6 +1169,7 @@ set_source_files_properties(
    src/utils/CollectionsNav.cpp
    src/utils/TableOrganizer.cpp
    src/utils/TableProvenance.cpp
+   src/utils/OutputPlacement.cpp
    src/utils/AutoInstallPolicy.cpp
    src/utils/TableBrowserLayout.cpp
    third-party/include/libarchive/archive_acl.c

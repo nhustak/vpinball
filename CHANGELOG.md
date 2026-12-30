@@ -4,7 +4,6 @@ Changes made in this fork (Visual Pinball X, Windows x64 BGFX builds). Upstream 
 
 The release workflow (`.github/workflows/fork-release.yml`) uses the section of the version being released as its release notes, so add a section here before cutting a release.
 
-## [v10.9.0-nh.27] - 2026-12-30
 
 ### Added
 - **Collections home**, an alternative frontend home screen. Turn it on in Settings > Frontend Settings > Home screen > **Home Screen Style = Collections** (the classic wheel stays the default; switching takes effect right away, no restart).
@@ -27,6 +26,16 @@ The release workflow (`.github/workflows/fork-release.yml`) uses the section of 
   - The press that launches a table, opens a dialog or leaves the screen never reaches the table or the next screen (actions run on release, held buttons must be released first).
   - Layout adapts to landscape, portrait and 8K screens with opaque, clipped panels.
 - Unit tests: the collections model (folder to group mapping, nesting, offline and duplicate roots, smart groups, VPS matching, New Downloads window), navigation and the full keyboard and cabinet control maps (every action reachable with either alone), the confirmation defaulting to Cancel, the quick filter and cabinet letter picker, the layout on landscape / portrait / 8K, the organizer (delete scope, shared asset protection, Recycle Bin vs permanent, moves with assets, collisions, cross-volume copy / verify / delete, rollback, group rules) and provenance (recorded on import with companion files, merges, survival across move and rename, VPS fallback, unknown case, newer version check).
+
+## [v10.9.0-nh.27] - 2026-12-30
+### Fixed
+- **Backglass covering the playfield.** A backglass (or DMD / topper) window set to fullscreen on the playfield screen, sized like it, or pointing at a disconnected screen (which falls back to the playfield screen) hid the game and the menu drawn over it. Esc then moved through menus you could not see and showed a black screen until enough presses quit VPX. At startup such a placement now moves to the output's own cabinet screen, or the output is turned off with a one-line message when the cabinet has no screen for it. It is never placed over the playfield.
+- **Output windows no longer take the keys.** A click on the backglass window (or the window manager activating it) used to take the focus away from the playfield, so the game paused and Esc and the menu keys stopped reaching VPX. Keys received by an output window are now handled as playfield keys, and the focus goes straight back to the playfield. If an output window covers most of the playfield, the playfield (and its menu) is brought back above it.
+
+### Added
+- **Cabinet-aware output placement** (Display settings > Backglass / ScoreView / Topper > Placement). VPX detects the role of each screen: the playfield screen, the backglass screen (the largest other regular screen), the DMD (the smallest one, or a strip-shaped 4:1 panel) and the topper. The page lists them.
+  - **Snap presets:** *Backglass screen* (fullscreen on the output's own screen, fitted to the content's aspect ratio, such as the .directb2s image), *Top of playfield* (embedded at the far end of the playfield, following its rotation, at most 20% of its length), *Fill screen* and *Off*. The playfield screen is never used.
+  - **Place visually:** move and resize the output live. Flippers or arrow keys move it, the MagnaSaves switch between move and resize and the axis (Tab on the keyboard), Shift or Launch Ball give coarse steps, Credit snaps to the next preset, Start saves and Exit cancels and restores the previous placement. The mouse can still drag it.
 
 ## [v10.9.0-nh.26] - 2026-12-30
 - Updated to upstream vpinball 10.9.0 RC5+ (3e34d0d5).
