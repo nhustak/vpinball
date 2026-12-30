@@ -4,6 +4,7 @@ Changes made in this fork (Visual Pinball X, Windows x64 BGFX builds). Upstream 
 
 The release workflow (`.github/workflows/fork-release.yml`) uses the section of the version being released as its release notes, so add a section here before cutting a release.
 
+## [v10.9.0-nh.28] - 2026-12-30
 
 ### Added
 - **Collections home**, an alternative frontend home screen. Turn it on in Settings > Frontend Settings > Home screen > **Home Screen Style = Collections** (the classic wheel stays the default; switching takes effect right away, no restart).
