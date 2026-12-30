@@ -62,6 +62,7 @@ enum class Kind : uint8_t
    GameList,                                                                         // List
    OpenOnVps, Screenshot, GetIt, GetItExtras, StopTracking, ChecklistOpen,           // Details
    VersionGetIt, VersionCheck, VersionPage, Backglass, Rom,
+   DownloadsOnly,                                                                    // TopBar: "Downloads (n)" filter (tracked tables)
 };
 
 Zone ZoneOf(Kind kind);

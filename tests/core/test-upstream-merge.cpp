@@ -1599,7 +1599,8 @@ TEST_CASE("Upstream merge 3c0fa80d: player sessions use shared windows and keep 
       const std::string setup = FunctionBody(player, "void Player::SetupAncillaryOutputs(bool reapplyWindowLayout)");
       REQUIRE_FALSE(setup.empty());
       CHECK(setup.find("if (m_playMode == PlayMode::Frontend && m_usingSeparateFrontendDisplay && targetMode == VPX::RenderOutput::OM_WINDOW && !m_createdMainDisplayId.empty())") != std::string::npos);
-      CHECK(setup.find("output.SetMode(settings, targetMode, false, false, reapplyWindowLayout);") != std::string::npos);
+      // nh.27 (cabinet-aware output placement) passes the corrected display as an extra argument
+      CHECK(setup.find("output.SetMode(settings, targetMode, false, false, reapplyWindowLayout, overrideDisplay);") != std::string::npos);
       CHECK(setup.find("AddWindow(") == std::string::npos);
       CHECK(setup.find("RemoveWindow(") == std::string::npos);
       CHECK(player.find("AncillaryOutputSettingsDiffer") == std::string::npos);

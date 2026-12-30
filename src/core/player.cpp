@@ -1147,6 +1147,20 @@ void Player::SetCloseState(const CloseState state)
 {
    if (m_closing == CS_CLOSED)
       return;
+   // Ending the player while a table install unpacks / moves files asks first (Wait / Quit after this file / Force
+   // quit): a command line / frontend session quits the application with it. Ending a stacked session or returning
+   // to the frontend keeps the player: never held.
+   const bool quitsApp = state == CS_CLOSE_APP || state == CS_CLOSE_CAPTURE_SCREENSHOT
+      || (state == CS_STOP_PLAY && m_tableStack.empty() && m_frontendReturnTable == nullptr);
+   if (quitsApp && m_liveUI != nullptr && m_liveUI->GuardQuit(static_cast<int>(state)))
+      return;
+   SetCloseStateUnguarded(state);
+}
+
+void Player::SetCloseStateUnguarded(const CloseState state)
+{
+   if (m_closing == CS_CLOSED)
+      return;
    // Ending a stacked table session pops back to the previous table instead of closing the player
    if (state == CS_STOP_PLAY && !m_tableStack.empty())
       m_pendingTablePop = true;

@@ -63,7 +63,7 @@ void OnSignalHandler(int signum)
          closeRequestedAt = now;
          PLOGI.printf("Closing from signal: %d", signum);
       }
-      g_pplayer->SetCloseState(Player::CloseState::CS_CLOSE_APP);
+      g_pplayer->SetCloseStateUnguarded(Player::CloseState::CS_CLOSE_APP); // OS request: never held by the quit guard (the journal recovers an install)
       return;
    }
    PLOGI.printf("Exiting from signal: %d", signum);

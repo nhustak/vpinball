@@ -71,6 +71,20 @@ namespace
       st.frontendMode = true;
       st.tableLoading = true;
       s.push_back({ "frontend loading a table", st, Layer::None });
+      st = {};
+      st.frontendMode = true;
+      st.quitGuardOpen = true;
+      s.push_back({ "frontend + quit guard", st, Layer::QuitGuard });
+      st.tableBrowserOpen = true;
+      st.inGameUIOpen = true;
+      st.updatePromptOpen = true;
+      s.push_back({ "quit guard over browser, settings and update prompt", st, Layer::QuitGuard });
+      st = {};
+      st.tablePlaying = true;
+      st.quitGuardOpen = true;
+      s.push_back({ "game + quit guard", st, Layer::QuitGuard });
+      st.updateInstallBlocking = true;
+      s.push_back({ "update install over the quit guard", st, Layer::UpdateInstall });
       return s;
    }
 
@@ -137,7 +151,7 @@ TEST_CASE("Input layers: one owner, the topmost layer")
       CHECK(TopLayer(s.state) == s.top);
    }
    CHECK(TopLayer(State {}) == Layer::None);
-   for (const Layer l : { Layer::None, Layer::Game, Layer::Frontend, Layer::Settings, Layer::UpdatePrompt, Layer::TableBrowser, Layer::UpdateInstall })
+   for (const Layer l : { Layer::None, Layer::Game, Layer::Frontend, Layer::Settings, Layer::UpdatePrompt, Layer::TableBrowser, Layer::UpdateInstall, Layer::QuitGuard })
       CHECK(std::string(LayerName(l)).size() > 0);
    for (const Action a : kAllActions)
       CHECK(std::string(ActionName(a)).size() > 0);
@@ -157,6 +171,7 @@ TEST_CASE("Input layers: action x layer state matrix, exactly one layer reacts")
             CHECK(d.target == Layer::None); // Loading: nobody
             break;
          case Layer::UpdateInstall:
+         case Layer::QuitGuard:
          case Layer::TableBrowser:
             // Full capture: F8, Menu and Exit included (the browser closes itself), nothing reaches settings / frontend / game
             CHECK(d.target == s.top);
@@ -323,6 +338,51 @@ TEST_CASE("Input layers: transitions consume their press and release")
       sim.Release(Action::ExitGame);
       CHECK(sim.received[Layer::UpdatePrompt] == 3);
       CHECK(sim.received[Layer::Frontend] == 0);
+   }
+}
+
+TEST_CASE("Input layers: quit guard dialog owns every press, keyboard and cabinet")
+{
+   SUBCASE("Over the browser: nothing reaches the browser, F8 / Menu never open anything")
+   {
+      Sim sim;
+      sim.state.frontendMode = true;
+      sim.state.tableBrowserOpen = true;
+      sim.state.quitGuardOpen = true;
+      for (const Action a : kAllActions)
+      {
+         CAPTURE(ActionName(a));
+         sim.Press(a);
+         sim.Release(a);
+         CHECK(sim.state.tableBrowserOpen); // The browser never sees its close keys
+         CHECK_FALSE(sim.state.inGameUIOpen);
+      }
+      CHECK(sim.received[Layer::QuitGuard] == 2 * static_cast<int>(kActionCount));
+      CHECK(sim.received[Layer::TableBrowser] == 0);
+      CHECK(sim.received[Layer::Frontend] == 0);
+      CHECK_FALSE(CanOpenTableBrowser(sim.state));
+   }
+   SUBCASE("Exit pressed in the dialog (cancel) and released after it closed is dropped")
+   {
+      Sim sim;
+      sim.state.frontendMode = true;
+      sim.state.quitGuardOpen = true;
+      sim.Press(Action::ExitGame);
+      sim.state.quitGuardOpen = false; // Cancel quit on the press
+      sim.Release(Action::ExitGame);
+      CHECK(sim.received[Layer::QuitGuard] == 1);
+      CHECK(sim.received[Layer::Frontend] == 0); // The frontend does not get an Exit (would ask to quit again)
+   }
+   SUBCASE("Cabinet buttons map to the dialog commands like the update prompt")
+   {
+      CHECK(MapPromptInput(Action::LeftFlipper) == PromptCommand::Prev);
+      CHECK(MapPromptInput(Action::RightFlipper) == PromptCommand::Next);
+      CHECK(MapPromptInput(Action::LeftMagna) == PromptCommand::Prev);
+      CHECK(MapPromptInput(Action::RightMagna) == PromptCommand::Next);
+      CHECK(MapPromptInput(Action::Start) == PromptCommand::Activate);
+      CHECK(MapPromptInput(Action::LaunchBall) == PromptCommand::Activate);
+      CHECK(MapPromptInput(Action::ExitGame) == PromptCommand::Dismiss);
+      CHECK(MapPromptInput(Action::Escape) == PromptCommand::Dismiss);
    }
 }
 

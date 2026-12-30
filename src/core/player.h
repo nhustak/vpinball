@@ -450,7 +450,8 @@ public:
       CS_CLOSED = 5,     // Closing (or closed is called from another thread, but g_pplayer is null when closed)
       CS_CLOSE_CAPTURE_SCREENSHOT = 6 // Close and capture screenshot for table image
    };
-   void SetCloseState(CloseState state);
+   void SetCloseState(CloseState state); // Held by the quit guard while a table install runs (LiveUI::GuardQuit)
+   void SetCloseStateUnguarded(CloseState state); // Quit guard answers, update installer launch
    void RequestCloseFromOS(); // Window close or quit requested by the OS
    CloseState GetCloseState() const { return m_closing; }
 
