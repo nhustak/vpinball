@@ -13,6 +13,7 @@
 #include <iterator>
 #include <fstream>
 #include <map>
+#include <set>
 #include <sstream>
 
 #ifdef _WIN32
@@ -33,6 +34,39 @@ namespace
    constexpr size_t kMaxRecentEvents = 8;
    constexpr size_t kMaxPicks = 64;
    constexpr auto kWatchInterval = std::chrono::milliseconds(2000);
+   constexpr size_t kMaxImageBytes = 8u * 1024u * 1024u;
+   constexpr int64_t kKitRescanMs = 5000;   // Tracked incomplete kits are re-checked on disk this often
+   constexpr int64_t kPreviewCacheMs = 3000;
+
+   // Lower case names in a folder: sub folder names (dirs) or stems of the files with the extension
+   void CollectNames(const std::filesystem::path& folder, bool dirs, const char* extension, std::set<std::string>& out)
+   {
+      if (folder.empty())
+         return;
+      std::error_code ec;
+      int visited = 0;
+      for (std::filesystem::directory_iterator it(folder, ec), end; !ec && it != end && visited < 20000; it.increment(ec), visited++)
+      {
+         std::error_code ec2;
+         const std::string name = PathToUTF8(it->path().filename());
+         if (dirs)
+         {
+            if (it->is_directory(ec2) && !std::filesystem::is_empty(it->path(), ec2))
+               out.insert(lowerCase(name));
+         }
+         else if (it->is_regular_file(ec2) && TableImport::LowerExtension(name) == extension)
+            out.insert(lowerCase(PathToUTF8(it->path().stem())));
+      }
+   }
+
+   // Value of a plugin's string setting (empty when the plugin did not register it)
+   string PluginString(const char* group, const char* prop)
+   {
+      const auto id = Settings::GetRegistry().GetPropertyId(group, prop);
+      if (!id.has_value() || Settings::GetRegistry().GetStringProperty(*id) == nullptr)
+         return {};
+      return g_settingsService.GetAppSettings().GetString(*id);
+   }
 
    int64_t NowMs() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count(); }
 
@@ -260,7 +294,14 @@ TableBrowserService::WatchConfig TableBrowserService::ConfigFromSettings()
    c.import.tableRoot = importFolder.empty() ? DefaultImportFolder() : PathFromUTF8OrString(importFolder);
    const string roms = s.GetTableBrowser_RomsFolder();
    c.import.romsFolder = roms.empty() ? std::filesystem::path() : PathFromUTF8OrString(roms);
+   c.import.pupVideosFolder = PupVideosFolderFromSettings();
    return c;
+}
+
+std::filesystem::path TableBrowserService::PupVideosFolderFromSettings()
+{
+   const string pup = g_settingsService.GetAppSettings().GetTableBrowser_PupVideosFolder();
+   return pup.empty() ? std::filesystem::path() : PathFromUTF8OrString(pup);
 }
 
 // Catalog --------------------------------------------------------------------------------------------
@@ -430,9 +471,9 @@ void TableBrowserService::LibraryWorker(const vector<std::filesystem::path>& roo
    {
       for (const auto& e : cached.GetEntries())
       {
-         index.Add(PathToUTF8(e.tablePath.stem()));
+         index.Add(PathToUTF8(e.tablePath.stem()), PathToUTF8(e.tablePath));
          if (!e.title.empty())
-            index.Add(e.title);
+            index.Add(e.title, PathToUTF8(e.tablePath));
          count++;
       }
    }
@@ -455,7 +496,7 @@ void TableBrowserService::LibraryWorker(const vector<std::filesystem::path>& roo
          }
          std::error_code ec2;
          if (it->is_regular_file(ec2) && TableImport::LowerExtension(PathToUTF8(it->path().filename())) == ".vpx")
-            index.Add(PathToUTF8(it->path().stem()));
+            index.Add(PathToUTF8(it->path().stem()), PathToUTF8(it->path()));
       }
    }
    {
@@ -502,15 +543,18 @@ TableBrowserService::WatchConfig TableBrowserService::GetConfig() const
    return m_config;
 }
 
-void TableBrowserService::AddPick(const Vps::Game& game)
+void TableBrowserService::AddPick(const Vps::Game& game, const std::string& primaryRom, const std::string& installedTableFolder)
 {
    TableImport::Pick p;
    p.gameId = game.id;
    p.gameName = game.name;
    p.folderName = game.DisplayName();
+   p.installedTableFolder = installedTableFolder;
+   if (!primaryRom.empty())
+      p.romNames.push_back(primaryRom);
    for (const auto& r : game.romFiles)
-      if (!r.name.empty())
-         p.romNames.push_back(r.name);
+      if (const std::string rom = r.RomSetName(); !rom.empty() && rom != primaryRom)
+         p.romNames.push_back(rom);
    p.pickedAtMs = NowMs();
    std::lock_guard lock(m_mutex);
    std::erase_if(m_picks, [&](const TableImport::Pick& o) { return o.gameId == p.gameId; });
@@ -615,14 +659,25 @@ void TableBrowserService::WatchWorker()
          const auto kind = TableImport::ClassifyDownload(name);
          const std::vector<TableImport::Pick> picks = GetPicks();
          // Progress toast for the slow cases (archive extraction / big copies)
-         if (kind == TableImport::DownloadKind::ZipArchive || kind == TableImport::DownloadKind::Table)
+         if (kind == TableImport::DownloadKind::ZipArchive || kind == TableImport::DownloadKind::SevenZipArchive || kind == TableImport::DownloadKind::Table)
             PushEvent({ Event::Kind::Importing, "Checking download " + name + "...", name });
-         const TableImport::ImportResult result = TableImport::ImportDownload(path, config.import, picks);
+         const TableImport::ImportResult result = TableImport::ImportDownload(path, config.import, picks, NowMs());
          PLOGI << "TableBrowser: auto-import of '" << name << "': " << ImportKindLabel(result.status) << (result.message.empty() ? "" : " - ") << result.message;
          for (const auto& skipped : result.skipped)
             PLOGD << "TableBrowser:   skipped " << skipped;
          if (result.rejectedUnsafe > 0)
             PLOGW << "TableBrowser: " << result.rejectedUnsafe << " unsafe archive entries rejected in '" << name << "'";
+         if ((result.status == TableImport::ImportStatus::Imported || result.status == TableImport::ImportStatus::UpToDate) && !result.gameId.empty())
+         {
+            // Check the Get it items off right away (the disk re-check follows on the main thread)
+            std::lock_guard lock(m_mutex);
+            for (auto& kit : m_kits)
+               if (kit.list.gameId == result.gameId)
+                  for (const auto& piece : result.pieces)
+                     TableKit::ApplyImport(kit.list, piece, &m_importedIds);
+            m_kitsDirty = true;
+            m_status.revision++;
+         }
          switch (result.status)
          {
          case TableImport::ImportStatus::Imported:
@@ -636,11 +691,288 @@ void TableBrowserService::WatchWorker()
          case TableImport::ImportStatus::Unsupported: PushEvent({ Event::Kind::Info, result.message, name }); break;
          case TableImport::ImportStatus::Failed: PushEvent({ Event::Kind::Error, "Import failed: " + result.message, name }); break;
          case TableImport::ImportStatus::Ignored:
-            if (kind == TableImport::DownloadKind::ZipArchive || kind == TableImport::DownloadKind::Table)
+            if (kind == TableImport::DownloadKind::ZipArchive || kind == TableImport::DownloadKind::SevenZipArchive || kind == TableImport::DownloadKind::Table)
                PushEvent({ Event::Kind::Info, "", name }); // Clears the progress toast
             break;
          }
       }
+   }
+}
+
+// Get it -----------------------------------------------------------------------------------------------
+
+TableBrowserService::KitFolders TableBrowserService::KitFoldersFromSettings()
+{
+   KitFolders f;
+   const WatchConfig config = ConfigFromSettings();
+   f.importRoot = config.import.tableRoot;
+   f.romsFolder = config.import.romsFolder;
+   f.pupVideosFolder = config.import.pupVideosFolder;
+   // Folders configured in the PinMAME / AltSound / Serum / PUP plugins are also searched
+   if (const string pinmame = PluginString("PinMAME", "PinMAMEPath"); !pinmame.empty())
+   {
+      const std::filesystem::path base = PathFromUTF8OrString(pinmame);
+      f.extraRoms.push_back(base / "roms");
+      f.extraAltSound.push_back(base / "altsound");
+      f.extraAltColor.push_back(base / "altcolor");
+   }
+   if (const string altsound = PluginString("AltSound", "Folder"); !altsound.empty())
+      f.extraAltSound.push_back(PathFromUTF8OrString(altsound));
+   if (const string serum = PluginString("Serum", "SerumPath"); !serum.empty())
+      f.extraAltColor.push_back(PathFromUTF8OrString(serum));
+   if (const string pup = PluginString("PUP", "PUPFolder"); !pup.empty())
+      f.extraPup.push_back(PathFromUTF8OrString(pup) / "pupvideos");
+   return f;
+}
+
+std::string TableBrowserService::InstalledTablePath(const Vps::Game& game) const
+{
+   std::lock_guard lock(m_mutex);
+   return m_library.FindPath(game);
+}
+
+void TableBrowserService::EvaluateKit(Kit& kit, const std::string& installedTablePath, const KitFolders& folders, const std::set<std::string>& importedIds)
+{
+   TableKit::LocalState s;
+   s.importedIds = importedIds;
+   std::filesystem::path tableFolder;
+   std::error_code ec;
+   if (!installedTablePath.empty())
+   {
+      const std::filesystem::path table = PathFromUTF8OrString(installedTablePath);
+      if (std::filesystem::is_regular_file(table, ec))
+      {
+         s.tableInstalled = true;
+         tableFolder = table.parent_path();
+         std::set<std::string> backglasses;
+         CollectNames(tableFolder, false, ".directb2s", backglasses);
+         s.backglassBesideTable = backglasses.contains(lowerCase(PathToUTF8(table.stem())));
+      }
+   }
+   if (!s.tableInstalled && !folders.importRoot.empty())
+   {
+      // Not in the library (yet): the folder an import of this table goes to
+      tableFolder = folders.importRoot / PathFromUTF8OrString(TableImport::MakeSafeFolderName(kit.list.displayName));
+      std::set<std::string> tables, backglasses;
+      CollectNames(tableFolder, false, ".vpx", tables);
+      CollectNames(tableFolder, false, ".directb2s", backglasses);
+      s.tableInstalled = !tables.empty();
+      s.backglassBesideTable = !backglasses.empty();
+   }
+   kit.tableFolder = PathToUTF8(tableFolder);
+   const std::filesystem::path roms = !folders.romsFolder.empty() ? folders.romsFolder : (tableFolder.empty() ? std::filesystem::path() : tableFolder / "pinmame" / "roms");
+   CollectNames(roms, false, ".zip", s.roms);
+   for (const auto& extra : folders.extraRoms)
+      CollectNames(extra, false, ".zip", s.roms);
+   const std::filesystem::path pinmame = roms.empty() ? std::filesystem::path() : TableKit::PinmameBase(roms);
+   if (!pinmame.empty())
+   {
+      CollectNames(pinmame / "altsound", true, nullptr, s.altSound);
+      CollectNames(pinmame / "altcolor", true, nullptr, s.altColor);
+   }
+   if (!tableFolder.empty())
+      CollectNames(tableFolder / "altsound", true, nullptr, s.altSound);
+   for (const auto& extra : folders.extraAltSound)
+      CollectNames(extra, true, nullptr, s.altSound);
+   for (const auto& extra : folders.extraAltColor)
+      CollectNames(extra, true, nullptr, s.altColor);
+   CollectNames(!folders.pupVideosFolder.empty() ? folders.pupVideosFolder : (tableFolder.empty() ? std::filesystem::path() : tableFolder / "pupvideos"), true, nullptr, s.pupPacks);
+   for (const auto& extra : folders.extraPup)
+      CollectNames(extra, true, nullptr, s.pupPacks);
+   TableKit::Evaluate(kit.list, s);
+   kit.complete = TableKit::IsComplete(kit.list);
+}
+
+TableBrowserService::KitStart TableBrowserService::StartKit(const Vps::Game& game, size_t tableIndex, bool includeOptional)
+{
+   KitStart start;
+   start.kit.list = TableKit::BuildChecklist(game, tableIndex);
+   start.kit.startedAtMs = NowMs();
+   const KitFolders folders = KitFoldersFromSettings();
+   const std::string tablePath = InstalledTablePath(game);
+   std::set<std::string> ids;
+   {
+      std::lock_guard lock(m_mutex);
+      ids = m_importedIds;
+   }
+   EvaluateKit(start.kit, tablePath, folders, ids);
+   const std::string installedFolder = start.kit.list.Find(TableKit::ItemKind::Table) && !tablePath.empty() ? PathToUTF8(PathFromUTF8OrString(tablePath).parent_path()) : std::string();
+   AddPick(game, start.kit.list.romName, installedFolder);
+   start.toOpen = TableKit::ItemsToOpen(start.kit.list, includeOptional);
+   std::lock_guard lock(m_mutex);
+   for (size_t i = 0; i < m_kits.size(); i++)
+      if (m_kits[i].list.gameId == game.id)
+      {
+         m_kits.erase(m_kits.begin() + static_cast<std::ptrdiff_t>(i));
+         m_kitTablePaths.erase(m_kitTablePaths.begin() + static_cast<std::ptrdiff_t>(i));
+         break;
+      }
+   m_kits.push_back(start.kit);
+   m_kitTablePaths.push_back(tablePath);
+   m_previews.clear();
+   m_status.revision++;
+   return start;
+}
+
+TableKit::Checklist TableBrowserService::PreviewKit(const Vps::Game& game, size_t tableIndex)
+{
+   const std::string key = game.id + '/' + (tableIndex < game.tableFiles.size() ? game.tableFiles[tableIndex].id : std::string());
+   const int64_t now = NowMs();
+   {
+      std::lock_guard lock(m_mutex);
+      for (const auto& kit : m_kits) // A tracked kit is the live state
+         if (kit.list.gameId == game.id && kit.list.tableFileId == (tableIndex < game.tableFiles.size() ? game.tableFiles[tableIndex].id : std::string()))
+            return kit.list;
+      if (const auto it = m_previews.find(key); it != m_previews.end() && now - it->second.first < kPreviewCacheMs)
+         return it->second.second;
+   }
+   Kit kit;
+   kit.list = TableKit::BuildChecklist(game, tableIndex);
+   std::set<std::string> ids;
+   {
+      std::lock_guard lock(m_mutex);
+      ids = m_importedIds;
+   }
+   EvaluateKit(kit, InstalledTablePath(game), KitFoldersFromSettings(), ids);
+   std::lock_guard lock(m_mutex);
+   if (m_previews.size() > 32)
+      m_previews.clear();
+   m_previews[key] = { now, kit.list };
+   return kit.list;
+}
+
+std::optional<TableBrowserService::Kit> TableBrowserService::GetKit(const std::string& gameId) const
+{
+   std::lock_guard lock(m_mutex);
+   for (const auto& kit : m_kits)
+      if (kit.list.gameId == gameId)
+         return kit;
+   return std::nullopt;
+}
+
+std::vector<TableBrowserService::Kit> TableBrowserService::GetKits() const
+{
+   std::lock_guard lock(m_mutex);
+   return m_kits;
+}
+
+void TableBrowserService::DismissKit(const std::string& gameId)
+{
+   std::lock_guard lock(m_mutex);
+   for (size_t i = 0; i < m_kits.size(); i++)
+      if (m_kits[i].list.gameId == gameId)
+      {
+         m_kits.erase(m_kits.begin() + static_cast<std::ptrdiff_t>(i));
+         m_kitTablePaths.erase(m_kitTablePaths.begin() + static_cast<std::ptrdiff_t>(i));
+         m_status.revision++;
+         return;
+      }
+}
+
+void TableBrowserService::UpdateKits()
+{
+   static int64_t s_lastScan = 0;
+   const int64_t now = NowMs();
+   std::vector<Kit> kits;
+   std::vector<std::string> paths;
+   std::set<std::string> ids;
+   {
+      std::lock_guard lock(m_mutex);
+      const bool anyIncomplete = std::any_of(m_kits.begin(), m_kits.end(), [](const Kit& k) { return !k.complete; });
+      if (!anyIncomplete || (!m_kitsDirty && now - s_lastScan < kKitRescanMs) || now - s_lastScan < 1000)
+         return;
+      m_kitsDirty = false;
+      kits = m_kits;
+      paths = m_kitTablePaths;
+      ids = m_importedIds;
+   }
+   s_lastScan = now;
+   const KitFolders folders = KitFoldersFromSettings();
+   std::vector<std::string> completed;
+   for (size_t i = 0; i < kits.size(); i++)
+   {
+      if (kits[i].complete)
+         continue;
+      Vps::Game lookup;
+      lookup.name = kits[i].list.gameName;
+      if (const std::string found = InstalledTablePath(lookup); !found.empty())
+         paths[i] = found; // Freshly imported tables show up after the library rescan
+      EvaluateKit(kits[i], paths[i], folders, ids);
+      if (kits[i].complete)
+         completed.push_back(kits[i].list.displayName);
+   }
+   {
+      std::lock_guard lock(m_mutex);
+      for (size_t i = 0; i < kits.size(); i++)
+         for (size_t k = 0; k < m_kits.size(); k++)
+            if (m_kits[k].list.gameId == kits[i].list.gameId && m_kits[k].startedAtMs == kits[i].startedAtMs)
+            {
+               m_kits[k] = kits[i];
+               m_kitTablePaths[k] = paths[i];
+            }
+      m_status.revision++;
+   }
+   for (const auto& name : completed)
+      PushEvent({ Event::Kind::Imported, name + ": everything needed is installed, ready to play", "kit:" + name });
+}
+
+// Screenshots ------------------------------------------------------------------------------------------
+
+TableBrowserService::ImageState TableBrowserService::RequestImage(const std::string& url, std::filesystem::path& outPath)
+{
+   outPath = TableKit::ImageCachePath(CacheFolderFromSettings(), url);
+   if (outPath.empty())
+      return ImageState::Failed;
+   bool start = false;
+   {
+      std::lock_guard lock(m_mutex);
+      if (m_imageFailed.contains(url))
+         return ImageState::Failed;
+      if (m_imageReady.contains(url))
+         return ImageState::Ready;
+      if (m_imageQueued.contains(url))
+         return ImageState::Loading;
+   }
+   std::error_code ec;
+   if (std::filesystem::is_regular_file(outPath, ec) && std::filesystem::file_size(outPath, ec) > 0)
+   {
+      std::lock_guard lock(m_mutex);
+      m_imageReady.insert(url);
+      return ImageState::Ready;
+   }
+   {
+      std::lock_guard lock(m_mutex);
+      m_imageQueued.insert(url);
+      m_imageQueue.emplace_back(url, outPath);
+      start = !m_imageThread.joinable();
+   }
+   if (start)
+      m_imageThread = std::thread([this]() { ImageWorker(); });
+   m_imageCv.notify_all();
+   return ImageState::Loading;
+}
+
+void TableBrowserService::ImageWorker()
+{
+   for (;;)
+   {
+      std::pair<std::string, std::filesystem::path> job;
+      {
+         std::unique_lock lock(m_mutex);
+         m_imageCv.wait(lock, [this]() { return m_imageStop || !m_imageQueue.empty(); });
+         if (m_imageStop)
+            return;
+         job = std::move(m_imageQueue.front());
+         m_imageQueue.pop_front();
+      }
+      std::string body, error;
+      const bool ok = HttpsGet(job.first, kMaxImageBytes, body, error) && !body.empty() && WriteWholeFile(job.second, body);
+      if (!ok)
+         PLOGD << "TableBrowser: screenshot unavailable (" << error << "): " << job.first;
+      std::lock_guard lock(m_mutex);
+      m_imageQueued.erase(job.first);
+      (ok ? m_imageReady : m_imageFailed).insert(job.first);
+      m_status.revision++;
    }
 }
 

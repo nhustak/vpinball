@@ -1287,6 +1287,12 @@
     <ClCompile Include="$(SolutionDir)/../../src/utils/TableImporter.cpp">
       <Filter>utils</Filter>
     </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../src/utils/TableKit.cpp">
+      <Filter>utils</Filter>
+    </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../src/utils/SevenZipReader.cpp">
+      <Filter>utils</Filter>
+    </ClCompile>
     <ClCompile Include="$(SolutionDir)/../../src/utils/TableBrowserService.cpp">
       <Filter>utils</Filter>
     </ClCompile>
@@ -1348,6 +1354,54 @@
       <Filter>third-party\imgui</Filter>
     </ClCompile>
     <ClCompile Include="$(SolutionDir)/../../third-party/include/miniz/miniz.c">
+      <Filter>third-party</Filter>
+    </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../third-party/include/lzma-sdk/7zArcIn.c">
+      <Filter>third-party</Filter>
+    </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../third-party/include/lzma-sdk/7zBuf.c">
+      <Filter>third-party</Filter>
+    </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../third-party/include/lzma-sdk/7zCrc.c">
+      <Filter>third-party</Filter>
+    </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../third-party/include/lzma-sdk/7zCrcOpt.c">
+      <Filter>third-party</Filter>
+    </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../third-party/include/lzma-sdk/7zDecPpmd.c">
+      <Filter>third-party</Filter>
+    </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../third-party/include/lzma-sdk/7zStream.c">
+      <Filter>third-party</Filter>
+    </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../third-party/include/lzma-sdk/Bcj2.c">
+      <Filter>third-party</Filter>
+    </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../third-party/include/lzma-sdk/Bra.c">
+      <Filter>third-party</Filter>
+    </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../third-party/include/lzma-sdk/Bra86.c">
+      <Filter>third-party</Filter>
+    </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../third-party/include/lzma-sdk/BraIA64.c">
+      <Filter>third-party</Filter>
+    </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../third-party/include/lzma-sdk/CpuArch.c">
+      <Filter>third-party</Filter>
+    </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../third-party/include/lzma-sdk/Delta.c">
+      <Filter>third-party</Filter>
+    </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../third-party/include/lzma-sdk/Lzma2Dec.c">
+      <Filter>third-party</Filter>
+    </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../third-party/include/lzma-sdk/LzmaDec.c">
+      <Filter>third-party</Filter>
+    </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../third-party/include/lzma-sdk/Ppmd7.c">
+      <Filter>third-party</Filter>
+    </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../third-party/include/lzma-sdk/Ppmd7Dec.c">
       <Filter>third-party</Filter>
     </ClCompile>
     <ClCompile Include="$(SolutionDir)/../../third-party/include/textedit/TextEditor.cpp">
@@ -2693,6 +2747,12 @@
     <ClInclude Include="$(SolutionDir)/../../src/utils/TableImporter.h">
       <Filter>utils</Filter>
     </ClInclude>
+    <ClInclude Include="$(SolutionDir)/../../src/utils/TableKit.h">
+      <Filter>utils</Filter>
+    </ClInclude>
+    <ClInclude Include="$(SolutionDir)/../../src/utils/SevenZipReader.h">
+      <Filter>utils</Filter>
+    </ClInclude>
     <ClInclude Include="$(SolutionDir)/../../src/utils/TableBrowserService.h">
       <Filter>utils</Filter>
     </ClInclude>
@@ -2742,6 +2802,57 @@
       <Filter>third-party</Filter>
     </ClInclude>
     <ClInclude Include="$(SolutionDir)/../../third-party/include/miniz/miniz.h">
+      <Filter>third-party</Filter>
+    </ClInclude>
+    <ClInclude Include="$(SolutionDir)/../../third-party/include/lzma-sdk/7z.h">
+      <Filter>third-party</Filter>
+    </ClInclude>
+    <ClInclude Include="$(SolutionDir)/../../third-party/include/lzma-sdk/7zBuf.h">
+      <Filter>third-party</Filter>
+    </ClInclude>
+    <ClInclude Include="$(SolutionDir)/../../third-party/include/lzma-sdk/7zCrc.h">
+      <Filter>third-party</Filter>
+    </ClInclude>
+    <ClInclude Include="$(SolutionDir)/../../third-party/include/lzma-sdk/7zTypes.h">
+      <Filter>third-party</Filter>
+    </ClInclude>
+    <ClInclude Include="$(SolutionDir)/../../third-party/include/lzma-sdk/7zVersion.h">
+      <Filter>third-party</Filter>
+    </ClInclude>
+    <ClInclude Include="$(SolutionDir)/../../third-party/include/lzma-sdk/7zWindows.h">
+      <Filter>third-party</Filter>
+    </ClInclude>
+    <ClInclude Include="$(SolutionDir)/../../third-party/include/lzma-sdk/Bcj2.h">
+      <Filter>third-party</Filter>
+    </ClInclude>
+    <ClInclude Include="$(SolutionDir)/../../third-party/include/lzma-sdk/Bra.h">
+      <Filter>third-party</Filter>
+    </ClInclude>
+    <ClInclude Include="$(SolutionDir)/../../third-party/include/lzma-sdk/Compiler.h">
+      <Filter>third-party</Filter>
+    </ClInclude>
+    <ClInclude Include="$(SolutionDir)/../../third-party/include/lzma-sdk/CpuArch.h">
+      <Filter>third-party</Filter>
+    </ClInclude>
+    <ClInclude Include="$(SolutionDir)/../../third-party/include/lzma-sdk/Delta.h">
+      <Filter>third-party</Filter>
+    </ClInclude>
+    <ClInclude Include="$(SolutionDir)/../../third-party/include/lzma-sdk/Lzma2Dec.h">
+      <Filter>third-party</Filter>
+    </ClInclude>
+    <ClInclude Include="$(SolutionDir)/../../third-party/include/lzma-sdk/LzmaDec.h">
+      <Filter>third-party</Filter>
+    </ClInclude>
+    <ClInclude Include="$(SolutionDir)/../../third-party/include/lzma-sdk/Ppmd.h">
+      <Filter>third-party</Filter>
+    </ClInclude>
+    <ClInclude Include="$(SolutionDir)/../../third-party/include/lzma-sdk/Ppmd7.h">
+      <Filter>third-party</Filter>
+    </ClInclude>
+    <ClInclude Include="$(SolutionDir)/../../third-party/include/lzma-sdk/Precomp.h">
+      <Filter>third-party</Filter>
+    </ClInclude>
+    <ClInclude Include="$(SolutionDir)/../../third-party/include/lzma-sdk/RotateDefs.h">
       <Filter>third-party</Filter>
     </ClInclude>
     <ClInclude Include="$(SolutionDir)/../../third-party/include/qoi/qoi.h">

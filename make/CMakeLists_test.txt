@@ -27,6 +27,7 @@ set(VPX_TEST_SOURCES
    tests/core/test-vpscatalog.cpp
    tests/core/test-tableimport.cpp
    tests/core/test-tablebrowser-integration.cpp
+   tests/core/test-tablekit.cpp
    tests/core/test-inputjump.cpp
    tests/core/test-layeredinipropertystore.cpp
    tests/core/test-pinundo.cpp

@@ -1734,6 +1734,9 @@ namespace
 // Mirror of PlungerSensor::GetHitVelocity's fire-situation gate after upstream eb2c5eb7: a release is only
 // considered when the position dropped 0.1 p.u. below the apex AND lost at least half of the measured pull.
 bool IsPlungerReleaseModel(float rawPosition, float releaseApexPu) { return !(rawPosition > releaseApexPu - 0.1f || rawPosition > 0.5f * releaseApexPu); }
+// Mirror of PlungerSensor::HasPriorForwardMotion after upstream d0527d39: the apex of the previous 100ms window being
+// clearly above the last 100ms apex means the plunger was already moving forward (a guided return, not a release).
+bool HasPriorForwardMotionModel(float rawPosition, float releaseApexPu, float previousApexPu) { return previousApexPu > releaseApexPu + 0.25f * (releaseApexPu - rawPosition); }
 }
 
 TEST_CASE("Upstream merge f75db2f4: position-only plunger release fix, cursor persistence, fork features kept")
@@ -1741,7 +1744,15 @@ TEST_CASE("Upstream merge f75db2f4: position-only plunger release fix, cursor pe
    SUBCASE("Plunger release needs half of the pull lost (eb2c5eb7), fork plunger code untouched")
    {
       const std::string plunger = ReadRepoFile("src/input/PlungerHandler.cpp");
-      CHECK(plunger.find("if (GetRawPosition() > releaseApexPu - 0.1f || GetRawPosition() > 0.5f * releaseApexPu)") != std::string::npos);
+      // Since upstream d0527d39 (merged in nh.22) the same gate lives in IsPositionHistoryRelease, written positively
+      CHECK(plunger.find("return GetRawPosition() <= releaseApexPu - 0.1f && GetRawPosition() <= 0.5f * releaseApexPu;") != std::string::npos);
+      CHECK(plunger.find("if (!IsPositionHistoryRelease() || HasPriorForwardMotion())") != std::string::npos);
+      CHECK(plunger.find("bool PlungerSensor::IsReleaseInProgress() const { return IsPositionHistoryRelease() && !HasPriorForwardMotion(); }") != std::string::npos);
+      // Guided return reaching the end of travel: already moving forward in the previous window, not a release
+      CHECK(HasPriorForwardMotionModel(0.1f, 0.5f, 0.9f));
+      // Free release from a held pull: the previous window apex is the same pull
+      CHECK_FALSE(HasPriorForwardMotionModel(0.1f, 0.9f, 0.9f));
+      CHECK_FALSE(HasPriorForwardMotionModel(0.1f, 0.9f, 0.95f));
       CHECK(CountOccurrences(plunger, "releaseApexPu - 0.1f") == 1);
       // Slow hand-guided return of a potentiometer plunger: 0.9 -> 0.75 crosses 0.1 p.u. but is not a release anymore
       CHECK_FALSE(IsPlungerReleaseModel(0.75f, 0.9f));

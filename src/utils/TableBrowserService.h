@@ -18,15 +18,18 @@
 #include "VpsCatalog.h"
 #include "TableImport.h"
 #include "TableImporter.h"
+#include "TableKit.h"
 
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -64,6 +67,8 @@ public:
    // Library ---------------------------------------------------------------------------------------
    void RequestLibraryScan();
    bool IsInLibrary(const Vps::Game& game) const;
+   // Installed .vpx of a catalog game (UTF-8 path), empty when not found in the library
+   std::string InstalledTablePath(const Vps::Game& game) const;
    size_t GetLibrarySize() const;
 
    // Picks / auto-import -------------------------------------------------------------------------
@@ -74,15 +79,17 @@ public:
       TableImport::ImportSettings import;
       bool operator==(const WatchConfig& o) const
       {
-         return enabled == o.enabled && downloadsFolder == o.downloadsFolder && import.tableRoot == o.import.tableRoot && import.romsFolder == o.import.romsFolder;
+         return enabled == o.enabled && downloadsFolder == o.downloadsFolder && import.tableRoot == o.import.tableRoot && import.romsFolder == o.import.romsFolder
+            && import.pupVideosFolder == o.import.pupVideosFolder;
       }
    };
    // Called by LiveUI every frame with the effective settings (cheap when unchanged)
    void Configure(const WatchConfig& config);
    WatchConfig GetConfig() const;
 
-   // Remembers the game a "Download" was clicked for, so its download is recognized and named
-   void AddPick(const Vps::Game& game);
+   // Remembers the game a "Download" was clicked for, so its download is recognized and named.
+   // primaryRom goes first in the pick's ROM names; installedTableFolder routes packs / backglass next to an installed table.
+   void AddPick(const Vps::Game& game, const std::string& primaryRom = std::string(), const std::string& installedTableFolder = std::string());
    std::vector<TableImport::Pick> GetPicks() const;
 
    struct Event
@@ -103,6 +110,41 @@ public:
    // True once after a successful import (LiveUI rescans the frontend library)
    bool ConsumeLibraryChanged();
 
+   // Get it ----------------------------------------------------------------------------------------
+   struct Kit
+   {
+      TableKit::Checklist list;
+      std::string tableFolder; // UTF-8, where the table is (or will be) installed
+      bool complete = false;
+      int64_t startedAtMs = 0;
+   };
+   // Builds and evaluates the checklist of game.tableFiles[tableIndex] (main thread: reads the settings and
+   // lists a few folders), tracks it until complete, registers the pick and returns the indices of the
+   // items whose page must be opened (missing required ones, plus missing optional ones when includeOptional)
+   struct KitStart
+   {
+      Kit kit;
+      std::vector<size_t> toOpen; // Indices into kit.list.items
+   };
+   KitStart StartKit(const Vps::Game& game, size_t tableIndex, bool includeOptional);
+   // Checklist of a table version evaluated against the disk (not tracked; cached for a few seconds)
+   TableKit::Checklist PreviewKit(const Vps::Game& game, size_t tableIndex);
+   std::optional<Kit> GetKit(const std::string& gameId) const;
+   std::vector<Kit> GetKits() const;
+   void DismissKit(const std::string& gameId);
+   // Main thread, every frame: re-evaluates the tracked kits after imports / library scans (throttled)
+   void UpdateKits();
+
+   // Screenshots ----------------------------------------------------------------------------------------
+   enum class ImageState
+   {
+      Loading,
+      Ready,
+      Failed
+   };
+   // Cached file of an image URL; queues its download when not cached yet (main thread)
+   ImageState RequestImage(const std::string& url, std::filesystem::path& outPath);
+
    // Effective folders -------------------------------------------------------------------------------
    static std::filesystem::path DefaultDownloadsFolder();
    static std::filesystem::path DefaultCacheFolder();
@@ -111,6 +153,8 @@ public:
    // Builds the config from the current application settings
    static WatchConfig ConfigFromSettings();
    static std::filesystem::path CacheFolderFromSettings();
+   // Configured PUP packs folder, empty when the per table 'pupvideos' folder is used
+   static std::filesystem::path PupVideosFolderFromSettings();
 
 private:
    TableBrowserService() = default;
@@ -119,6 +163,16 @@ private:
    void CatalogWorker(bool forceRefresh, std::filesystem::path cacheFolder);
    void LibraryWorker(const std::vector<std::filesystem::path>& roots, const std::filesystem::path& importRoot, const std::filesystem::path& cachePath);
    void WatchWorker();
+   void ImageWorker();
+   struct KitFolders
+   {
+      std::filesystem::path importRoot;
+      std::filesystem::path romsFolder; // Configured roms folder (empty: per table pinmame/roms)
+      std::filesystem::path pupVideosFolder;
+      std::vector<std::filesystem::path> extraRoms, extraAltSound, extraAltColor, extraPup; // Plugin folders
+   };
+   static KitFolders KitFoldersFromSettings();
+   static void EvaluateKit(Kit& kit, const std::string& installedTablePath, const KitFolders& folders, const std::set<std::string>& importedIds);
    void PushEvent(Event e);
    void SetStatus(CatalogState state, const std::string& message);
 
@@ -142,6 +196,20 @@ private:
    std::condition_variable m_watchCv;
    bool m_watchStop = false;
    uint64_t m_configGeneration = 0;
+
+   std::vector<Kit> m_kits;
+   std::vector<std::string> m_kitTablePaths; // Parallel to m_kits: installed .vpx (UTF-8) when known
+   std::set<std::string> m_importedIds;     // VPS file ids imported this session
+   bool m_kitsDirty = false;
+   std::map<std::string, std::pair<int64_t, TableKit::Checklist>> m_previews; // "<game>/<table>" -> (time, list)
+
+   std::thread m_imageThread;
+   std::condition_variable m_imageCv;
+   std::deque<std::pair<std::string, std::filesystem::path>> m_imageQueue; // url, cache file
+   std::set<std::string> m_imageQueued;
+   std::set<std::string> m_imageFailed;
+   std::set<std::string> m_imageReady;
+   bool m_imageStop = false;
 };
 
 }

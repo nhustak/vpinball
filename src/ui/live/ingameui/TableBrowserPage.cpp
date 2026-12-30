@@ -7,14 +7,18 @@
 
 #include "core/player.h"
 #include "core/SettingsService.h"
+#include "renderer/Sampler.h"
+#include "renderer/Texture.h"
 #include "ui/live/IconsLucide.h"
 #include "ui/live/LiveUI.h"
 #include "utils/TableBrowserService.h"
+#include "utils/TableKit.h"
 
 #include "imgui/imgui_internal.h"
 #include "imgui/imgui_stdlib.h"
 
 #include <algorithm>
+#include <filesystem>
 
 namespace VPX::InGameUI
 {
@@ -25,6 +29,32 @@ namespace
    constexpr ImU32 kTopBuilderColor = IM_COL32(255, 200, 90, 255);
    constexpr ImVec4 kErrorText { 0.94f, 0.46f, 0.41f, 1.f };
    constexpr ImVec4 kInfoText { 0.54f, 0.84f, 0.62f, 1.f };
+   constexpr ImVec4 kIncludedText { 0.55f, 0.75f, 0.95f, 1.f };
+   constexpr size_t kMaxScreenshots = 24; // Textures kept alive (older ones are released)
+
+   const char* StateIcon(VPX::TableKit::ItemState state)
+   {
+      switch (state)
+      {
+      case VPX::TableKit::ItemState::Installed: return ICON_LC_CIRCLE_DOT;
+      case VPX::TableKit::ItemState::Included: return ICON_LC_BOX;
+      case VPX::TableKit::ItemState::Manual: return ICON_LC_POINTER;
+      case VPX::TableKit::ItemState::Missing: return ICON_LC_CIRCLE;
+      }
+      return ICON_LC_CIRCLE;
+   }
+
+   const char* StateText(VPX::TableKit::ItemState state)
+   {
+      switch (state)
+      {
+      case VPX::TableKit::ItemState::Installed: return "installed";
+      case VPX::TableKit::ItemState::Included: return "included with the table";
+      case VPX::TableKit::ItemState::Manual: return "install manually";
+      case VPX::TableKit::ItemState::Missing: return "missing";
+      }
+      return "";
+   }
 
    void Badge(const char* text, ImU32 bg)
    {
@@ -97,6 +127,10 @@ void TableBrowserPage::Update(float elapsedS)
    }
    if (m_query != m_appliedQuery || m_vpxOnly != m_appliedVpxOnly || m_libraryOnlyHidden != m_appliedLibraryHidden)
       RefreshFilter();
+   // Release the screenshot textures not shown recently
+   m_frame++;
+   if (m_screenshots.size() > kMaxScreenshots)
+      std::erase_if(m_screenshots, [this](const auto& entry) { return entry.second.lastUsedFrame + 2 < m_frame; });
    InGameUIPage::Update(elapsedS);
 }
 
@@ -157,26 +191,26 @@ void TableBrowserPage::AdjustItem(float direction, bool isInitialPress)
    const bool enterPressed = ImGui::IsKeyDown(ImGuiKey_Enter) || ImGui::IsKeyDown(ImGuiKey_KeypadEnter);
    if (enterPressed || direction > 0.f)
    {
-      // Cabinet buttons: right flipper / activate downloads the best ranked version
+      // Cabinet buttons: right flipper / activate runs Get it on the version shown in the checklist (best ranked by default)
       const VPX::Vps::Game* game = GetSelectedGame();
       if (game == nullptr)
          return;
-      const auto ranked = VPX::Vps::RankTableFiles(*game, m_vpxOnly);
-      if (!ranked.empty())
-         DownloadTable(*game, game->tableFiles[ranked.front()]);
+      GetIt(*game, ChecklistTable(*game), false);
    }
    else if (direction < 0.f)
       MoveSelection(-10);
 }
 
-void TableBrowserPage::OpenResource(const VPX::Vps::Game& game, const std::string& url, const string& what)
+void TableBrowserPage::OpenResource(const VPX::Vps::Game& game, const std::string& url, const string& what, const std::string& primaryRom)
 {
    if (url.empty())
    {
       m_player->m_liveUI->PushNotification("No download link available for this entry"s, 3000, 0, false);
       return;
    }
-   VPX::TableBrowserService::GetInstance().AddPick(game);
+   auto& service = VPX::TableBrowserService::GetInstance();
+   const string installed = service.InstalledTablePath(game);
+   service.AddPick(game, primaryRom, installed.empty() ? string() : PathToUTF8(PathFromUTF8OrString(installed).parent_path()));
    SDL_OpenURL(url.c_str());
    const auto config = VPX::TableBrowserService::GetInstance().GetConfig();
    const string watch = config.enabled ? std::format(" - auto-import is watching {}", PathToUTF8(config.downloadsFolder)) : ""s;
@@ -184,6 +218,198 @@ void TableBrowserPage::OpenResource(const VPX::Vps::Game& game, const std::strin
 }
 
 void TableBrowserPage::DownloadTable(const VPX::Vps::Game& game, const VPX::Vps::FileEntry& file) { OpenResource(game, file.PrimaryUrl(), "the table page"s); }
+
+size_t TableBrowserPage::ChecklistTable(const VPX::Vps::Game& game) const
+{
+   // A tracked Get it, else the version picked in the list, else the best ranked one
+   std::string wanted;
+   if (const auto kit = VPX::TableBrowserService::GetInstance().GetKit(game.id))
+      wanted = kit->list.tableFileId;
+   else if (m_checklistGameId == game.id)
+      wanted = m_checklistTableId;
+   if (!wanted.empty())
+      for (size_t i = 0; i < game.tableFiles.size(); i++)
+         if (game.tableFiles[i].id == wanted)
+            return i;
+   const auto ranked = VPX::Vps::RankTableFiles(game, m_vpxOnly);
+   return ranked.empty() ? VPX::TableKit::kNone : ranked.front();
+}
+
+void TableBrowserPage::GetIt(const VPX::Vps::Game& game, size_t tableIndex, bool includeOptional)
+{
+   if (tableIndex >= game.tableFiles.size())
+   {
+      m_player->m_liveUI->PushNotification(std::format("No table to get for {}", game.name), 3000, 0, false);
+      return;
+   }
+   auto& service = VPX::TableBrowserService::GetInstance();
+   const auto start = service.StartKit(game, tableIndex, includeOptional);
+   const auto& list = start.kit.list;
+   string opened;
+   for (const size_t i : start.toOpen)
+   {
+      SDL_OpenURL(list.items[i].url.c_str());
+      opened += (opened.empty() ? "" : ", ") + list.items[i].label;
+   }
+   string message;
+   if (!start.toOpen.empty())
+   {
+      const auto config = service.GetConfig();
+      message = std::format("Get it - {}: opened {} in your browser{}", game.name, opened, config.enabled ? ", downloads are imported automatically" : " (auto-import is off)");
+   }
+   else if (start.kit.complete)
+      message = std::format("Everything {} needs is already installed", game.name);
+   else
+      message = std::format("{}: {} (no download link, see the checklist)", game.name, VPX::TableKit::MissingSummary(list));
+   m_player->m_liveUI->PushNotification(message, 7000, 0, true);
+}
+
+std::shared_ptr<Sampler> TableBrowserPage::GetScreenshot(const std::string& url, bool& failed)
+{
+   Screenshot& slot = m_screenshots[url];
+   slot.lastUsedFrame = m_frame;
+   failed = slot.failed;
+   if (slot.sampler || slot.failed)
+      return slot.sampler;
+   std::filesystem::path path;
+   switch (VPX::TableBrowserService::GetInstance().RequestImage(url, path))
+   {
+   case VPX::TableBrowserService::ImageState::Loading: return nullptr;
+   case VPX::TableBrowserService::ImageState::Failed: slot.failed = failed = true; return nullptr;
+   case VPX::TableBrowserService::ImageState::Ready: break;
+   }
+   std::shared_ptr<const BaseTexture> tex;
+   if (m_player != nullptr && m_player->m_renderer != nullptr)
+      tex = BaseTexture::CreateFromFile(path, 768);
+   if (tex == nullptr)
+   {
+      // Unreadable / corrupt cached image: dropped so a later visit downloads it again
+      std::error_code ec;
+      std::filesystem::remove(path, ec);
+      slot.failed = failed = true;
+      return nullptr;
+   }
+   slot.sampler = std::make_shared<Sampler>(m_player->m_renderer->m_renderDevice, "TableBrowserScreenshot"s, tex, false);
+   return slot.sampler;
+}
+
+void TableBrowserPage::RenderScreenshots(const VPX::Vps::Game& game, size_t tableIndex, float dpi)
+{
+   if (!g_settingsService.GetActiveSettings().GetTableBrowser_ShowScreenshots())
+      return;
+   const std::vector<std::string> urls = VPX::TableKit::GameImageUrls(game, tableIndex);
+   if (urls.empty())
+   {
+      ImGui::TextDisabled(ICON_LC_IMAGE " No screenshot on VPS");
+      return;
+   }
+   const float height = 120.f * dpi;
+   const float maxW = ImGui::GetContentRegionAvail().x;
+   float usedW = 0.f;
+   int shown = 0, failedCount = 0;
+   for (const std::string& url : urls)
+   {
+      bool failed = false;
+      const std::shared_ptr<Sampler> sampler = GetScreenshot(url, failed);
+      if (failed)
+      {
+         failedCount++;
+         continue;
+      }
+      float w = height * 0.75f;
+      if (sampler && sampler->GetHeight() > 0)
+         w = height * static_cast<float>(sampler->GetWidth()) / static_cast<float>(sampler->GetHeight());
+      w = std::min(w, std::max(maxW - usedW, 40.f * dpi));
+      if (shown > 0)
+      {
+         if (usedW + w > maxW)
+            break;
+         ImGui::SameLine();
+      }
+      if (sampler)
+      {
+         ImGui::Image(sampler, ImVec2(w, height));
+         if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
+            ImGui::SetTooltip("%s", url.c_str());
+      }
+      else
+      {
+         // Placeholder while downloading
+         const ImVec2 pos = ImGui::GetCursorScreenPos();
+         ImDrawList* dl = ImGui::GetWindowDrawList();
+         dl->AddRect(pos, ImVec2(pos.x + w, pos.y + height), IM_COL32(128, 128, 128, 160), 4.f);
+         dl->AddText(ImVec2(pos.x + 6.f * dpi, pos.y + height * 0.5f - ImGui::GetTextLineHeight() * 0.5f), IM_COL32(160, 160, 160, 255), ICON_LC_IMAGE " Loading...");
+         ImGui::Dummy(ImVec2(w, height));
+      }
+      usedW += w + ImGui::GetStyle().ItemSpacing.x;
+      shown++;
+   }
+   if (shown == 0 && failedCount > 0)
+      ImGui::TextDisabled(ICON_LC_IMAGE " Screenshots unavailable (offline?)");
+}
+
+void TableBrowserPage::RenderChecklist(const VPX::Vps::Game& game, size_t tableIndex)
+{
+   if (tableIndex >= game.tableFiles.size())
+      return;
+   auto& service = VPX::TableBrowserService::GetInstance();
+   const auto kit = service.GetKit(game.id);
+   const bool tracked = kit.has_value() && kit->list.tableFileId == game.tableFiles[tableIndex].id;
+   const VPX::TableKit::Checklist list = service.PreviewKit(game, tableIndex);
+   const bool complete = VPX::TableKit::IsComplete(list);
+
+   ImGui::Text("What this table needs%s", tracked ? "  (tracking downloads)" : "");
+   ImGui::TextDisabled("%s - %s", game.tableFiles[tableIndex].AuthorsLabel(3).c_str(), game.tableFiles[tableIndex].version.empty() ? "no version" : ("v" + game.tableFiles[tableIndex].version).c_str());
+   if (complete)
+      ImGui::TextColored(kInfoText, ICON_LC_CIRCLE_DOT " Everything needed is installed");
+   else
+      ImGui::TextColored(kErrorText, ICON_LC_TRIANGLE_ALERT " %s", VPX::TableKit::MissingSummary(list).c_str());
+
+   if (ImGui::Button(ICON_LC_DOWNLOAD " Get it"))
+      GetIt(game, tableIndex, false);
+   if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
+      ImGui::SetTooltip("Open the download page of every missing required piece and track them until the table is complete");
+   ImGui::SameLine();
+   const bool optionalMissing = !VPX::TableKit::ItemsToOpen(list, true).empty() && VPX::TableKit::ItemsToOpen(list, true).size() > VPX::TableKit::ItemsToOpen(list, false).size();
+   ImGui::BeginDisabled(!optionalMissing);
+   if (ImGui::Button(ICON_LC_PLUS " Get it + extras"))
+      GetIt(game, tableIndex, true);
+   ImGui::EndDisabled();
+   if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal | ImGuiHoveredFlags_AllowWhenDisabled))
+      ImGui::SetTooltip("Also open the missing optional packs (PUP pack, alt sound, alt color)");
+   if (kit.has_value())
+   {
+      ImGui::SameLine();
+      if (ImGui::Button(ICON_LC_X " Stop tracking"))
+         service.DismissKit(game.id);
+   }
+
+   for (size_t i = 0; i < list.items.size(); i++)
+   {
+      const VPX::TableKit::ChecklistItem& item = list.items[i];
+      ImGui::PushID(3000000 + static_cast<int>(i));
+      const ImVec4 color = item.state == VPX::TableKit::ItemState::Installed ? kInfoText
+         : item.state == VPX::TableKit::ItemState::Included                  ? kIncludedText
+         : item.state == VPX::TableKit::ItemState::Missing && item.required  ? kErrorText
+                                                                              : ImGui::GetStyle().Colors[ImGuiCol_TextDisabled];
+      ImGui::TextColored(color, "%s", StateIcon(item.state));
+      ImGui::SameLine();
+      ImGui::TextUnformatted(item.label.c_str());
+      ImGui::SameLine();
+      ImGui::TextDisabled("%s - %s", item.required ? "required" : "optional", StateText(item.state));
+      if (!item.url.empty() && item.state != VPX::TableKit::ItemState::Installed)
+      {
+         ImGui::SameLine();
+         if (ImGui::SmallButton(ICON_LC_EXTERNAL_LINK " Open"))
+            OpenResource(game, item.url, item.label, list.romName);
+         if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
+            ImGui::SetTooltip("%s", item.url.c_str());
+      }
+      if (!item.detail.empty() || item.alternatives > 0)
+         ImGui::TextDisabled("      %s%s", item.detail.c_str(), item.alternatives > 0 ? std::format("  (+{} other on VPS)", item.alternatives).c_str() : "");
+      ImGui::PopID();
+   }
+}
 
 void TableBrowserPage::CollectPanes(vector<InGameUIPane>& panes)
 {
@@ -308,6 +534,10 @@ void TableBrowserPage::RenderGameDetails(const VPX::Vps::Game& game, float dpi)
       ImGui::TextDisabled("%s%s%s", game.type.c_str(), (!game.type.empty() && !game.theme.empty()) ? " - " : "", JoinFeatures(game.theme).c_str());
    if (ImGui::SmallButton(ICON_LC_GLOBE " Open on VPS"))
       SDL_OpenURL((string(VPX::Vps::kWebsiteUrl) + "game/" + game.id + "/").c_str());
+   const size_t checklistTable = ChecklistTable(game);
+   RenderScreenshots(game, checklistTable, dpi);
+   ImGui::Separator();
+   RenderChecklist(game, checklistTable);
    ImGui::Separator();
 
    const auto ranked = VPX::Vps::RankTableFiles(game, m_vpxOnly);
@@ -318,10 +548,31 @@ void TableBrowserPage::RenderGameDetails(const VPX::Vps::Game& game, float dpi)
    {
       const VPX::Vps::FileEntry& f = game.tableFiles[ranked[r]];
       ImGui::PushID(static_cast<int>(ranked[r]));
-      if (ImGui::Button(ICON_LC_DOWNLOAD " Download"))
+      ImGui::BeginGroup();
+      if (ImGui::Button(ICON_LC_DOWNLOAD " Get it"))
+      {
+         m_checklistGameId = game.id;
+         m_checklistTableId = f.id;
+         GetIt(game, ranked[r], false);
+      }
+      if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
+         ImGui::SetTooltip("Open the pages of the table and everything it is missing (ROM, backglass, ...)");
+      const bool shown = ranked[r] == checklistTable;
+      ImGui::BeginDisabled(shown);
+      if (ImGui::SmallButton(shown ? ICON_LC_SEARCH " Shown" : ICON_LC_SEARCH " Check"))
+      {
+         m_checklistGameId = game.id;
+         m_checklistTableId = f.id;
+      }
+      ImGui::EndDisabled();
+      if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal | ImGuiHoveredFlags_AllowWhenDisabled))
+         ImGui::SetTooltip("Show what this version needs in the checklist above");
+      ImGui::SameLine();
+      if (ImGui::SmallButton(ICON_LC_EXTERNAL_LINK " Page"))
          DownloadTable(game, f);
       if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
          ImGui::SetTooltip("%s", f.PrimaryUrl().empty() ? "No link" : f.PrimaryUrl().c_str());
+      ImGui::EndGroup();
       ImGui::SameLine();
       ImGui::BeginGroup();
       const char* tier = TierLabel(VPX::Vps::BuilderTier(f.authors));
@@ -386,11 +637,11 @@ void TableBrowserPage::RenderGameDetails(const VPX::Vps::Game& game, float dpi)
          if (ImGui::SmallButton(ICON_LC_EXTERNAL_LINK " ROM"))
             OpenResource(game, f.PrimaryUrl(), "the ROM page"s);
          ImGui::SameLine();
-         ImGui::TextUnformatted(std::format("{}{}", f.name.empty() ? "ROM"s : f.name, f.version.empty() ? ""s : "  v" + f.version).c_str());
+         const string rom = f.RomSetName();
+         ImGui::TextUnformatted(std::format("{}{}", rom.empty() ? (f.name.empty() ? "ROM"s : f.name) : rom, f.comment.empty() ? ""s : "  " + f.comment).c_str());
          ImGui::PopID();
       }
    }
-   (void)dpi;
 }
 
 // Settings page ----------------------------------------------------------------------------------------
@@ -427,6 +678,19 @@ void TableBrowserSettingsPage::BuildPage()
       [this](const string&, const string& v) { g_settingsService.GetActiveSettings().SetTableBrowser_RomsFolder(v, false); }));
    AddItem(std::make_unique<InGameUIItem>(InGameUIItem::LabelType::Info,
       effective.import.romsFolder.empty() ? "ROMs go to: <table folder>\\pinmame\\roms (VPX layout)"s : std::format("ROMs go to: {}", PathToUTF8(effective.import.romsFolder))));
+   AddItem(std::make_unique<InGameUIItem>(InGameUIItem::LabelType::Info, "Alt sound / alt color packs go next to the roms folder: pinmame\\altsound\\<rom> and pinmame\\altcolor\\<rom>"s));
+
+   AddItem(std::make_unique<InGameUIItem>( //
+      Settings::m_propTableBrowser_PupVideosFolder, //
+      [this]() { return g_settingsService.GetActiveSettings().GetTableBrowser_PupVideosFolder(); }, //
+      [this](const string&, const string& v) { g_settingsService.GetActiveSettings().SetTableBrowser_PupVideosFolder(v, false); }));
+   AddItem(std::make_unique<InGameUIItem>(InGameUIItem::LabelType::Info,
+      effective.import.pupVideosFolder.empty() ? "PUP packs go to: <table folder>\\pupvideos\\<pack> (VPX layout)"s : std::format("PUP packs go to: {}\\<pack>", PathToUTF8(effective.import.pupVideosFolder))));
+
+   AddItem(std::make_unique<InGameUIItem>( //
+      Settings::m_propTableBrowser_ShowScreenshots, //
+      [this]() { return g_settingsService.GetActiveSettings().GetTableBrowser_ShowScreenshots(); }, //
+      [this](bool v) { g_settingsService.GetActiveSettings().SetTableBrowser_ShowScreenshots(v, false); }));
 
    AddItem(std::make_unique<InGameUIItem>( //
       Settings::m_propTableBrowser_CachePath, //
@@ -435,7 +699,7 @@ void TableBrowserSettingsPage::BuildPage()
    AddItem(std::make_unique<InGameUIItem>(InGameUIItem::LabelType::Info, std::format("Catalog cache: {}", PathToUTF8(VPX::TableBrowserService::CacheFolderFromSettings()))));
 
    AddItem(std::make_unique<InGameUIItem>(InGameUIItem::LabelType::Info,
-      "Leave a folder empty to use its default. Supported downloads: .zip archives, .vpx and .directb2s files (.rar / .7z need manual extraction for now)."s));
+      "Leave a folder empty to use its default. Supported downloads: .zip and .7z archives, .vpx and .directb2s files. .rar archives must be unpacked manually."s));
 }
 
 }
