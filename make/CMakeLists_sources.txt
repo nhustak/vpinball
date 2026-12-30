@@ -629,6 +629,12 @@ set(VPX_SOURCES
    src/utils/TableKit.h
    src/utils/SevenZipReader.cpp
    src/utils/SevenZipReader.h
+   src/utils/RarArchive.cpp
+   src/utils/RarArchive.h
+   src/utils/SevenZipTool.cpp
+   src/utils/SevenZipTool.h
+   src/utils/FrontendButtonActions.cpp
+   src/utils/FrontendButtonActions.h
    src/utils/TableBrowserService.cpp
    src/utils/TableBrowserService.h
    src/utils/PackInventory.cpp
@@ -675,6 +681,26 @@ set(VPX_SOURCES
    third-party/include/tinyxml2/tinyxml2.h
    third-party/include/miniz/miniz.c
    third-party/include/miniz/miniz.h
+   third-party/include/libarchive/archive_acl.c
+   third-party/include/libarchive/archive_blake2s_ref.c
+   third-party/include/libarchive/archive_blake2sp_ref.c
+   third-party/include/libarchive/archive_check_magic.c
+   third-party/include/libarchive/archive_crc32.c
+   third-party/include/libarchive/archive_entry.c
+   third-party/include/libarchive/archive_entry_sparse.c
+   third-party/include/libarchive/archive_entry_xattr.c
+   third-party/include/libarchive/archive_options.c
+   third-party/include/libarchive/archive_ppmd7.c
+   third-party/include/libarchive/archive_random.c
+   third-party/include/libarchive/archive_read.c
+   third-party/include/libarchive/archive_read_support_format_rar.c
+   third-party/include/libarchive/archive_read_support_format_rar5.c
+   third-party/include/libarchive/archive_string.c
+   third-party/include/libarchive/archive_string_sprintf.c
+   third-party/include/libarchive/archive_time.c
+   third-party/include/libarchive/archive_util.c
+   third-party/include/libarchive/archive_virtual.c
+   third-party/include/libarchive/archive_windows.c
    third-party/include/lzma-sdk/7zArcIn.c
    third-party/include/lzma-sdk/7zBuf.c
    third-party/include/lzma-sdk/7zCrc.c
@@ -1113,6 +1139,29 @@ set_source_files_properties(
    src/utils/TableImporter.cpp
    src/utils/TableKit.cpp
    src/utils/SevenZipReader.cpp
+   src/utils/RarArchive.cpp
+   src/utils/SevenZipTool.cpp
+   src/utils/FrontendButtonActions.cpp
+   third-party/include/libarchive/archive_acl.c
+   third-party/include/libarchive/archive_blake2s_ref.c
+   third-party/include/libarchive/archive_blake2sp_ref.c
+   third-party/include/libarchive/archive_check_magic.c
+   third-party/include/libarchive/archive_crc32.c
+   third-party/include/libarchive/archive_entry.c
+   third-party/include/libarchive/archive_entry_sparse.c
+   third-party/include/libarchive/archive_entry_xattr.c
+   third-party/include/libarchive/archive_options.c
+   third-party/include/libarchive/archive_ppmd7.c
+   third-party/include/libarchive/archive_random.c
+   third-party/include/libarchive/archive_read.c
+   third-party/include/libarchive/archive_read_support_format_rar.c
+   third-party/include/libarchive/archive_read_support_format_rar5.c
+   third-party/include/libarchive/archive_string.c
+   third-party/include/libarchive/archive_string_sprintf.c
+   third-party/include/libarchive/archive_time.c
+   third-party/include/libarchive/archive_util.c
+   third-party/include/libarchive/archive_virtual.c
+   third-party/include/libarchive/archive_windows.c
    third-party/include/lzma-sdk/7zArcIn.c
    third-party/include/lzma-sdk/7zBuf.c
    third-party/include/lzma-sdk/7zCrc.c
@@ -1151,4 +1200,29 @@ set_source_files_properties(
    third-party/include/lzma-sdk/Ppmd7.c
    third-party/include/lzma-sdk/Ppmd7Dec.c
    PROPERTIES LANGUAGE CXX
+)
+
+# libarchive RAR / RAR5 reader subset (BSD-2-Clause), compiled as C with its hand-written config.h
+set_source_files_properties(
+   third-party/include/libarchive/archive_acl.c
+   third-party/include/libarchive/archive_blake2s_ref.c
+   third-party/include/libarchive/archive_blake2sp_ref.c
+   third-party/include/libarchive/archive_check_magic.c
+   third-party/include/libarchive/archive_crc32.c
+   third-party/include/libarchive/archive_entry.c
+   third-party/include/libarchive/archive_entry_sparse.c
+   third-party/include/libarchive/archive_entry_xattr.c
+   third-party/include/libarchive/archive_options.c
+   third-party/include/libarchive/archive_ppmd7.c
+   third-party/include/libarchive/archive_random.c
+   third-party/include/libarchive/archive_read.c
+   third-party/include/libarchive/archive_read_support_format_rar.c
+   third-party/include/libarchive/archive_read_support_format_rar5.c
+   third-party/include/libarchive/archive_string.c
+   third-party/include/libarchive/archive_string_sprintf.c
+   third-party/include/libarchive/archive_time.c
+   third-party/include/libarchive/archive_util.c
+   third-party/include/libarchive/archive_virtual.c
+   third-party/include/libarchive/archive_windows.c
+   PROPERTIES COMPILE_DEFINITIONS "HAVE_CONFIG_H;_CRT_SECURE_NO_WARNINGS;_CRT_NONSTDC_NO_DEPRECATE"
 )

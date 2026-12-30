@@ -1381,6 +1381,20 @@ void InputManager::CreateInputActions()
             }
          }))->GetActionId();
 
+   // Opens the in-game UI straight on the Table Browser (VPS), during play and on the frontend. F8 is free in the default
+   // mappings (F10 stereo, F11 perf. overlay, F12 in-game UI, F1-F6 VPinMAME/VPMKeys.vbs) and mappable to a cabinet button.
+   m_openTableBrowserActionId = AddAction(
+      std::make_unique<InputAction>(this, "OpenTableBrowser"s, "Open Table Browser"s, keyMapping(SDL_SCANCODE_F8),
+         [this](const InputAction&, bool, bool isPressed)
+         {
+            if (!isPressed || m_buttonCaptureState != 0 || m_player->m_playMode == Player::PlayMode::CaptureAttract)
+               return;
+            if (!m_player->m_liveUI->IsOpened() && !m_player->m_liveUI->IsInGameUISessionActive())
+               m_player->m_liveUI->OpenInGameUI("tables/browser"s);
+            else if (m_player->m_liveUI->IsInGameUIOpened() && !m_player->m_liveUI->m_inGameUI.IsOpened("tables/browser"s) && !m_suppressCurrentButtonEventUINav)
+               m_player->m_liveUI->m_inGameUI.NavigateTo("tables/browser"s);
+         }))->GetActionId();
+
    auto volumeDown = AddAction(std::make_unique<InputAction>(this, "VolumeDown"s, "Volume Down"s, keyMapping(SDL_SCANCODE_MINUS),
       [this](const InputAction&, bool, bool isPressed)
       {

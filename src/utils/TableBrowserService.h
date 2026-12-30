@@ -80,7 +80,7 @@ public:
       bool operator==(const WatchConfig& o) const
       {
          return enabled == o.enabled && downloadsFolder == o.downloadsFolder && import.tableRoot == o.import.tableRoot && import.romsFolder == o.import.romsFolder
-            && import.pupVideosFolder == o.import.pupVideosFolder;
+            && import.pupVideosFolder == o.import.pupVideosFolder && import.sevenZipExe == o.import.sevenZipExe;
       }
    };
    // Called by LiveUI every frame with the effective settings (cheap when unchanged)
@@ -109,6 +109,12 @@ public:
    std::vector<Event> GetRecentEvents() const; // Last few results, for the browser page
    // True once after a successful import (LiveUI rescans the frontend library)
    bool ConsumeLibraryChanged();
+   // A picked .rar download needed 7-Zip and none was found: the browser shows "Install 7-Zip to unpack .rar files"
+   // with a button opening the 7-Zip website. Cleared when 7-Zip is found or the hint is dismissed.
+   bool NeedsSevenZip() const;
+   void DismissSevenZipHint();
+   // 7-Zip used for .rar downloads: the "7-Zip Path" setting, else an installed 7-Zip (cached, re-checked every few seconds)
+   static std::filesystem::path SevenZipFromSettings();
 
    // Get it ----------------------------------------------------------------------------------------
    struct Kit
@@ -191,6 +197,7 @@ private:
    std::deque<Event> m_events;
    std::deque<Event> m_recent;
    bool m_libraryChanged = false;
+   bool m_needsSevenZip = false;
 
    std::thread m_watchThread;
    std::condition_variable m_watchCv;

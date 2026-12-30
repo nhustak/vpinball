@@ -86,6 +86,12 @@
     <ClCompile Include="../../tests/core/test-tablekit.cpp">
       <Filter>core</Filter>
     </ClCompile>
+    <ClCompile Include="../../tests/core/test-rararchive.cpp">
+      <Filter>core</Filter>
+    </ClCompile>
+    <ClCompile Include="../../tests/core/test-frontendbuttons.cpp">
+      <Filter>core</Filter>
+    </ClCompile>
     <ClCompile Include="../../tests/core/test-layeredinipropertystore.cpp">
       <Filter>core</Filter>
     </ClCompile>

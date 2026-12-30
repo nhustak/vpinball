@@ -4,7 +4,9 @@
 
 #include "TableImporter.h"
 
+#include "RarArchive.h"
 #include "SevenZipReader.h"
+#include "SevenZipTool.h"
 
 #include "miniz/miniz.h"
 
@@ -12,7 +14,9 @@
 #include <cctype>
 #include <cstring>
 #include <fstream>
+#include <cstdio>
 #include <memory>
+#include <random>
 #include <system_error>
 
 namespace VPX::TableImport
@@ -227,7 +231,7 @@ namespace
          r.message += ", " + std::to_string(identical) + " already present";
    }
 
-   // Uniform view over .zip (miniz) and .7z (LZMA SDK) archives
+   // Uniform view over .zip (miniz), .7z (LZMA SDK), .rar (libarchive) archives and 7-Zip output folders
    struct ArchiveEntry
    {
       std::string raw; // Entry name as stored
@@ -327,8 +331,159 @@ namespace
       std::vector<size_t> m_index;
    };
 
+   class RarArchiveReader final : public Archive
+   {
+   public:
+      explicit RarArchiveReader(uint64_t maxEntryBytes)
+         : m_reader(maxEntryBytes)
+      {
+      }
+
+      bool Open(const fs::path& path, std::string& error)
+      {
+         if (!m_reader.Open(path, error))
+            return false;
+         const auto& entries = m_reader.GetEntries();
+         for (size_t i = 0; i < entries.size(); i++)
+         {
+            if (entries[i].isDirectory)
+               continue;
+            ArchiveEntry e;
+            e.raw = entries[i].path;
+            e.size = entries[i].size;
+            if (entries[i].encrypted)
+               e.unsupported = "password protected";
+            m_entries.push_back(std::move(e));
+            m_index.push_back(i);
+         }
+         return true;
+      }
+
+      Rar::Error LastError() const { return m_reader.GetLastError(); }
+
+      bool Extract(size_t index, std::ofstream& out, std::string& error) override
+      {
+         return m_reader.Extract(m_index[index],
+            [&out](const void* data, size_t size)
+            {
+               out.write(static_cast<const char*>(data), static_cast<std::streamsize>(size));
+               return out.good();
+            },
+            error);
+      }
+
+   private:
+      Rar::Reader m_reader;
+      std::vector<size_t> m_index;
+   };
+
+   // Files unpacked by 7-Zip into a temporary folder, validated like archive entries (relative paths
+   // through SanitizeEntryPath, links and special files refused)
+   class FolderArchiveReader final : public Archive
+   {
+   public:
+      bool Open(const fs::path& root, std::string& error)
+      {
+         std::error_code ec;
+         fs::recursive_directory_iterator it(root, fs::directory_options::none, ec);
+         if (ec)
+         {
+            error = "Cannot read the unpacked files";
+            return false;
+         }
+         for (const fs::recursive_directory_iterator end; it != end; it.increment(ec))
+         {
+            if (ec)
+            {
+               error = "Cannot read the unpacked files";
+               return false;
+            }
+            std::error_code ec2;
+            const fs::file_status st = it->symlink_status(ec2);
+            if (fs::is_directory(st))
+               continue;
+            ArchiveEntry e;
+            const std::u8string rel = it->path().lexically_relative(root).generic_u8string();
+            e.raw.assign(rel.begin(), rel.end());
+            if (fs::is_symlink(st) || !fs::is_regular_file(st))
+               e.unsupported = "link or special file (not imported)";
+            else
+               e.size = fs::file_size(it->path(), ec2);
+            m_entries.push_back(std::move(e));
+            m_paths.push_back(it->path());
+         }
+         return true;
+      }
+
+      bool Extract(size_t index, std::ofstream& out, std::string& error) override
+      {
+         std::ifstream in(m_paths[index], std::ios::binary);
+         if (!in)
+         {
+            error = "Cannot read " + m_entries[index].raw;
+            return false;
+         }
+         std::vector<char> buffer(256 * 1024);
+         while (in)
+         {
+            in.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+            const std::streamsize n = in.gcount();
+            if (n > 0 && !out.write(buffer.data(), n))
+            {
+               error = "Write failed for " + m_entries[index].raw;
+               return false;
+            }
+         }
+         return true;
+      }
+
+   private:
+      std::vector<fs::path> m_paths;
+   };
+
+   // Temporary folder removed with everything in it when the import ends
+   class TempFolder final
+   {
+   public:
+      TempFolder()
+      {
+         std::error_code ec;
+         fs::path base = fs::temp_directory_path(ec);
+         if (ec || base.empty())
+            base = fs::current_path(ec);
+         std::random_device rd;
+         for (int attempt = 0; attempt < 16 && m_path.empty(); attempt++)
+         {
+            char name[32];
+            std::snprintf(name, sizeof(name), "vpx-unpack-%08x", static_cast<unsigned int>(rd()));
+            const fs::path p = base / name;
+            if (fs::create_directory(p, ec) && !ec)
+               m_path = p;
+         }
+      }
+      ~TempFolder()
+      {
+         std::error_code ec;
+         if (!m_path.empty())
+            fs::remove_all(m_path, ec);
+      }
+      TempFolder(const TempFolder&) = delete;
+      TempFolder& operator=(const TempFolder&) = delete;
+      const fs::path& Path() const { return m_path; }
+
+   private:
+      fs::path m_path;
+   };
+
    std::unique_ptr<Archive> OpenArchive(const fs::path& path, DownloadKind kind, std::string& error)
    {
+      if (kind == DownloadKind::RarArchive)
+      {
+         auto a = std::make_unique<RarArchiveReader>(Rar::Reader::kDefaultMaxEntryBytes);
+         if (!a->Open(path, error))
+            return nullptr;
+         return a;
+      }
       if (kind == DownloadKind::SevenZipArchive)
       {
          auto a = std::make_unique<SevenZipArchiveReader>();
@@ -426,7 +581,9 @@ bool ListZipEntries(const fs::path& zipPath, std::vector<std::string>& outEntrie
 bool ListArchiveEntries(const fs::path& archivePath, std::vector<std::string>& outEntries, std::string& outError)
 {
    outEntries.clear();
-   const DownloadKind kind = ClassifyDownload(PathToUtf8(archivePath.filename())) == DownloadKind::SevenZipArchive || SevenZip::HasSignature(archivePath) ? DownloadKind::SevenZipArchive : DownloadKind::ZipArchive;
+   const DownloadKind kind = ClassifyDownload(PathToUtf8(archivePath.filename())) == DownloadKind::SevenZipArchive || SevenZip::HasSignature(archivePath) ? DownloadKind::SevenZipArchive
+      : ClassifyDownload(PathToUtf8(archivePath.filename())) == DownloadKind::RarArchive || Rar::HasSignature(archivePath)                       ? DownloadKind::RarArchive
+                                                                                                                                                 : DownloadKind::ZipArchive;
    const std::unique_ptr<Archive> archive = OpenArchive(archivePath, kind, outError);
    if (!archive)
       return false;
@@ -446,15 +603,6 @@ ImportResult ImportDownload(const fs::path& downloadPath, const ImportSettings& 
    if (kind == DownloadKind::Partial || kind == DownloadKind::Other)
    {
       r.status = ImportStatus::Ignored;
-      return r;
-   }
-   if (kind == DownloadKind::UnsupportedArchive)
-   {
-      if (pick.has_value())
-      {
-         r.status = ImportStatus::Unsupported;
-         r.message = fileName + ": .rar archives can't be unpacked automatically - unpack it manually into your table folder (ROM zips into pinmame/roms)";
-      }
       return r;
    }
    if (settings.tableRoot.empty())
@@ -530,9 +678,75 @@ ImportResult ImportDownload(const fs::path& downloadPath, const ImportSettings& 
       return r;
    }
 
-   // Archives (.zip / .7z)
+   // Archives (.zip / .7z / .rar)
    std::string error;
-   const std::unique_ptr<Archive> archive = OpenArchive(downloadPath, kind, error);
+   std::unique_ptr<TempFolder> unpacked; // 7-Zip output (declared before the archive reading it)
+   std::unique_ptr<Archive> archive;
+   if (kind == DownloadKind::RarArchive)
+   {
+      auto rar = std::make_unique<RarArchiveReader>(settings.maxEntryBytes);
+      if (rar->Open(downloadPath, error))
+         archive = std::move(rar);
+      else
+      {
+         // Only downloads made from the browser are explained / handed to 7-Zip
+         const bool picked = pick.has_value() || (nowMs != 0 && MostRecentPick(picks, nowMs, kPackPickMaxAgeMs).has_value());
+         if (!picked)
+         {
+            r.status = ImportStatus::Ignored;
+            return r;
+         }
+         const Rar::Error why = rar->LastError();
+         if (why == Rar::Error::Encrypted)
+         {
+            r.status = ImportStatus::Unsupported;
+            r.message = fileName + ": password protected archive - unpack it manually into your table folder";
+            return r;
+         }
+         if (settings.sevenZipExe.empty())
+         {
+            if (why == Rar::Error::Unsupported)
+            {
+               r.status = ImportStatus::Unsupported;
+               r.needsSevenZip = true;
+               r.message = fileName + ": Install 7-Zip to unpack this .rar (" + error + ") - " + SevenZipTool::kDownloadUrl;
+            }
+            else
+            {
+               r.status = ImportStatus::Failed;
+               r.message = fileName + ": damaged or incomplete archive (" + error + ") - download it again";
+            }
+            return r;
+         }
+         // Fallback: 7-Zip unpacks into a temporary folder, then the files go through the same checks and routing
+         unpacked = std::make_unique<TempFolder>();
+         if (unpacked->Path().empty())
+         {
+            r.status = ImportStatus::Failed;
+            r.message = fileName + ": cannot create a temporary folder for 7-Zip";
+            return r;
+         }
+         const fs::path out = unpacked->Path() / "out";
+         const SevenZipTool::RunResult run = SevenZipTool::Extract(settings.sevenZipExe, downloadPath, out, unpacked->Path() / "7z.log", settings.sevenZipTimeoutMs);
+         if (run.status != SevenZipTool::Status::Ok)
+         {
+            r.status = run.status == SevenZipTool::Status::Encrypted ? ImportStatus::Unsupported : ImportStatus::Failed;
+            r.message = fileName + ": " + SevenZipTool::StatusLabel(run.status) + (run.status == SevenZipTool::Status::Encrypted ? std::string(" - unpack it manually into your table folder") : " (" + error + ")");
+            return r;
+         }
+         auto folder = std::make_unique<FolderArchiveReader>();
+         if (!folder->Open(out, error))
+         {
+            r.status = ImportStatus::Failed;
+            r.message = fileName + ": " + error;
+            return r;
+         }
+         archive = std::move(folder);
+         r.unpackedWithSevenZip = true;
+      }
+   }
+   else
+      archive = OpenArchive(downloadPath, kind, error);
    if (!archive)
    {
       if (pick.has_value())
@@ -659,6 +873,11 @@ ImportResult ImportDownload(const fs::path& downloadPath, const ImportSettings& 
          r.skipped.push_back(*safe + ": " + entries[i].unsupported);
          continue;
       }
+      if (entries[i].size > settings.maxEntryBytes)
+      {
+         r.skipped.push_back(*safe + ": too large to unpack automatically");
+         continue;
+      }
       const bool ok = place(folder, name, entries[i].size, dest,
          [&](const fs::path& f, const std::string& n, std::string& err)
          {
@@ -680,9 +899,12 @@ ImportResult ImportDownload(const fs::path& downloadPath, const ImportSettings& 
    }
    if (r.files.empty())
    {
-      const bool tooLarge = std::any_of(entries.begin(), entries.end(), [](const ArchiveEntry& e) { return !e.unsupported.empty(); });
+      const bool locked = std::any_of(entries.begin(), entries.end(), [](const ArchiveEntry& e) { return e.unsupported == "password protected"; });
+      const bool tooLarge = std::any_of(entries.begin(), entries.end(), [&](const ArchiveEntry& e) { return !e.unsupported.empty() || e.size > settings.maxEntryBytes; });
       r.status = tooLarge ? ImportStatus::Unsupported : ImportStatus::Ignored;
-      r.message = tooLarge ? fileName + ": cannot be unpacked automatically (encrypted or too large), unpack it manually" : fileName + ": no table files found";
+      r.message = locked ? fileName + ": password protected archive - unpack it manually into your table folder"
+         : tooLarge      ? fileName + ": cannot be unpacked automatically (encrypted or too large), unpack it manually"
+                         : fileName + ": no table files found";
       return r;
    }
    ApplyBackglassRenames(r);
@@ -697,6 +919,8 @@ ImportResult ImportDownload(const fs::path& downloadPath, const ImportSettings& 
          packNotes += std::string(TableKit::PackLabel(plans[p].kind)) + ' ' + plans[p].targetName;
       }
    Summarize(r, packNotes);
+   if (r.unpackedWithSevenZip)
+      r.message += " (unpacked with 7-Zip)";
    return r;
 }
 

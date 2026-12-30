@@ -674,7 +674,7 @@ TEST_CASE("TableImport: 7z downloads, pack archives and recent picks")
    using namespace VPX::TableImport;
    CHECK(ClassifyDownload("MM.7z") == DownloadKind::SevenZipArchive);
    CHECK(ClassifyDownload("MM.7Z") == DownloadKind::SevenZipArchive);
-   CHECK(ClassifyDownload("MM.rar") == DownloadKind::UnsupportedArchive);
+   CHECK(ClassifyDownload("MM.rar") == DownloadKind::RarArchive);
    const std::vector<std::string> roms { "afm_113b" };
    CHECK(ClassifyZip("afm_113b.zip", { "afm_113b.cRZ" }, roms) == ZipContent::PackArchive); // Not mistaken for a ROM set
    CHECK(ClassifyZip("afm_113b.zip", { "altsound.csv", "a.ogg" }, roms) == ZipContent::PackArchive);
@@ -921,10 +921,10 @@ TEST_CASE("TableImporter: backglass downloads join the installed table")
    CHECK(ReadKitText(shared / "Attack from Mars VPW 1.2.directb2s") == "B2S");
    CHECK(ReadKitText(shared / "Attack from Mars VPW 1.2 (2).directb2s") == "B2S v2");
 
-   // .rar: manual extraction hint for picked tables
+   // .rar: an invalid archive of a picked table fails with a clean "download it again" error
    const fs::path rar = tmp.path / "Attack from Mars.rar";
    WriteKitText(rar, "RAR");
    r = ImportDownload(rar, settings, { pick });
-   CHECK(r.status == ImportStatus::Unsupported);
-   CHECK(r.message.find("manually") != std::string::npos);
+   CHECK(r.status == ImportStatus::Failed);
+   CHECK(r.message.find("damaged") != std::string::npos);
 }

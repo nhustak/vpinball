@@ -4,6 +4,23 @@ Changes made in this fork (Visual Pinball X, Windows x64 BGFX builds). Upstream 
 
 The release workflow (`.github/workflows/fork-release.yml`) uses the section of the version being released as its release notes, so add a section here before cutting a release.
 
+## [v10.9.0-nh.23] - 2026-12-30
+### Added
+- **.rar archives** are now unpacked by the Downloads auto-import (table archives, PUP / alt sound / alt color packs), with the same routing, path traversal ("zip-slip") protection and duplicate handling as `.zip` / `.7z`.
+  - RAR 1.5-4.x and RAR5 archives are read by a built-in subset of libarchive (BSD-2-Clause, clean-room RAR readers; no unrar code).
+  - Archives the built-in reader can't unpack (solid RAR4, multi-volume sets) are handed to an installed 7-Zip: the new **7-Zip Path** setting (`[TableBrowser] SevenZipPath`, an exe or its folder), else the 7-Zip registry entry, Program Files, then the PATH. 7-Zip unpacks into a temporary folder, its output is validated (links and special files skipped) and routed like any archive, then the temporary folder is removed.
+  - Without 7-Zip the browser shows "Install 7-Zip to unpack .rar files" with a **Get 7-Zip** button opening https://www.7-zip.org/ (also on the Table Browser Settings page, with the 7-Zip found).
+  - Password protected and damaged archives fail with a clear message (password protected archives are never handed to 7-Zip), and archive entries above 8 GiB are left for manual extraction.
+- **Open Table Browser** input action, **F8** by default (free in the default mappings), mappable to a cabinet button in Input Settings: opens the in-game UI straight on the Table Browser, during play and on the frontend.
+- **Frontend Button Actions** (Frontend Settings): Start, Launch Ball, Left / Right MagnaSave and Staged Left / Right Flipper each get their own action on the frontend table select screen: Launch table, Open table actions, Open menu, Jump by letter (previous letter for Start and the left buttons, next for the right ones and Launch Ball), Open Table Browser or Nothing.
+  - Defaults: Start, Launch Ball and the staged flippers launch the table, the MagnaSaves jump by letter. An existing MagnaSave Table Action setting carries over to both MagnaSaves.
+  - Space acts as Start and Enter as Launch Ball; the bottom hint bar follows the configured actions. The table actions stay one press away with the menu button (F12) or the Table Actions menu item.
+- Unit tests for RAR4 / RAR5 / solid archives with nested folders, path traversal entries, encrypted, damaged and truncated archives, entry size limits, the 7-Zip discovery order, command line quoting, result handling and fallback, and for the button action defaults, migration, dispatcher and double launch protection.
+
+### Changed
+- **Table Browser (VPS)** is the first item of the in-game menu and of the frontend menu (before Table Actions).
+- Frontend: a table launched by a button starts when the button is released, so one press can't launch twice or reach the loaded table as a Start / Launch Ball / flipper / MagnaSave press.
+
 ## [v10.9.0-nh.22] - 2026-12-30
 - Updated to upstream vpinball 10.9.0 RC5+ (f860b25b).
 

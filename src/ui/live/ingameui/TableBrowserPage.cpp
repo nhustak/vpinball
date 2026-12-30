@@ -13,6 +13,7 @@
 #include "ui/live/LiveUI.h"
 #include "utils/TableBrowserService.h"
 #include "utils/TableKit.h"
+#include "utils/SevenZipTool.h"
 
 #include "imgui/imgui_internal.h"
 #include "imgui/imgui_stdlib.h"
@@ -459,7 +460,9 @@ void TableBrowserPage::RenderBrowser(const ImVec4& rect)
 
    // Recent auto-import results
    const auto recent = service.GetRecentEvents();
-   const float recentH = recent.empty() ? 0.f : (ImGui::GetTextLineHeightWithSpacing() * static_cast<float>(std::min<size_t>(recent.size(), 3)) + style.ItemSpacing.y);
+   const bool needsSevenZip = service.NeedsSevenZip();
+   const float recentH = (recent.empty() ? 0.f : (ImGui::GetTextLineHeightWithSpacing() * static_cast<float>(std::min<size_t>(recent.size(), 3)) + style.ItemSpacing.y))
+      + (needsSevenZip ? ImGui::GetFrameHeightWithSpacing() : 0.f);
 
    const float remainingH = std::max(160.f * dpi, (rect.w > 0.f ? rect.w : ImGui::GetContentRegionAvail().y) - ImGui::GetFrameHeightWithSpacing() * 2.f - recentH);
    const float listW = std::max(220.f * dpi, availW * 0.38f);
@@ -509,6 +512,18 @@ void TableBrowserPage::RenderBrowser(const ImVec4& rect)
    }
    ImGui::EndChild();
 
+   // A picked .rar download needs 7-Zip (solid RAR4 / multi-volume archives the built-in reader can't unpack)
+   if (needsSevenZip)
+   {
+      ImGui::AlignTextToFramePadding();
+      ImGui::TextColored(kErrorText, ICON_LC_DOWNLOAD " Install 7-Zip to unpack .rar files");
+      ImGui::SameLine();
+      if (ImGui::SmallButton(ICON_LC_EXTERNAL_LINK " Get 7-Zip"))
+         SDL_OpenURL(VPX::SevenZipTool::kDownloadUrl);
+      ImGui::SameLine();
+      if (ImGui::SmallButton(ICON_LC_X " Dismiss"))
+         service.DismissSevenZipHint();
+   }
    for (size_t i = recent.size() > 3 ? recent.size() - 3 : 0; i < recent.size(); i++)
    {
       const auto& e = recent[i];
@@ -698,8 +713,18 @@ void TableBrowserSettingsPage::BuildPage()
       [this](const string&, const string& v) { g_settingsService.GetActiveSettings().SetTableBrowser_CachePath(v, false); }));
    AddItem(std::make_unique<InGameUIItem>(InGameUIItem::LabelType::Info, std::format("Catalog cache: {}", PathToUTF8(VPX::TableBrowserService::CacheFolderFromSettings()))));
 
+   AddItem(std::make_unique<InGameUIItem>( //
+      Settings::m_propTableBrowser_SevenZipPath, //
+      [this]() { return g_settingsService.GetActiveSettings().GetTableBrowser_SevenZipPath(); }, //
+      [this](const string&, const string& v) { g_settingsService.GetActiveSettings().SetTableBrowser_SevenZipPath(v, false); }));
    AddItem(std::make_unique<InGameUIItem>(InGameUIItem::LabelType::Info,
-      "Leave a folder empty to use its default. Supported downloads: .zip and .7z archives, .vpx and .directb2s files. .rar archives must be unpacked manually."s));
+      effective.import.sevenZipExe.empty() ? "7-Zip: not found (only needed for solid RAR4 and multi-volume .rar downloads)"s
+                                           : std::format("7-Zip: {}", PathToUTF8(effective.import.sevenZipExe))));
+   if (effective.import.sevenZipExe.empty())
+      AddItem(std::make_unique<InGameUIItem>("Get 7-Zip"s, "Install 7-Zip to unpack .rar files: opens https://www.7-zip.org/ in your browser"s, []() { SDL_OpenURL(VPX::SevenZipTool::kDownloadUrl); }));
+
+   AddItem(std::make_unique<InGameUIItem>(InGameUIItem::LabelType::Info,
+      "Leave a folder empty to use its default. Supported downloads: .zip, .7z and .rar archives (.rar the built-in reader can't unpack use 7-Zip), .vpx and .directb2s files."s));
 }
 
 }

@@ -78,6 +78,12 @@
     <ClCompile Include="../../tests/core/test-tablekit.cpp">
         <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="../../tests/core/test-rararchive.cpp">
+        <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="../../tests/core/test-frontendbuttons.cpp">
+        <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="../../tests/core/test-layeredinipropertystore.cpp" />
     <ClCompile Include="../../tests/core/test-pinundo.cpp" />
     <ClCompile Include="../../tests/core/test-player.cpp" />

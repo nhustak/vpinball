@@ -190,7 +190,8 @@ TEST_CASE("Table browser: Get it, screenshots and the missing warning are wired"
    CHECK(page.find("GetIt(*game, ChecklistTable(*game), false);") != std::string::npos); // Right flipper / Enter
    CHECK(page.find("Settings::m_propTableBrowser_PupVideosFolder") != std::string::npos);
    CHECK(page.find("Settings::m_propTableBrowser_ShowScreenshots") != std::string::npos);
-   CHECK(page.find(".rar archives must be unpacked manually") != std::string::npos);
+   CHECK(page.find(".rar archives must be unpacked manually") == std::string::npos);
+   CHECK(page.find("Supported downloads: .zip, .7z and .rar archives") != std::string::npos);
    CHECK(page.find("need manual extraction for now") == std::string::npos);
 
    const std::string live = ReadRepo("src/ui/live/LiveUI.cpp");
@@ -219,7 +220,7 @@ TEST_CASE("Upstream f860b25b merge keeps the fork changes and brings the upstrea
 TEST_CASE("Fork changelog: every release has a section, upstream merges are one-liners")
 {
    const std::string changelog = ReadRepo("CHANGELOG.md");
-   for (int n = 1; n <= 22; n++)
+   for (int n = 1; n <= 23; n++)
    {
       const std::string tag = "v10.9.0-nh." + std::to_string(n);
       INFO(tag);
@@ -229,6 +230,7 @@ TEST_CASE("Fork changelog: every release has a section, upstream merges are one-
          CHECK_FALSE(ChangelogSection(changelog, tag).empty());
    }
    // Newest first
+   CHECK(changelog.find("## [v10.9.0-nh.23]") < changelog.find("## [v10.9.0-nh.22]"));
    CHECK(changelog.find("## [v10.9.0-nh.22]") < changelog.find("## [v10.9.0-nh.21]"));
    CHECK(changelog.find("## [v10.9.0-nh.21]") < changelog.find("## [v10.9.0-nh.20]"));
    CHECK(changelog.find("## [v10.9.0-nh.2]") < changelog.find("## [v10.9.0-nh.1]"));
@@ -248,6 +250,15 @@ TEST_CASE("Fork changelog: every release has a section, upstream merges are one-
    CHECK(nh22.find(".directb2s") != std::string::npos);
    CHECK(nh22.find("- Updated to upstream vpinball 10.9.0 RC5+ (f860b25b).") == 0); // One line for the upstream merge, first
    CHECK(nh22.find("upstream vpinball", 20) == std::string::npos);                    // and only that one
+   const std::string nh23 = ChangelogSection(changelog, "v10.9.0-nh.23");
+   CHECK(nh23.find(".rar archives") != std::string::npos);
+   CHECK(nh23.find("libarchive") != std::string::npos);
+   CHECK(nh23.find("7-Zip") != std::string::npos);
+   CHECK(nh23.find("https://www.7-zip.org/") != std::string::npos);
+   CHECK(nh23.find("**F8**") != std::string::npos);
+   CHECK(nh23.find("Frontend Button Actions") != std::string::npos);
+   CHECK(nh23.find("first item") != std::string::npos);
+   CHECK(nh23.find("upstream vpinball") == std::string::npos); // Upstream had not moved: no merge line
    CHECK(ChangelogSection(changelog, "v10.9.0-nh.99").empty());
 
    // No upstream commit clutter: no merge commit subjects, no "Merge pull request", no upstream PR lists
@@ -284,4 +295,147 @@ TEST_CASE("Fork release workflow uses the changelog as release notes")
    CHECK(readme.find("Table Browser") != std::string::npos);
    for (const char* name : { "Nick", "Hustak" })
       CHECK(readme.find(name) == std::string::npos);
+}
+
+TEST_CASE("Table browser: .rar support (libarchive subset + 7-Zip fallback) is built and wired in every project")
+{
+   static const char* const kLibarchiveSources[] = { "archive_acl.c", "archive_blake2s_ref.c", "archive_blake2sp_ref.c", "archive_check_magic.c", "archive_crc32.c", "archive_entry.c",
+      "archive_entry_sparse.c", "archive_entry_xattr.c", "archive_options.c", "archive_ppmd7.c", "archive_random.c", "archive_read.c", "archive_read_support_format_rar.c",
+      "archive_read_support_format_rar5.c", "archive_string.c", "archive_string_sprintf.c", "archive_time.c", "archive_util.c", "archive_virtual.c", "archive_windows.c" };
+   const std::string items = ReadRepo("make/vpx-core.vcxitems");
+   const std::string filters = ReadRepo("make/vpx-core.vcxitems.filters");
+   const std::string cmake = ReadRepo("make/CMakeLists_sources.txt");
+   for (const char* file : kLibarchiveSources)
+   {
+      INFO(file);
+      const std::string path = std::string("third-party/include/libarchive/") + file;
+      CHECK(items.find(path + "\">\n      <PrecompiledHeader>NotUsing</PrecompiledHeader>\n      <GenerateXMLDocumentationFiles>false</GenerateXMLDocumentationFiles>\n      <CompileAs>CompileAsC</CompileAs>") != std::string::npos);
+      CHECK(filters.find(path) != std::string::npos);
+      CHECK(cmake.find("   " + path + "\n") != std::string::npos);
+      CHECK_FALSE(ReadRepo(path.c_str()).empty());
+   }
+   CHECK(items.find("HAVE_CONFIG_H;_CRT_SECURE_NO_WARNINGS;_CRT_NONSTDC_NO_DEPRECATE;%(PreprocessorDefinitions)") != std::string::npos);
+   CHECK(cmake.find("PROPERTIES COMPILE_DEFINITIONS \"HAVE_CONFIG_H;_CRT_SECURE_NO_WARNINGS;_CRT_NONSTDC_NO_DEPRECATE\"") != std::string::npos);
+   // Only the RAR readers: no unrar code, no writers, no other formats
+   CHECK(items.find("unrar") == std::string::npos);
+   CHECK(items.find("archive_write") == std::string::npos);
+   const std::string license = ReadRepo("third-party/include/libarchive/COPYING");
+   CHECK(license.find("Redistribution and use in source and binary forms") != std::string::npos);
+   const std::string config = ReadRepo("third-party/include/libarchive/config.h");
+   CHECK(config.find("LIBARCHIVE_STATIC") != std::string::npos);
+
+   for (const char* file : { "RarArchive", "SevenZipTool", "FrontendButtonActions" })
+   {
+      INFO(file);
+      CHECK(items.find(std::string("src/utils/") + file + ".cpp\">\n      <PrecompiledHeader>NotUsing</PrecompiledHeader>") != std::string::npos);
+      CHECK(items.find(std::string("src/utils/") + file + ".h\" />") != std::string::npos);
+      CHECK(cmake.find(std::string("src/utils/") + file + ".cpp") != std::string::npos);
+   }
+   const std::string tests = ReadRepo("make/vpx-test.vcxproj");
+   for (const char* file : { "test-rararchive.cpp", "test-frontendbuttons.cpp" })
+   {
+      INFO(file);
+      CHECK(tests.find(std::string("tests/core/") + file + "\">\n        <PrecompiledHeader>NotUsing</PrecompiledHeader>") != std::string::npos);
+      CHECK(ReadRepo("make/vpx-test.vcxproj.filters").find(std::string("tests/core/") + file) != std::string::npos);
+      CHECK(ReadRepo("make/CMakeLists_test.txt").find(std::string("tests/core/") + file) != std::string::npos);
+   }
+
+   const std::string props = ReadRepo("src/core/Settings_properties.inl");
+   CHECK(props.find("PropString(TableBrowser, SevenZipPath, \"7-Zip Path\"s") != std::string::npos);
+   const std::string service = ReadRepo("src/utils/TableBrowserService.cpp");
+   CHECK(service.find("c.import.sevenZipExe = SevenZipFromSettings();") != std::string::npos);
+   CHECK(service.find("SevenZipTool::Locate(setting)") != std::string::npos);
+   CHECK(service.find("kind == TableImport::DownloadKind::RarArchive") != std::string::npos);
+   CHECK(service.find("if (result.needsSevenZip)") != std::string::npos);
+   CHECK(ReadRepo("src/utils/TableBrowserService.h").find("import.sevenZipExe == o.import.sevenZipExe") != std::string::npos);
+   const std::string page = ReadRepo("src/ui/live/ingameui/TableBrowserPage.cpp");
+   CHECK(page.find("Install 7-Zip to unpack .rar files") != std::string::npos);
+   CHECK(page.find("SDL_OpenURL(VPX::SevenZipTool::kDownloadUrl)") != std::string::npos);
+   CHECK(page.find("Settings::m_propTableBrowser_SevenZipPath") != std::string::npos);
+   CHECK(page.find("service.DismissSevenZipHint()") != std::string::npos);
+}
+
+TEST_CASE("Table browser: first menu item and Open Table Browser input action")
+{
+   // In-game menu: first item, before the "Table options" header
+   const std::string home = ReadRepo("src/ui/live/ingameui/HomePage.cpp");
+   const size_t build = home.find("void HomePage::BuildPage()");
+   REQUIRE(build != std::string::npos);
+   const size_t browser = home.find("\"Table Browser (VPS)\"s", build);
+   const size_t firstItem = home.find("AddItem(", build);
+   REQUIRE(browser != std::string::npos);
+   CHECK(home.rfind("AddItem(", browser) == firstItem);
+   CHECK(browser < home.find("\"Table options\"s", build));
+   CHECK(browser < home.find("\"Settings\"s", build));
+   CHECK(home.find("\"Table Browser (VPS)\"s", browser + 1) == std::string::npos); // Only once
+
+   // Frontend menu: first item, before Table Actions
+   const std::string frontendHome = ReadRepo("src/ui/live/ingameui/FrontendHomePage.cpp");
+   const size_t fbuild = frontendHome.find("void FrontendHomePage::BuildPage()");
+   REQUIRE(fbuild != std::string::npos);
+   const size_t fbrowser = frontendHome.find("\"Table Browser (VPS)\"s", fbuild);
+   REQUIRE(fbrowser != std::string::npos);
+   CHECK(frontendHome.rfind("AddItem(", fbrowser) == frontendHome.find("AddItem(", fbuild));
+   CHECK(fbrowser < frontendHome.find("\"Table Actions\"s", fbuild));
+   CHECK(frontendHome.find("\"Table Browser (VPS)\"s", fbrowser + 1) == std::string::npos);
+
+   // Input action registered with F8, which no other default mapping uses
+   const std::string input = ReadRepo("src/input/InputManager.cpp");
+   const std::string action = "std::make_unique<InputAction>(this, \"OpenTableBrowser\"s, \"Open Table Browser\"s, keyMapping(SDL_SCANCODE_F8),";
+   const size_t reg = input.find(action);
+   REQUIRE(reg != std::string::npos);
+   CHECK(input.find("m_openTableBrowserActionId = AddAction(") != std::string::npos);
+   CHECK(input.find("SDL_SCANCODE_F8") == input.rfind("SDL_SCANCODE_F8")); // Only this action
+   const size_t body = input.find("OpenInGameUI(\"tables/browser\"s)", reg);
+   CHECK(body != std::string::npos);
+   CHECK(body < input.find("AddAction(", reg + action.size()));
+   CHECK(input.find("m_inGameUI.NavigateTo(\"tables/browser\"s)", reg) != std::string::npos);
+   CHECK(ReadRepo("src/input/InputManager.h").find("unsigned int GetOpenTableBrowserActionId() const { return m_openTableBrowserActionId; }") != std::string::npos);
+   // The other default function keys stay where they were (F10 stereo, F11 perf. overlay, F12 in-game UI)
+   CHECK(input.find("\"ToggleStereo\"s, \"Select Stereo Mode\"s, keyMapping(SDL_SCANCODE_F10)") != std::string::npos);
+   CHECK(input.find("\"PerfOverlay\"s, \"Toggle Perf. Overlay\"s, keyMapping(SDL_SCANCODE_F11)") != std::string::npos);
+   CHECK(input.find("\"InGameUI\"s, \"Toggle InGame UI\"s, keyMapping(SDL_SCANCODE_F12)") != std::string::npos);
+   // F8 is not a VPinMAME / VPMKeys.vbs key (DirectInput code 66)
+   const std::string vpmKeys = ReadRepo("src/scripts/VPMKeys.vbs");
+   CHECK(vpmKeys.find("(F8)") == std::string::npos);
+   CHECK(vpmKeys.find("= 66 ") == std::string::npos);
+   // Input Settings lists every registered action, so it can be mapped to a cabinet button
+   CHECK(ReadRepo("src/ui/live/ingameui/InputSettingsPage.cpp").find("for (auto& action : m_player->m_pininput.GetInputActions())") != std::string::npos);
+}
+
+TEST_CASE("Frontend Button Actions: settings, page and dispatcher are wired")
+{
+   const std::string props = ReadRepo("src/core/Settings_properties.inl");
+   for (const char* prop : { "StartButtonAction", "LaunchBallButtonAction", "LeftMagnaSaveButtonAction", "RightMagnaSaveButtonAction", "StagedLeftFlipperButtonAction",
+           "StagedRightFlipperButtonAction" })
+   {
+      INFO(prop);
+      const size_t at = props.find(std::string("PropEnum(Frontend, ") + prop + ",");
+      REQUIRE(at != std::string::npos);
+      const std::string line = props.substr(at, props.find('\n', at) - at);
+      CHECK(line.find("\"Launch table\"s, \"Open table actions\"s, \"Open menu\"s, \"Jump by letter\"s, \"Open Table Browser\"s, \"Nothing\"s);") != std::string::npos);
+      const bool magna = std::string(prop).find("MagnaSave") != std::string::npos;
+      CHECK(line.find(magna ? "int, 3," : "int, 0,") != std::string::npos);
+   }
+   CHECK(props.find("PropEnum(Frontend, MagnaSaveAction,") != std::string::npos); // Legacy key still read
+
+   const std::string page = ReadRepo("src/ui/live/ingameui/FrontendSettingsPage.cpp");
+   CHECK(page.find("\"Frontend Button Actions\"s") != std::string::npos);
+   CHECK(page.find("Settings::m_propFrontend_StartButtonAction") != std::string::npos);
+   CHECK(page.find("Settings::m_propFrontend_StagedRightFlipperButtonAction") != std::string::npos);
+   CHECK(page.find("SetFrontend_MagnaSaveAction") == std::string::npos);
+
+   const std::string ui = ReadRepo("src/ui/live/frontend/FrontendUI.cpp");
+   CHECK(ui.find("m_buttonDispatcher.Update(pressed, GetButtonActions(") != std::string::npos);
+   CHECK(ui.find("case Action::LaunchTable: LaunchSession(Player::PlayMode::Play); break;") != std::string::npos);
+   CHECK(ui.find("m_liveUI.OpenInGameUI(\"tables/browser\"s)") != std::string::npos);
+   CHECK(ui.find("m_liveUI.OpenInGameUI(\"frontend/home\"s)") != std::string::npos);
+   CHECK(ui.find("JumpLetter(command.letterDirection)") != std::string::npos);
+   CHECK(ui.find("fallbackKeyDown(ImGuiKey_Space, SDL_SCANCODE_SPACE)") != std::string::npos); // Space = Start
+   CHECK(ui.find("hasIndependentStagedPress(input.GetStagedLeftFlipperActionId(), input.GetLeftFlipperActionId())") != std::string::npos);
+   CHECK(ui.find("m_buttonDispatcher.Block();") != std::string::npos);
+   CHECK(ui.find("settings.IsDefined(Settings::m_propFrontend_MagnaSaveAction)") != std::string::npos);
+   CHECK(ui.find("VPX::FrontendButtons::HintChips(") != std::string::npos);
+   CHECK(ui.find("{ \"Start\", \"table actions\" }") == std::string::npos); // Hints follow the settings
+   CHECK(ui.find("m_confirmWasPressed") == std::string::npos);
 }

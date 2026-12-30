@@ -170,11 +170,26 @@ void FrontendSettingsPage::BuildPage()
       { g_settingsService.GetActiveSettings().SetFrontend_ThemeFolders(v, false); }, [](Settings& settings) { settings.Reset(Settings::m_propFrontend_ThemeFolders); },
       [](const string& v, Settings& settings, bool isTableOverride) { settings.Set(Settings::m_propFrontend_ThemeFolders, v, isTableOverride); }));
 
-   AddItem(std::make_unique<InGameUIItem>(InGameUIItem::LabelType::Header, "Controls"s));
-   AddItem(std::make_unique<InGameUIItem>( //
-      Settings::m_propFrontend_MagnaSaveAction, //
-      []() { return g_settingsService.GetActiveSettings().GetFrontend_MagnaSaveAction(); }, //
-      [](int, int v) { g_settingsService.GetActiveSettings().SetFrontend_MagnaSaveAction(v, false); }));
+   AddItem(std::make_unique<InGameUIItem>(InGameUIItem::LabelType::Header, "Frontend Button Actions"s));
+   {
+      using VPX::FrontendButtons::Button;
+      const std::pair<Button, VPX::Properties::PropertyRegistry::PropId> buttonActions[] = {
+         { Button::Start, Settings::m_propFrontend_StartButtonAction },
+         { Button::LaunchBall, Settings::m_propFrontend_LaunchBallButtonAction },
+         { Button::LeftMagnaSave, Settings::m_propFrontend_LeftMagnaSaveButtonAction },
+         { Button::RightMagnaSave, Settings::m_propFrontend_RightMagnaSaveButtonAction },
+         { Button::StagedLeftFlipper, Settings::m_propFrontend_StagedLeftFlipperButtonAction },
+         { Button::StagedRightFlipper, Settings::m_propFrontend_StagedRightFlipperButtonAction },
+      };
+      for (const auto &entry : buttonActions)
+      {
+         const Button button = entry.first;
+         AddItem(std::make_unique<InGameUIItem>( //
+            entry.second, //
+            [button]() { return static_cast<int>(VPX::Frontend::FrontendUI::GetButtonActions(g_settingsService.GetActiveSettings())[static_cast<size_t>(button)]); }, //
+            [button](int, int v) { VPX::Frontend::FrontendUI::SetButtonAction(g_settingsService.GetActiveSettings(), button, v, false); }));
+      }
+   }
 
    AddItem(std::make_unique<InGameUIItem>(InGameUIItem::LabelType::Header, "Jukebox mode"s));
    AddItem(MakeJukeboxSecondsItem(Settings::m_propFrontend_JukeboxIdleDelay, "Idle delay"s, "Delay without meaningful input before the frontend enters jukebox mode."s,
