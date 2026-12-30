@@ -5,8 +5,72 @@
 
 #include "utils/fileio.h"
 
+#include <filesystem>
+#ifndef _WIN32
+#include <fcntl.h>
+#include <unistd.h>
+#endif
+
 namespace
 {
+
+std::filesystem::path SettingsBackupPath(const std::filesystem::path& path)
+{
+   std::filesystem::path backup = path;
+   backup += ".bak";
+   return backup;
+}
+
+std::filesystem::path SettingsTempPath(const std::filesystem::path& path)
+{
+   std::filesystem::path temp = path;
+   temp += ".tmp";
+   return temp;
+}
+
+bool FlushPathToDisk(const std::filesystem::path& path)
+{
+#ifdef _WIN32
+   const HANDLE handle = CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+   if (handle == INVALID_HANDLE_VALUE)
+      return false;
+   const bool ok = FlushFileBuffers(handle) != 0;
+   CloseHandle(handle);
+   return ok;
+#else
+   const int fd = open(path.c_str(), O_RDWR);
+   if (fd < 0)
+      return false;
+   const bool ok = fsync(fd) == 0;
+   close(fd);
+   return ok;
+#endif
+}
+
+bool ReplaceSettingsFile(const std::filesystem::path& target, const std::filesystem::path& temp)
+{
+#ifdef _WIN32
+   if (MoveFileExW(temp.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0)
+      return true;
+   PLOGE << "Failed to replace settings file '" << target << "' (" << GetLastError() << ')';
+   return false;
+#else
+   std::error_code ec;
+   std::filesystem::rename(temp, target, ec);
+   if (!ec)
+      return true;
+   PLOGE << "Failed to replace settings file '" << target << "' (" << ec.message() << ')';
+   return false;
+#endif
+}
+
+bool IniHasSection(const std::filesystem::path& path, const string& section)
+{
+   mINI::INIStructure ini;
+   if (!mINI::INIFile(path).read(ini))
+      return false;
+   return ini.has(section);
+}
 
 bool IsINIWhitespace(const char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v'; }
 
@@ -78,10 +142,24 @@ bool LayeredINIPropertyStore::Load()
       SetModified(false);
       return true;
    }
-   else
+
+   // A missing or unreadable settings file falls back to the rolling backup written by the last successful save.
+   const std::filesystem::path backup = SettingsBackupPath(m_path);
+   std::error_code ec;
+   if (std::filesystem::exists(backup, ec))
    {
-      return false;
+      mINI::INIFile backupFile(backup);
+      if (backupFile.read(m_ini))
+      {
+         PLOGW << "Settings file '" << m_path << "' could not be read, restored from '" << backup << '\'';
+         DiscardExcludedGroups();
+         for (PropertyRegistry::PropId id : m_registry.get().GetPropertyIds())
+            LoadFromINI(id);
+         SetModified(true);
+         return true;
+      }
    }
+   return false;
 }
 
 void LayeredINIPropertyStore::Load(const mINI::INIStructure& ini)
@@ -280,16 +358,48 @@ void LayeredINIPropertyStore::Save()
          }
    }
 
-   // Save to file
+   // Write a temporary file, flush it, keep the previous file as a rolling backup, then replace the settings file.
+   // A crash during the write therefore leaves the previous settings file intact.
    size_t size = 0;
    for (const auto& [key, value] : m_ini)
       size += value.size();
    if (size > 0)
    {
-      mINI::INIFile file(m_path);
+      const std::filesystem::path temp = SettingsTempPath(m_path);
+      std::error_code ec;
+      std::filesystem::remove(temp, ec);
+      if (std::filesystem::exists(m_path, ec))
+         std::filesystem::copy_file(m_path, temp, std::filesystem::copy_options::overwrite_existing, ec);
+
+      mINI::INIFile file(temp);
       if (!file.write(m_ini, true))
       {
+         PLOGE << "Failed to save settings file to '" << temp << '\'';
+         std::filesystem::remove(temp, ec);
+         return;
+      }
+      if (!FlushPathToDisk(temp))
+         PLOGW << "Failed to flush settings temp file '" << temp << '\'';
+
+      const std::filesystem::path backup = SettingsBackupPath(m_path);
+      if (std::filesystem::exists(m_path, ec) && std::filesystem::file_size(m_path, ec) > 0)
+      {
+         const bool currentHasInput = IniHasSection(m_path, "Input"s);
+         const bool backupHasInput = std::filesystem::exists(backup, ec) && IniHasSection(backup, "Input"s);
+         if (!backupHasInput || currentHasInput)
+         {
+            std::filesystem::copy_file(m_path, backup, std::filesystem::copy_options::overwrite_existing, ec);
+            if (ec)
+               PLOGW << "Failed to update settings backup '" << backup << "' (" << ec.message() << ')';
+            else
+               FlushPathToDisk(backup);
+         }
+      }
+
+      if (!ReplaceSettingsFile(m_path, temp))
+      {
          PLOGE << "Failed to save settings file to '" << m_path << '\'';
+         return;
       }
    }
    else if (FileExists(m_path))
