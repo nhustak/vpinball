@@ -17,6 +17,8 @@ PropBool(TableBrowser, AutoImport, "Auto-Import Downloads"s, "Watch the Download
 PropString(TableBrowser, DownloadsFolder, "Downloads Folder"s, "Folder watched for finished table downloads. Empty uses your Windows Downloads folder"s, ""s);
 PropString(TableBrowser, ImportFolder, "Import Table Folder"s, "Folder receiving one sub folder per imported table. Empty uses the first Table Folder, else the VPX Tables folder"s, ""s);
 PropString(TableBrowser, RomsFolder, "ROMs Folder"s, "PinMAME roms folder for imported ROM zips. Empty uses the VPX layout: a 'pinmame/roms' folder next to each imported table"s, ""s);
+PropString(TableBrowser, PupVideosFolder, "PUP Packs Folder"s, "PUPVideos folder receiving the PUP packs of 'Get it'. Empty uses the VPX layout: a 'pupvideos' folder next to each table"s, ""s);
+PropBool(TableBrowser, ShowScreenshots, "Show Screenshots"s, "Download and show the VPS screenshots of the selected game in the table browser"s, true);
 PropString(TableBrowser, CachePath, "Catalog Cache Folder"s, "Folder holding the cached VPS catalog (vpsdb.json). Empty uses a 'vps' folder in the VPX preferences folder"s, ""s);
 // Profile settings
 PropString(Global, ProfileName, "Profile Name"s, "Profile name spliced into the table ini filename as '<table><profile>.ini' to select a profile specific override. Empty disables profiles"s, ""s);

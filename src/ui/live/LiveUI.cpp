@@ -25,6 +25,7 @@
 
 #include <chrono>
 #include <unordered_map>
+#include <unordered_set>
 
 #include "imgui/imgui.h"
 #include "imgui/imgui_impl_sdl3.h"
@@ -1562,6 +1563,38 @@ void LiveUI::UpdateTableBrowserService()
       service.RequestLibraryScan();
       if (m_player->m_playMode == Player::PlayMode::Frontend)
          m_frontendUI.Rescan();
+   }
+
+   // Get it: persistent "missing ..." warning per tracked table until everything it needs is installed
+   service.UpdateKits();
+   static std::unordered_map<string, std::pair<unsigned int, string>> s_kitToasts; // game id -> (toast id, text)
+   static auto s_lastKitToast = std::chrono::steady_clock::time_point();
+   const bool refresh = now - s_lastKitToast > std::chrono::seconds(10);
+   if (refresh)
+      s_lastKitToast = now;
+   std::unordered_set<string> incomplete;
+   for (const auto& kit : service.GetKits())
+   {
+      if (kit.complete)
+         continue;
+      incomplete.insert(kit.list.gameId);
+      const string text = kit.list.displayName + " - " + VPX::TableKit::MissingSummary(kit.list);
+      auto& slot = s_kitToasts[kit.list.gameId];
+      if (refresh || slot.second != text)
+      {
+         slot.first = PushNotification(text, 15000, slot.first, slot.second != text);
+         slot.second = text;
+      }
+   }
+   for (auto it = s_kitToasts.begin(); it != s_kitToasts.end();)
+   {
+      if (!incomplete.contains(it->first))
+      {
+         PushNotification(""s, 0, it->second.first, false); // Complete or dismissed
+         it = s_kitToasts.erase(it);
+      }
+      else
+         ++it;
    }
 }
 

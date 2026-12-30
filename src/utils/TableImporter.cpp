@@ -4,6 +4,8 @@
 
 #include "TableImporter.h"
 
+#include "SevenZipReader.h"
+
 #include "miniz/miniz.h"
 
 #include <algorithm>
@@ -186,7 +188,7 @@ namespace
       return roms;
    }
 
-   void Summarize(ImportResult& r)
+   void Summarize(ImportResult& r, const std::string& packNotes = std::string())
    {
       int written = 0, identical = 0, roms = 0, tables = 0;
       for (const auto& f : r.files)
@@ -219,9 +221,188 @@ namespace
             r.message += std::string(tables > 0 ? ", " : "") + std::to_string(roms) + " ROM" + (roms == 1 ? "" : "s");
          r.message += ")";
       }
+      if (!packNotes.empty())
+         r.message += " - " + packNotes;
       if (identical > 0)
          r.message += ", " + std::to_string(identical) + " already present";
    }
+
+   // Uniform view over .zip (miniz) and .7z (LZMA SDK) archives
+   struct ArchiveEntry
+   {
+      std::string raw; // Entry name as stored
+      uint64_t size = 0;
+      std::string unsupported; // Non empty: why the entry cannot be extracted
+   };
+
+   class Archive
+   {
+   public:
+      virtual ~Archive() = default;
+      const std::vector<ArchiveEntry>& Entries() const { return m_entries; }
+      virtual bool Extract(size_t index, std::ofstream& out, std::string& error) = 0;
+
+   protected:
+      std::vector<ArchiveEntry> m_entries;
+   };
+
+   class ZipArchiveReader final : public Archive
+   {
+   public:
+      bool Open(const fs::path& path, std::string& error)
+      {
+         if (!m_reader.Open(path, error))
+            return false;
+         const mz_uint n = mz_zip_reader_get_num_files(&m_reader.zip);
+         for (mz_uint i = 0; i < n; i++)
+         {
+            if (mz_zip_reader_is_file_a_directory(&m_reader.zip, i))
+               continue;
+            mz_zip_archive_file_stat st;
+            if (!mz_zip_reader_file_stat(&m_reader.zip, i, &st))
+               continue;
+            ArchiveEntry e;
+            e.raw = st.m_filename;
+            e.size = st.m_uncomp_size;
+            if (st.m_is_encrypted || !st.m_is_supported)
+               e.unsupported = "encrypted or unsupported compression";
+            m_entries.push_back(std::move(e));
+            m_index.push_back(i);
+         }
+         return true;
+      }
+
+      bool Extract(size_t index, std::ofstream& out, std::string& error) override
+      {
+         OutStream os { &out };
+         if (!mz_zip_reader_extract_to_callback(&m_reader.zip, m_index[index], &OutStream::Write, &os, 0))
+         {
+            error = "Failed extracting " + m_entries[index].raw;
+            return false;
+         }
+         return true;
+      }
+
+   private:
+      ZipReader m_reader;
+      std::vector<mz_uint> m_index;
+   };
+
+   class SevenZipArchiveReader final : public Archive
+   {
+   public:
+      bool Open(const fs::path& path, std::string& error)
+      {
+         if (!m_reader.Open(path, error))
+            return false;
+         const auto& entries = m_reader.GetEntries();
+         for (size_t i = 0; i < entries.size(); i++)
+         {
+            if (entries[i].isDirectory)
+               continue;
+            ArchiveEntry e;
+            e.raw = entries[i].path;
+            e.size = entries[i].size;
+            if (m_reader.IsTooLarge(i))
+               e.unsupported = "solid block too large to unpack in memory (extract manually)";
+            m_entries.push_back(std::move(e));
+            m_index.push_back(i);
+         }
+         return true;
+      }
+
+      bool Extract(size_t index, std::ofstream& out, std::string& error) override
+      {
+         return m_reader.Extract(m_index[index],
+            [&out](const void* data, size_t size)
+            {
+               out.write(static_cast<const char*>(data), static_cast<std::streamsize>(size));
+               return out.good();
+            },
+            error);
+      }
+
+   private:
+      SevenZip::Reader m_reader;
+      std::vector<size_t> m_index;
+   };
+
+   std::unique_ptr<Archive> OpenArchive(const fs::path& path, DownloadKind kind, std::string& error)
+   {
+      if (kind == DownloadKind::SevenZipArchive)
+      {
+         auto a = std::make_unique<SevenZipArchiveReader>();
+         if (!a->Open(path, error))
+            return nullptr;
+         return a;
+      }
+      auto a = std::make_unique<ZipArchiveReader>();
+      if (!a->Open(path, error))
+         return nullptr;
+      return a;
+   }
+
+   std::vector<std::string> ListFolderFiles(const fs::path& folder)
+   {
+      std::vector<std::string> names;
+      std::error_code ec;
+      for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec))
+      {
+         std::error_code ec2;
+         if (it->is_regular_file(ec2))
+            names.push_back(PathToUtf8(it->path().filename()));
+      }
+      return names;
+   }
+
+   // Renames the backglasses of the table folder after their table (B2S looks for <table>.directb2s),
+   // only for files this import wrote: user files of a shared tables folder are never touched
+   void ApplyBackglassRenames(ImportResult& r)
+   {
+      if (r.tableFolder.empty())
+         return;
+      std::vector<std::string> written;
+      for (const auto& f : r.files)
+         if (f.destination == Destination::TableFolder)
+            written.push_back(ToLower(PathToUtf8(f.path.filename())));
+      if (written.empty())
+         return;
+      const auto wasWritten = [&](const std::string& name) { return std::find(written.begin(), written.end(), ToLower(name)) != written.end(); };
+      for (const TableKit::Rename& rn : TableKit::PlanBackglassRenames(ListFolderFiles(r.tableFolder)))
+      {
+         if (!wasWritten(rn.from) && !wasWritten(StemOf(rn.to) + ".vpx"))
+            continue;
+         const fs::path from = r.tableFolder / PathFromUtf8(rn.from);
+         const fs::path to = r.tableFolder / PathFromUtf8(rn.to);
+         std::error_code ec;
+         if (fs::exists(to, ec))
+            continue;
+         fs::rename(from, to, ec);
+         if (ec)
+            continue;
+         for (auto& f : r.files)
+            if (f.path == from)
+               f.path = to;
+         r.renamed.push_back(rn.from + " -> " + rn.to);
+      }
+   }
+
+   void CollectPieces(ImportResult& r)
+   {
+      for (const auto& f : r.files)
+      {
+         const std::string name = PathToUtf8(f.path.filename());
+         const std::string ext = LowerExtension(name);
+         if (f.destination == Destination::TableFolder && ext == ".vpx")
+            r.pieces.push_back({ TableKit::ItemKind::Table, StemOf(name) });
+         else if (f.destination == Destination::TableFolder && ext == ".directb2s")
+            r.pieces.push_back({ TableKit::ItemKind::Backglass, StemOf(name) });
+         else if (f.destination == Destination::RomsFolder && ext == ".zip")
+            r.pieces.push_back({ TableKit::ItemKind::Rom, StemOf(name) });
+      }
+   }
+
+   constexpr int64_t kPackPickMaxAgeMs = 2ll * 3600ll * 1000ll;
 }
 
 fs::path ResolveRomsFolder(const ImportSettings& settings, const fs::path& tableFolder)
@@ -234,28 +415,32 @@ fs::path ResolveRomsFolder(const ImportSettings& settings, const fs::path& table
 bool ListZipEntries(const fs::path& zipPath, std::vector<std::string>& outEntries, std::string& outError)
 {
    outEntries.clear();
-   ZipReader reader;
+   ZipArchiveReader reader;
    if (!reader.Open(zipPath, outError))
       return false;
-   const mz_uint n = mz_zip_reader_get_num_files(&reader.zip);
-   for (mz_uint i = 0; i < n; i++)
-   {
-      if (mz_zip_reader_is_file_a_directory(&reader.zip, i))
-         continue;
-      mz_zip_archive_file_stat st;
-      if (!mz_zip_reader_file_stat(&reader.zip, i, &st))
-         continue;
-      outEntries.emplace_back(st.m_filename);
-   }
+   for (const auto& e : reader.Entries())
+      outEntries.push_back(e.raw);
    return true;
 }
 
-ImportResult ImportDownload(const fs::path& downloadPath, const ImportSettings& settings, const std::vector<Pick>& picks)
+bool ListArchiveEntries(const fs::path& archivePath, std::vector<std::string>& outEntries, std::string& outError)
+{
+   outEntries.clear();
+   const DownloadKind kind = ClassifyDownload(PathToUtf8(archivePath.filename())) == DownloadKind::SevenZipArchive || SevenZip::HasSignature(archivePath) ? DownloadKind::SevenZipArchive : DownloadKind::ZipArchive;
+   const std::unique_ptr<Archive> archive = OpenArchive(archivePath, kind, outError);
+   if (!archive)
+      return false;
+   for (const auto& e : archive->Entries())
+      outEntries.push_back(e.raw);
+   return true;
+}
+
+ImportResult ImportDownload(const fs::path& downloadPath, const ImportSettings& settings, const std::vector<Pick>& picks, int64_t nowMs)
 {
    ImportResult r;
    const std::string fileName = PathToUtf8(downloadPath.filename());
    const DownloadKind kind = ClassifyDownload(fileName);
-   const std::optional<size_t> pick = MatchPick(fileName, picks);
+   std::optional<size_t> pick = MatchPick(fileName, picks);
    const std::vector<std::string> romNames = AllRomNames(picks);
 
    if (kind == DownloadKind::Partial || kind == DownloadKind::Other)
@@ -268,7 +453,7 @@ ImportResult ImportDownload(const fs::path& downloadPath, const ImportSettings& 
       if (pick.has_value())
       {
          r.status = ImportStatus::Unsupported;
-         r.message = fileName + ": .rar / .7z archives are not extracted yet, extract it manually into your table folder";
+         r.message = fileName + ": .rar archives can't be unpacked automatically - unpack it manually into your table folder (ROM zips into pinmame/roms)";
       }
       return r;
    }
@@ -295,8 +480,17 @@ ImportResult ImportDownload(const fs::path& downloadPath, const ImportSettings& 
 
    auto setTableFolder = [&](const std::string& fallbackTitle)
    {
-      r.tableName = MakeSafeFolderName(pick.has_value() && !picks[*pick].folderName.empty() ? picks[*pick].folderName : fallbackTitle);
-      r.tableFolder = settings.tableRoot / PathFromUtf8(r.tableName);
+      r.gameId = pick.has_value() ? picks[*pick].gameId : std::string();
+      if (pick.has_value() && !picks[*pick].installedTableFolder.empty())
+      {
+         r.tableFolder = PathFromUtf8(picks[*pick].installedTableFolder);
+         r.tableName = PathToUtf8(r.tableFolder.filename());
+      }
+      else
+      {
+         r.tableName = MakeSafeFolderName(pick.has_value() && !picks[*pick].folderName.empty() ? picks[*pick].folderName : fallbackTitle);
+         r.tableFolder = settings.tableRoot / PathFromUtf8(r.tableName);
+      }
       r.romsFolder = ResolveRomsFolder(settings, r.tableFolder);
    };
 
@@ -323,17 +517,23 @@ ImportResult ImportDownload(const fs::path& downloadPath, const ImportSettings& 
    if (kind == DownloadKind::Table || kind == DownloadKind::Backglass)
    {
       setTableFolder(StemOf(fileName));
-      const bool ok = place(r.tableFolder, fileName, downloadSize, Destination::TableFolder,
-         [&](const fs::path& folder, const std::string& name, std::string& error) { return CopyFileAtomically(downloadPath, folder, name, error); });
+      // A backglass is named after the table next to it so B2S picks it up
+      const std::string name = kind == DownloadKind::Backglass ? TableKit::BackglassFileName(ListFolderFiles(r.tableFolder), fileName) : fileName;
+      const bool ok = place(r.tableFolder, name, downloadSize, Destination::TableFolder,
+         [&](const fs::path& folder, const std::string& n, std::string& error) { return CopyFileAtomically(downloadPath, folder, n, error); });
       if (ok)
+      {
+         ApplyBackglassRenames(r);
+         CollectPieces(r);
          Summarize(r);
+      }
       return r;
    }
 
-   // Zip archive
-   std::vector<std::string> entries;
+   // Archives (.zip / .7z)
    std::string error;
-   if (!ListZipEntries(downloadPath, entries, error))
+   const std::unique_ptr<Archive> archive = OpenArchive(downloadPath, kind, error);
+   if (!archive)
    {
       if (pick.has_value())
       {
@@ -342,7 +542,10 @@ ImportResult ImportDownload(const fs::path& downloadPath, const ImportSettings& 
       }
       return r;
    }
-   const ZipContent content = ClassifyZip(fileName, entries, romNames);
+   std::vector<std::string> rawNames;
+   for (const auto& e : archive->Entries())
+      rawNames.push_back(e.raw);
+   const ZipContent content = ClassifyZip(fileName, rawNames, romNames);
    if (content == ZipContent::Unknown)
    {
       r.status = ImportStatus::Ignored;
@@ -350,44 +553,64 @@ ImportResult ImportDownload(const fs::path& downloadPath, const ImportSettings& 
    }
    if (content == ZipContent::RomSet)
    {
+      if (kind != DownloadKind::ZipArchive)
+      {
+         if (pick.has_value())
+         {
+            r.status = ImportStatus::Unsupported;
+            r.message = fileName + ": PinMAME needs ROM sets as .zip files - repack it as " + StemOf(fileName) + ".zip";
+         }
+         return r;
+      }
       setTableFolder(pick.has_value() ? picks[*pick].folderName : StemOf(fileName));
       r.tableName = StemOf(fileName);
       const bool ok = place(r.romsFolder, fileName, downloadSize, Destination::RomsFolder,
          [&](const fs::path& folder, const std::string& name, std::string& err) { return CopyFileAtomically(downloadPath, folder, name, err); });
       if (ok)
       {
+         CollectPieces(r);
          Summarize(r);
          r.message = (r.status == ImportStatus::Imported ? "Imported ROM " : "ROM already present: ") + fileName;
       }
       return r;
    }
+   if (content == ZipContent::PackArchive && !pick.has_value() && nowMs != 0)
+      pick = MostRecentPick(picks, nowMs, kPackPickMaxAgeMs);
+   if (content == ZipContent::PackArchive && !pick.has_value())
+   {
+      r.status = ImportStatus::Ignored; // A pack can't be placed without knowing its table
+      r.message = fileName + ": PUP / alt sound / alt color pack found, use Get it on its table first";
+      return r;
+   }
+
+   std::vector<std::string> safeNames;
+   for (const auto& raw : rawNames)
+      if (auto safe = SanitizeEntryPath(raw))
+         safeNames.push_back(std::move(*safe));
+   const std::string romHint = pick.has_value() && !picks[*pick].romNames.empty() ? picks[*pick].romNames.front() : std::string();
+   std::vector<TableKit::PackPlan> plans = TableKit::PlanPacks(safeNames, StemOf(fileName), romHint);
+   if (content == ZipContent::TableArchive) // Only packs in their own folder inside a table archive
+      std::erase_if(plans, [](const TableKit::PackPlan& p) { return p.root.empty(); });
+   std::vector<int> planFiles(plans.size(), 0);
 
    // Table archive: name the folder after the pick, else the first table file, else the archive
    std::string firstTable;
-   for (const auto& e : entries)
-      if (const auto safe = SanitizeEntryPath(e); safe && LowerExtension(*safe) == ".vpx")
+   for (const auto& e : safeNames)
+      if (LowerExtension(e) == ".vpx")
       {
-         firstTable = PathToUtf8(PathFromUtf8(*safe).stem());
+         firstTable = PathToUtf8(PathFromUtf8(e).stem());
          break;
       }
    setTableFolder(firstTable.empty() ? StemOf(fileName) : firstTable);
+   std::vector<std::string> archiveTables; // Table files of the archive (flattened names)
+   for (const auto& e : safeNames)
+      if (LowerExtension(e) == ".vpx")
+         archiveTables.push_back(PathToUtf8(PathFromUtf8(e).filename()));
 
-   ZipReader reader;
-   if (!reader.Open(downloadPath, error))
+   const auto& entries = archive->Entries();
+   for (size_t i = 0; i < entries.size(); i++)
    {
-      r.status = ImportStatus::Failed;
-      r.message = fileName + ": " + error;
-      return r;
-   }
-   const mz_uint n = mz_zip_reader_get_num_files(&reader.zip);
-   for (mz_uint i = 0; i < n; i++)
-   {
-      if (mz_zip_reader_is_file_a_directory(&reader.zip, i))
-         continue;
-      mz_zip_archive_file_stat st;
-      if (!mz_zip_reader_file_stat(&reader.zip, i, &st))
-         continue;
-      const std::string raw = st.m_filename;
+      const std::string& raw = entries[i].raw;
       const auto safe = SanitizeEntryPath(raw);
       if (!safe)
       {
@@ -395,28 +618,57 @@ ImportResult ImportDownload(const fs::path& downloadPath, const ImportSettings& 
          r.skipped.push_back(raw + ": unsafe path (rejected)");
          continue;
       }
-      const EntryRoute route = RouteArchiveEntry(*safe, romNames);
-      if (route.destination == Destination::Skip)
-      {
-         r.skipped.push_back(*safe + ": " + route.reason);
-         continue;
-      }
-      if (st.m_is_encrypted || !st.m_is_supported)
-      {
-         r.skipped.push_back(*safe + ": encrypted or unsupported compression");
-         continue;
-      }
-      const fs::path folder = route.destination == Destination::RomsFolder ? r.romsFolder : r.tableFolder;
-      const bool ok = place(folder, route.fileName, st.m_uncomp_size, route.destination,
-         [&](const fs::path& f, const std::string& name, std::string& err)
+      fs::path folder;
+      std::string name;
+      Destination dest = Destination::Skip;
+      for (size_t p = 0; p < plans.size() && dest == Destination::Skip; p++)
+         if (const auto rel = TableKit::RoutePackEntry(plans[p], *safe))
          {
-            return WriteAtomically(f, name,
+            const fs::path relPath = PathFromUtf8(*rel);
+            folder = TableKit::PackFolder(plans[p], r.tableFolder, r.romsFolder, settings.pupVideosFolder) / relPath.parent_path();
+            name = PathToUtf8(relPath.filename());
+            dest = Destination::PackFolder;
+            planFiles[p]++;
+         }
+      if (dest == Destination::Skip && content == ZipContent::TableArchive)
+      {
+         const EntryRoute route = RouteArchiveEntry(*safe, romNames);
+         if (route.destination == Destination::Skip)
+         {
+            r.skipped.push_back(*safe + ": " + route.reason);
+            continue;
+         }
+         dest = route.destination;
+         name = route.fileName;
+         folder = dest == Destination::RomsFolder ? r.romsFolder : r.tableFolder;
+         if (dest == Destination::TableFolder && LowerExtension(name) == ".directb2s")
+         {
+            // Named after its table (already there or in this archive) so B2S picks it up
+            std::vector<std::string> names = ListFolderFiles(r.tableFolder);
+            names.insert(names.end(), archiveTables.begin(), archiveTables.end());
+            name = TableKit::BackglassFileName(names, name);
+         }
+      }
+      if (dest == Destination::Skip)
+      {
+         r.skipped.push_back(*safe + ": not part of the pack");
+         continue;
+      }
+      if (!entries[i].unsupported.empty())
+      {
+         r.skipped.push_back(*safe + ": " + entries[i].unsupported);
+         continue;
+      }
+      const bool ok = place(folder, name, entries[i].size, dest,
+         [&](const fs::path& f, const std::string& n, std::string& err)
+         {
+            return WriteAtomically(f, n,
                [&](std::ofstream& out)
                {
-                  OutStream os { &out };
-                  if (!mz_zip_reader_extract_to_callback(&reader.zip, i, &OutStream::Write, &os, 0))
+                  if (!archive->Extract(i, out, err))
                   {
-                     err = "Failed extracting " + *safe;
+                     if (err.empty())
+                        err = "Failed extracting " + *safe;
                      return false;
                   }
                   return true;
@@ -428,11 +680,23 @@ ImportResult ImportDownload(const fs::path& downloadPath, const ImportSettings& 
    }
    if (r.files.empty())
    {
-      r.status = ImportStatus::Ignored;
-      r.message = fileName + ": no table files found";
+      const bool tooLarge = std::any_of(entries.begin(), entries.end(), [](const ArchiveEntry& e) { return !e.unsupported.empty(); });
+      r.status = tooLarge ? ImportStatus::Unsupported : ImportStatus::Ignored;
+      r.message = tooLarge ? fileName + ": cannot be unpacked automatically (encrypted or too large), unpack it manually" : fileName + ": no table files found";
       return r;
    }
-   Summarize(r);
+   ApplyBackglassRenames(r);
+   CollectPieces(r);
+   std::string packNotes;
+   for (size_t p = 0; p < plans.size(); p++)
+      if (planFiles[p] > 0)
+      {
+         r.pieces.push_back({ TableKit::PackItemKind(plans[p].kind), plans[p].targetName });
+         if (!packNotes.empty())
+            packNotes += ", ";
+         packNotes += std::string(TableKit::PackLabel(plans[p].kind)) + ' ' + plans[p].targetName;
+      }
+   Summarize(r, packNotes);
    return r;
 }
 

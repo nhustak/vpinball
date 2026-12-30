@@ -25,8 +25,9 @@ enum class DownloadKind
 {
    Table,              // .vpx
    Backglass,          // .directb2s
-   ZipArchive,         // .zip (table archive or ROM set)
-   UnsupportedArchive, // .rar / .7z: recognized, not extracted yet (manual extraction)
+   ZipArchive,         // .zip (table archive, pack or ROM set)
+   SevenZipArchive,    // .7z (table archive or pack), unpacked with the LZMA SDK decoder
+   UnsupportedArchive, // .rar: recognized, not extracted (manual extraction)
    Partial,            // Browser download in progress (.crdownload, .part, .tmp, .download, .partial)
    Other               // Anything else: ignored
 };
@@ -52,6 +53,7 @@ enum class Destination
 {
    TableFolder, // Next to the .vpx
    RomsFolder,  // PinMAME roms folder
+   PackFolder,  // PUP pack / alt sound / alt color folder (see TableKit::PackFolder)
    Skip
 };
 
@@ -72,7 +74,8 @@ EntryRoute RouteArchiveEntry(std::string_view sanitizedPath, const std::vector<s
 enum class ZipContent
 {
    TableArchive, // Contains at least one .vpx or .directb2s (or table scripts)
-   RomSet,       // No table files and its stem is a known ROM name: copied as-is to the roms folder
+   PackArchive,  // No table files but a PUP pack, alt sound or alt color pack (see TableKit::PlanPacks)
+   RomSet,       // No table files nor pack and its stem is a known ROM name: copied as-is to the roms folder
    Unknown       // Not a table archive: left alone
 };
 
@@ -84,13 +87,17 @@ struct Pick
    std::string gameId;
    std::string gameName;     // "Medieval Madness"
    std::string folderName;   // "Medieval Madness (Williams 1997)"
-   std::vector<std::string> romNames; // ROM set names from the catalog ("mm_109c")
+   std::vector<std::string> romNames; // ROM set names from the catalog ("mm_109c"), the table's ROM first
+   std::string installedTableFolder;  // UTF-8 folder of the table when already installed (packs / backglass go next to it)
    int64_t pickedAtMs = 0;
 };
 
 // Finds the pick a downloaded file belongs to: the normalized file name must contain the normalized
 // game name (word aligned) or one of its ROM names. Most recent pick wins. nullopt when none matches.
 std::optional<size_t> MatchPick(std::string_view downloadFileName, const std::vector<Pick>& picks);
+
+// Most recent pick made at most maxAgeMs before nowMs (pack downloads rarely carry the game name)
+std::optional<size_t> MostRecentPick(const std::vector<Pick>& picks, int64_t nowMs, int64_t maxAgeMs);
 
 // Duplicate / overwrite handling -------------------------------------------------------------------
 

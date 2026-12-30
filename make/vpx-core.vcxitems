@@ -1228,6 +1228,12 @@
     <ClCompile Include="$(SolutionDir)/../../src/utils/TableImporter.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../src/utils/TableKit.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../src/utils/SevenZipReader.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="$(SolutionDir)/../../src/utils/TableBrowserService.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/utils/TableHash.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/utils/TableTelemetry.cpp">
@@ -1290,6 +1296,86 @@
     </ClCompile>
     <ClCompile Include="$(SolutionDir)/../../third-party/include/gpuprofiler.cpp" />
     <ClCompile Include="$(SolutionDir)/../../third-party/include/miniz/miniz.c">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <GenerateXMLDocumentationFiles>false</GenerateXMLDocumentationFiles>
+      <FileType>CppCode</FileType>
+    </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../third-party/include/lzma-sdk/7zArcIn.c">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <GenerateXMLDocumentationFiles>false</GenerateXMLDocumentationFiles>
+      <FileType>CppCode</FileType>
+    </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../third-party/include/lzma-sdk/7zBuf.c">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <GenerateXMLDocumentationFiles>false</GenerateXMLDocumentationFiles>
+      <FileType>CppCode</FileType>
+    </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../third-party/include/lzma-sdk/7zCrc.c">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <GenerateXMLDocumentationFiles>false</GenerateXMLDocumentationFiles>
+      <FileType>CppCode</FileType>
+    </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../third-party/include/lzma-sdk/7zCrcOpt.c">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <GenerateXMLDocumentationFiles>false</GenerateXMLDocumentationFiles>
+      <FileType>CppCode</FileType>
+    </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../third-party/include/lzma-sdk/7zDecPpmd.c">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <GenerateXMLDocumentationFiles>false</GenerateXMLDocumentationFiles>
+      <FileType>CppCode</FileType>
+    </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../third-party/include/lzma-sdk/7zStream.c">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <GenerateXMLDocumentationFiles>false</GenerateXMLDocumentationFiles>
+      <FileType>CppCode</FileType>
+    </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../third-party/include/lzma-sdk/Bcj2.c">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <GenerateXMLDocumentationFiles>false</GenerateXMLDocumentationFiles>
+      <FileType>CppCode</FileType>
+    </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../third-party/include/lzma-sdk/Bra.c">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <GenerateXMLDocumentationFiles>false</GenerateXMLDocumentationFiles>
+      <FileType>CppCode</FileType>
+    </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../third-party/include/lzma-sdk/Bra86.c">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <GenerateXMLDocumentationFiles>false</GenerateXMLDocumentationFiles>
+      <FileType>CppCode</FileType>
+    </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../third-party/include/lzma-sdk/BraIA64.c">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <GenerateXMLDocumentationFiles>false</GenerateXMLDocumentationFiles>
+      <FileType>CppCode</FileType>
+    </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../third-party/include/lzma-sdk/CpuArch.c">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <GenerateXMLDocumentationFiles>false</GenerateXMLDocumentationFiles>
+      <FileType>CppCode</FileType>
+    </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../third-party/include/lzma-sdk/Delta.c">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <GenerateXMLDocumentationFiles>false</GenerateXMLDocumentationFiles>
+      <FileType>CppCode</FileType>
+    </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../third-party/include/lzma-sdk/Lzma2Dec.c">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <GenerateXMLDocumentationFiles>false</GenerateXMLDocumentationFiles>
+      <FileType>CppCode</FileType>
+    </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../third-party/include/lzma-sdk/LzmaDec.c">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <GenerateXMLDocumentationFiles>false</GenerateXMLDocumentationFiles>
+      <FileType>CppCode</FileType>
+    </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../third-party/include/lzma-sdk/Ppmd7.c">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <GenerateXMLDocumentationFiles>false</GenerateXMLDocumentationFiles>
+      <FileType>CppCode</FileType>
+    </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../third-party/include/lzma-sdk/Ppmd7Dec.c">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
       <GenerateXMLDocumentationFiles>false</GenerateXMLDocumentationFiles>
       <FileType>CppCode</FileType>
@@ -2308,6 +2394,8 @@
     <ClInclude Include="$(SolutionDir)/../../src/utils/VpsCatalog.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/TableImport.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/TableImporter.h" />
+    <ClInclude Include="$(SolutionDir)/../../src/utils/TableKit.h" />
+    <ClInclude Include="$(SolutionDir)/../../src/utils/SevenZipReader.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/TableBrowserService.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/TableHash.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/TableTelemetry.h" />
@@ -2401,6 +2489,23 @@
     <ClInclude Include="$(SolutionDir)/../../third-party/include/serial.h" />
     <ClInclude Include="$(SolutionDir)/../../third-party/include/mINI/ini.h" />
     <ClInclude Include="$(SolutionDir)/../../third-party/include/miniz/miniz.h" />
+    <ClInclude Include="$(SolutionDir)/../../third-party/include/lzma-sdk/7z.h" />
+    <ClInclude Include="$(SolutionDir)/../../third-party/include/lzma-sdk/7zBuf.h" />
+    <ClInclude Include="$(SolutionDir)/../../third-party/include/lzma-sdk/7zCrc.h" />
+    <ClInclude Include="$(SolutionDir)/../../third-party/include/lzma-sdk/7zTypes.h" />
+    <ClInclude Include="$(SolutionDir)/../../third-party/include/lzma-sdk/7zVersion.h" />
+    <ClInclude Include="$(SolutionDir)/../../third-party/include/lzma-sdk/7zWindows.h" />
+    <ClInclude Include="$(SolutionDir)/../../third-party/include/lzma-sdk/Bcj2.h" />
+    <ClInclude Include="$(SolutionDir)/../../third-party/include/lzma-sdk/Bra.h" />
+    <ClInclude Include="$(SolutionDir)/../../third-party/include/lzma-sdk/Compiler.h" />
+    <ClInclude Include="$(SolutionDir)/../../third-party/include/lzma-sdk/CpuArch.h" />
+    <ClInclude Include="$(SolutionDir)/../../third-party/include/lzma-sdk/Delta.h" />
+    <ClInclude Include="$(SolutionDir)/../../third-party/include/lzma-sdk/Lzma2Dec.h" />
+    <ClInclude Include="$(SolutionDir)/../../third-party/include/lzma-sdk/LzmaDec.h" />
+    <ClInclude Include="$(SolutionDir)/../../third-party/include/lzma-sdk/Ppmd.h" />
+    <ClInclude Include="$(SolutionDir)/../../third-party/include/lzma-sdk/Ppmd7.h" />
+    <ClInclude Include="$(SolutionDir)/../../third-party/include/lzma-sdk/Precomp.h" />
+    <ClInclude Include="$(SolutionDir)/../../third-party/include/lzma-sdk/RotateDefs.h" />
     <ClInclude Include="$(SolutionDir)/../../third-party/include/qoi/qoi.h" />
     <ClInclude Include="$(SolutionDir)/../../third-party/include/ThreadPool.h" />
     <ClInclude Include="$(SolutionDir)/../../third-party/include/pole/pole.h" />

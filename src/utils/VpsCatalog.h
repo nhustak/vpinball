@@ -41,6 +41,11 @@ struct FileEntry
    std::string tableFormat; // Table entries: "VPX", "FP", "FX3", ...
    std::string edition;
    std::string parentId;
+   std::string imgUrl;       // Screenshot (table / backglass entries)
+   std::string folder;       // Alt color entries: target folder (ROM name)
+   std::string fileName;     // Alt color entries: main file name ("afm_113b.cRZ")
+   std::string type;         // Alt color entries: "Serum", "Pin2DMD", ...
+   std::string gameFileName; // Table entries: file name of the table when VPS knows it
    std::vector<std::string> authors;
    std::vector<std::string> features;
    std::vector<Url> urls;
@@ -52,6 +57,10 @@ struct FileEntry
    // First URL not flagged as broken, else the first URL, else empty
    std::string PrimaryUrl() const;
    bool HasUsableUrl() const;
+   // Case insensitive feature lookup ("incl. B2S", "no ROM", "FullDMD")
+   bool HasFeature(std::string_view feature) const;
+   // ROM entries: the ROM set name ("afm_113b"), taken from name else version when it looks like one
+   std::string RomSetName() const;
    // Most recent of updatedAt / createdAt
    int64_t LastChange() const { return updatedAt > createdAt ? updatedAt : createdAt; }
    std::string AuthorsLabel(size_t maxAuthors = 4) const;
@@ -68,6 +77,13 @@ struct Game
    std::vector<FileEntry> tableFiles;
    std::vector<FileEntry> b2sFiles;
    std::vector<FileEntry> romFiles;
+   std::vector<FileEntry> pupPackFiles;
+   std::vector<FileEntry> altSoundFiles;
+   std::vector<FileEntry> altColorFiles;
+   std::vector<FileEntry> soundFiles;
+   std::vector<FileEntry> wheelArtFiles;
+   std::vector<FileEntry> mediaPackFiles;
+   std::string imgUrl; // Game screenshot (usually the backglass)
    int64_t updatedAt = 0;
 
    bool HasVpxTable() const;
@@ -140,17 +156,26 @@ public:
    void Clear();
    // Adds a local table name, e.g. "Medieval Madness (Williams 1997) VPW 1.0.1"
    void Add(std::string_view tableNameOrStem);
+   // Same, remembering the local table file (UTF-8 path) for FindPath
+   void Add(std::string_view tableNameOrStem, std::string_view tablePath);
    size_t Size() const { return m_names.size(); }
    // True when a local table name equals the normalized game name, or starts with it at a word
    // boundary (the following word must not be a digit-only sequel marker like "2" or "ii" when the
    // game name itself has none).
    bool Contains(const Game& game) const;
+   // Local table file of a matching entry added with a path (exact name matches first), empty when none
+   std::string FindPath(const Game& game) const;
 
 private:
+   static bool Matches(const std::string& localName, const std::string& gameName);
    std::vector<std::string> m_names;
+   std::vector<std::string> m_paths; // Parallel to m_names, empty when unknown
    std::unordered_set<std::string> m_exact;
 };
 
 std::string FormatDate(int64_t msSinceEpoch); // "2026-12-30", empty when 0
+
+// True for PinMAME ROM set names: 1 to 32 characters, letters, digits, '_', '-' or '.', at least one letter
+bool LooksLikeRomName(std::string_view name);
 
 }

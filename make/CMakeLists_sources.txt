@@ -625,6 +625,10 @@ set(VPX_SOURCES
    src/utils/TableImport.h
    src/utils/TableImporter.cpp
    src/utils/TableImporter.h
+   src/utils/TableKit.cpp
+   src/utils/TableKit.h
+   src/utils/SevenZipReader.cpp
+   src/utils/SevenZipReader.h
    src/utils/TableBrowserService.cpp
    src/utils/TableBrowserService.h
    src/utils/PackInventory.cpp
@@ -671,6 +675,39 @@ set(VPX_SOURCES
    third-party/include/tinyxml2/tinyxml2.h
    third-party/include/miniz/miniz.c
    third-party/include/miniz/miniz.h
+   third-party/include/lzma-sdk/7zArcIn.c
+   third-party/include/lzma-sdk/7zBuf.c
+   third-party/include/lzma-sdk/7zCrc.c
+   third-party/include/lzma-sdk/7zCrcOpt.c
+   third-party/include/lzma-sdk/7zDecPpmd.c
+   third-party/include/lzma-sdk/7zStream.c
+   third-party/include/lzma-sdk/Bcj2.c
+   third-party/include/lzma-sdk/Bra.c
+   third-party/include/lzma-sdk/Bra86.c
+   third-party/include/lzma-sdk/BraIA64.c
+   third-party/include/lzma-sdk/CpuArch.c
+   third-party/include/lzma-sdk/Delta.c
+   third-party/include/lzma-sdk/Lzma2Dec.c
+   third-party/include/lzma-sdk/LzmaDec.c
+   third-party/include/lzma-sdk/Ppmd7.c
+   third-party/include/lzma-sdk/Ppmd7Dec.c
+   third-party/include/lzma-sdk/7z.h
+   third-party/include/lzma-sdk/7zBuf.h
+   third-party/include/lzma-sdk/7zCrc.h
+   third-party/include/lzma-sdk/7zTypes.h
+   third-party/include/lzma-sdk/7zVersion.h
+   third-party/include/lzma-sdk/7zWindows.h
+   third-party/include/lzma-sdk/Bcj2.h
+   third-party/include/lzma-sdk/Bra.h
+   third-party/include/lzma-sdk/Compiler.h
+   third-party/include/lzma-sdk/CpuArch.h
+   third-party/include/lzma-sdk/Delta.h
+   third-party/include/lzma-sdk/Lzma2Dec.h
+   third-party/include/lzma-sdk/LzmaDec.h
+   third-party/include/lzma-sdk/Ppmd.h
+   third-party/include/lzma-sdk/Ppmd7.h
+   third-party/include/lzma-sdk/Precomp.h
+   third-party/include/lzma-sdk/RotateDefs.h
    third-party/include/textedit/languages/TextEditorVbs.h
    third-party/include/textedit/TextEditor.cpp
    third-party/include/textedit/TextEditor.h
@@ -1074,5 +1111,44 @@ set_source_files_properties(
    src/utils/VpsCatalog.cpp
    src/utils/TableImport.cpp
    src/utils/TableImporter.cpp
+   src/utils/TableKit.cpp
+   src/utils/SevenZipReader.cpp
+   third-party/include/lzma-sdk/7zArcIn.c
+   third-party/include/lzma-sdk/7zBuf.c
+   third-party/include/lzma-sdk/7zCrc.c
+   third-party/include/lzma-sdk/7zCrcOpt.c
+   third-party/include/lzma-sdk/7zDecPpmd.c
+   third-party/include/lzma-sdk/7zStream.c
+   third-party/include/lzma-sdk/Bcj2.c
+   third-party/include/lzma-sdk/Bra.c
+   third-party/include/lzma-sdk/Bra86.c
+   third-party/include/lzma-sdk/BraIA64.c
+   third-party/include/lzma-sdk/CpuArch.c
+   third-party/include/lzma-sdk/Delta.c
+   third-party/include/lzma-sdk/Lzma2Dec.c
+   third-party/include/lzma-sdk/LzmaDec.c
+   third-party/include/lzma-sdk/Ppmd7.c
+   third-party/include/lzma-sdk/Ppmd7Dec.c
    PROPERTIES SKIP_PRECOMPILE_HEADERS ON
+)
+
+# LZMA SDK 7z decoder (public domain): compiled as C++ like miniz (7zDec.c is built through 7zDecPpmd.c)
+set_source_files_properties(
+   third-party/include/lzma-sdk/7zArcIn.c
+   third-party/include/lzma-sdk/7zBuf.c
+   third-party/include/lzma-sdk/7zCrc.c
+   third-party/include/lzma-sdk/7zCrcOpt.c
+   third-party/include/lzma-sdk/7zDecPpmd.c
+   third-party/include/lzma-sdk/7zStream.c
+   third-party/include/lzma-sdk/Bcj2.c
+   third-party/include/lzma-sdk/Bra.c
+   third-party/include/lzma-sdk/Bra86.c
+   third-party/include/lzma-sdk/BraIA64.c
+   third-party/include/lzma-sdk/CpuArch.c
+   third-party/include/lzma-sdk/Delta.c
+   third-party/include/lzma-sdk/Lzma2Dec.c
+   third-party/include/lzma-sdk/LzmaDec.c
+   third-party/include/lzma-sdk/Ppmd7.c
+   third-party/include/lzma-sdk/Ppmd7Dec.c
+   PROPERTIES LANGUAGE CXX
 )

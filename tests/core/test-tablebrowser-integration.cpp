@@ -108,7 +108,7 @@ TEST_CASE("Table browser: pages, menu entries and settings are wired")
 TEST_CASE("Table browser: pure modules build without the precompiled header in every project")
 {
    const std::string items = ReadRepo("make/vpx-core.vcxitems");
-   for (const char* file : { "VpsCatalog", "TableImport", "TableImporter" })
+   for (const char* file : { "VpsCatalog", "TableImport", "TableImporter", "TableKit", "SevenZipReader" })
    {
       INFO(file);
       const std::string entry = std::string("src/utils/") + file + ".cpp\">\n      <PrecompiledHeader>NotUsing</PrecompiledHeader>";
@@ -119,13 +119,13 @@ TEST_CASE("Table browser: pure modules build without the precompiled header in e
    CHECK(items.find("src/ui/live/ingameui/TableBrowserPage.cpp\" />") != std::string::npos);
 
    const std::string cmake = ReadRepo("make/CMakeLists_sources.txt");
-   for (const char* file : { "src/utils/VpsCatalog.cpp", "src/utils/TableImport.cpp", "src/utils/TableImporter.cpp", "src/utils/TableBrowserService.cpp", "src/ui/live/ingameui/TableBrowserPage.cpp" })
+   for (const char* file : { "src/utils/VpsCatalog.cpp", "src/utils/TableImport.cpp", "src/utils/TableImporter.cpp", "src/utils/TableKit.cpp", "src/utils/SevenZipReader.cpp", "src/utils/TableBrowserService.cpp", "src/ui/live/ingameui/TableBrowserPage.cpp" })
    {
       INFO(file);
       CHECK(cmake.find(file) != std::string::npos);
    }
    const std::string tests = ReadRepo("make/vpx-test.vcxproj");
-   for (const char* file : { "test-vpscatalog.cpp", "test-tableimport.cpp", "test-tablebrowser-integration.cpp" })
+   for (const char* file : { "test-vpscatalog.cpp", "test-tableimport.cpp", "test-tablebrowser-integration.cpp", "test-tablekit.cpp" })
    {
       INFO(file);
       CHECK(tests.find(std::string("tests/core/") + file + "\">\n        <PrecompiledHeader>NotUsing</PrecompiledHeader>") != std::string::npos);
@@ -133,10 +133,93 @@ TEST_CASE("Table browser: pure modules build without the precompiled header in e
    }
 }
 
+TEST_CASE("Table browser: LZMA SDK 7z decoder is built in every project")
+{
+   static const char* const kLzmaSources[] = { "7zArcIn.c", "7zBuf.c", "7zCrc.c", "7zCrcOpt.c", "7zDecPpmd.c", "7zStream.c", "Bcj2.c", "Bra.c", "Bra86.c", "BraIA64.c", "CpuArch.c",
+      "Delta.c", "Lzma2Dec.c", "LzmaDec.c", "Ppmd7.c", "Ppmd7Dec.c" };
+   const std::string items = ReadRepo("make/vpx-core.vcxitems");
+   const std::string filters = ReadRepo("make/vpx-core.vcxitems.filters");
+   const std::string cmake = ReadRepo("make/CMakeLists_sources.txt");
+   const size_t skipPch = cmake.find("PROPERTIES SKIP_PRECOMPILE_HEADERS ON");
+   const size_t asCxx = cmake.find("PROPERTIES LANGUAGE CXX");
+   REQUIRE(skipPch != std::string::npos);
+   REQUIRE(asCxx != std::string::npos);
+   for (const char* file : kLzmaSources)
+   {
+      INFO(file);
+      const std::string path = std::string("third-party/include/lzma-sdk/") + file;
+      CHECK(ReadRepo(path).size() > 0);
+      CHECK(items.find(path + "\">\n      <PrecompiledHeader>NotUsing</PrecompiledHeader>") != std::string::npos);
+      CHECK(filters.find(path) != std::string::npos);
+      // Listed as a source, without the precompiled header, compiled as C++ (like miniz)
+      const size_t first = cmake.find(path);
+      CHECK(first < skipPch);
+      CHECK(cmake.find(path, first + 1) != std::string::npos);
+      CHECK(cmake.rfind(path, asCxx) != std::string::npos);
+   }
+   // 7zDec.c is compiled through 7zDecPpmd.c (adds PPMd support): never compiled on its own
+   CHECK(items.find("lzma-sdk/7zDec.c\"") == std::string::npos);
+   CHECK(cmake.find("lzma-sdk/7zDec.c\n") == std::string::npos);
+   const std::string wrapper = ReadRepo("third-party/include/lzma-sdk/7zDecPpmd.c");
+   CHECK(wrapper.find("#define Z7_PPMD_SUPPORT") < wrapper.find("#include \"7zDec.c\""));
+   const std::string readme = ReadRepo("third-party/include/lzma-sdk/README.md");
+   CHECK(readme.find("public domain") != std::string::npos);
+}
+
+TEST_CASE("Table browser: Get it, screenshots and the missing warning are wired")
+{
+   const std::string props = ReadRepo("src/core/Settings_properties.inl");
+   CHECK(props.find("PropString(TableBrowser, PupVideosFolder, \"PUP Packs Folder\"s") != std::string::npos);
+   CHECK(props.find("PropBool(TableBrowser, ShowScreenshots, \"Show Screenshots\"s") != std::string::npos);
+
+   const std::string service = ReadRepo("src/utils/TableBrowserService.cpp");
+   CHECK(service.find("c.import.pupVideosFolder = PupVideosFolderFromSettings();") != std::string::npos);
+   CHECK(service.find("TableKit::ApplyImport(kit.list, piece, &m_importedIds);") != std::string::npos);
+   CHECK(service.find("TableImport::ImportDownload(path, config.import, picks, NowMs())") != std::string::npos);
+   for (const char* plugin : { "\"PinMAME\", \"PinMAMEPath\"", "\"AltSound\", \"Folder\"", "\"Serum\", \"SerumPath\"", "\"PUP\", \"PUPFolder\"" })
+   {
+      INFO(plugin);
+      CHECK(service.find(plugin) != std::string::npos);
+   }
+
+   const std::string page = ReadRepo("src/ui/live/ingameui/TableBrowserPage.cpp");
+   CHECK(page.find("service.StartKit(game, tableIndex, includeOptional)") != std::string::npos);
+   CHECK(page.find("VPX::TableKit::MissingSummary(list)") != std::string::npos);
+   CHECK(page.find("VPX::TableKit::GameImageUrls(game, tableIndex)") != std::string::npos);
+   CHECK(page.find("BaseTexture::CreateFromFile(path, 768)") != std::string::npos);
+   CHECK(page.find("GetIt(*game, ChecklistTable(*game), false);") != std::string::npos); // Right flipper / Enter
+   CHECK(page.find("Settings::m_propTableBrowser_PupVideosFolder") != std::string::npos);
+   CHECK(page.find("Settings::m_propTableBrowser_ShowScreenshots") != std::string::npos);
+   CHECK(page.find(".rar archives must be unpacked manually") != std::string::npos);
+   CHECK(page.find("need manual extraction for now") == std::string::npos);
+
+   const std::string live = ReadRepo("src/ui/live/LiveUI.cpp");
+   CHECK(live.find("service.UpdateKits();") != std::string::npos);
+   CHECK(live.find("VPX::TableKit::MissingSummary(kit.list)") != std::string::npos);
+   CHECK(live.find("PushNotification(\"\"s, 0, it->second.first, false); // Complete or dismissed") != std::string::npos);
+}
+
+TEST_CASE("Upstream f860b25b merge keeps the fork changes and brings the upstream fixes")
+{
+   // Fork: the VR window title test added with the editor title; upstream: the unclaimed embedded output test
+   const std::string window = ReadRepo("tests/render/test-window.cpp");
+   CHECK(window.find("wnd.SetTitle(\"table.vpx - Visual Pinball X\"s); // No SDL window to update") != std::string::npos);
+   CHECK(window.find("TEST_CASE(\"Unclaimed embedded ancillary output keeps scene postprocessing [render]\")") != std::string::npos);
+   CHECK(window.find("<<<<<<<") == std::string::npos);
+   // Upstream fixes: color grade of unclaimed embedded outputs, plunger release inference, comment toggle
+   const std::string renderer = ReadRepo("src/renderer/Renderer.cpp");
+   CHECK(renderer.find("static bool IsAnyDisplaySettingsPageOpened()") != std::string::npos);
+   CHECK(renderer.find("m_embeddedRegions.push_back(embeddedRegion);") != std::string::npos);
+   const std::string plunger = ReadRepo("src/input/PlungerHandler.h");
+   CHECK(plunger.find("bool IsPositionHistoryRelease() const;") != std::string::npos);
+   CHECK(plunger.find("std::array<float, 200> m_prevPosition {};") != std::string::npos);
+   CHECK(ReadRepo("third-party/include/textedit/UPSTREAM.md").find("Toggle comments") != std::string::npos);
+}
+
 TEST_CASE("Fork changelog: every release has a section, upstream merges are one-liners")
 {
    const std::string changelog = ReadRepo("CHANGELOG.md");
-   for (int n = 1; n <= 21; n++)
+   for (int n = 1; n <= 22; n++)
    {
       const std::string tag = "v10.9.0-nh." + std::to_string(n);
       INFO(tag);
@@ -146,6 +229,7 @@ TEST_CASE("Fork changelog: every release has a section, upstream merges are one-
          CHECK_FALSE(ChangelogSection(changelog, tag).empty());
    }
    // Newest first
+   CHECK(changelog.find("## [v10.9.0-nh.22]") < changelog.find("## [v10.9.0-nh.21]"));
    CHECK(changelog.find("## [v10.9.0-nh.21]") < changelog.find("## [v10.9.0-nh.20]"));
    CHECK(changelog.find("## [v10.9.0-nh.2]") < changelog.find("## [v10.9.0-nh.1]"));
 
@@ -158,6 +242,12 @@ TEST_CASE("Fork changelog: every release has a section, upstream merges are one-
    CHECK(nh21.find("Table Browser (VPS)") != std::string::npos);
    CHECK(nh21.find("auto-import") != std::string::npos);
    CHECK(nh21.find("- Updated to upstream vpinball 10.9.0 RC5+ (f75db2f4).") == 0); // One line for the upstream merge, first
+   const std::string nh22 = ChangelogSection(changelog, "v10.9.0-nh.22");
+   CHECK(nh22.find("Get it") != std::string::npos);
+   CHECK(nh22.find(".7z archives") != std::string::npos);
+   CHECK(nh22.find(".directb2s") != std::string::npos);
+   CHECK(nh22.find("- Updated to upstream vpinball 10.9.0 RC5+ (f860b25b).") == 0); // One line for the upstream merge, first
+   CHECK(nh22.find("upstream vpinball", 20) == std::string::npos);                    // and only that one
    CHECK(ChangelogSection(changelog, "v10.9.0-nh.99").empty());
 
    // No upstream commit clutter: no merge commit subjects, no "Merge pull request", no upstream PR lists
@@ -175,7 +265,7 @@ TEST_CASE("Fork changelog: every release has a section, upstream merges are one-
       INFO(line);
       CHECK(std::regex_match(line, std::regex(R"(- (Updated to|Based on) upstream vpinball [0-9a-z.]+( RC[0-9]+\+?)?( \([0-9a-f]{7,9}\))?\.)")));
    }
-   CHECK(upstreamLines == 9); // nh.1 base + the nh.12, 14, 15, 16, 17, 19, 20 and 21 syncs
+   CHECK(upstreamLines == 10); // nh.1 base + the nh.12, 14, 15, 16, 17, 19, 20, 21 and 22 syncs
 
    // No personal names
    for (const char* name : { "Nick", "Hustak" })

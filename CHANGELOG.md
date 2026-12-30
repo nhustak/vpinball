@@ -4,6 +4,23 @@ Changes made in this fork (Visual Pinball X, Windows x64 BGFX builds). Upstream 
 
 The release workflow (`.github/workflows/fork-release.yml`) uses the section of the version being released as its release notes, so add a section here before cutting a release.
 
+## [v10.9.0-nh.22] - 2026-12-30
+- Updated to upstream vpinball 10.9.0 RC5+ (f860b25b).
+
+### Added
+- **Table Browser - Get it:** one button gets everything a table needs. Each table version shows a checklist built from its VPS entries: the table, its ROM (matched to the table where VPS links them), the backglass (the full-DMD / most recent one first), and the optional PUP pack, alt sound, alt color, sound, wheel and media packs, each marked required or optional.
+  - Installed pieces are detected on disk: the ROM in the roms folder, a `.directb2s` next to the table, PUP packs in the PUP videos folder, alt sound / alt color folders (including the folders configured in the PinMAME, AltSound, Serum and PUP plugins). Pieces shipped inside the table download ("incl. B2S / ROM / PuP") are marked as included.
+  - **Get it** (or right flipper / Enter) opens the download page of every missing required piece, **Get it + extras** also opens the missing optional packs, and each item has its own **Open** button. The table is then tracked: the Downloads auto-import checks the items off as they arrive, a persistent "Missing: ROM xyz" notification stays up until the table is complete, then a "ready to play" notification is shown.
+  - Packs are routed automatically: PUP packs to `pupvideos/<pack>` (next to the table, or the configured PUP folder), alt sound to `pinmame/altsound/<rom>`, alt color (Serum / Pin2DMD) to `pinmame/altcolor/<rom>`, next to an already installed table when there is one.
+- **Backglass naming:** downloaded backglasses are imported as `<table name>.directb2s` next to the `.vpx` (renamed to match the table file so B2S picks them up).
+- **Screenshots:** the game details show the VPS images of the table version, the game and its backglass, downloaded in the background and cached in the catalog cache folder (`img`), with a placeholder while loading and no error when an image is missing or offline.
+- **.7z archives** are now unpacked by the auto-import (table archives, PUP / alt sound / alt color packs) with the public domain LZMA SDK decoder (LZMA, LZMA2, PPMd, BCJ filters). `.rar` archives still need manual extraction (a notification says so).
+- **Table Browser Settings:** PUP Packs Folder (empty: `pupvideos` next to each table) and Show Screenshots.
+- Unit tests for the checklist building, ROM / backglass / pack selection, installed-piece detection, completeness, pack detection and routing, backglass renaming, screenshot cache keys and paths, and 7z extraction (LZMA, LZMA2 and PPMd archives).
+
+### Fixed
+- Table Browser: ROM set names are read from the VPS ROM entries' version field, so ROM zips of picked games are recognized again.
+
 ## [v10.9.0-nh.21] - 2026-12-30
 - Updated to upstream vpinball 10.9.0 RC5+ (f75db2f4).
 

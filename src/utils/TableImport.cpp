@@ -3,6 +3,7 @@
 // Standalone (no precompiled header): pure logic shared with the unit tests
 
 #include "TableImport.h"
+#include "TableKit.h"
 
 #include "VpsCatalog.h"
 
@@ -107,7 +108,9 @@ DownloadKind ClassifyDownload(std::string_view fileName)
       return DownloadKind::Backglass;
    if (ext == ".zip")
       return DownloadKind::ZipArchive;
-   if (ext == ".rar" || ext == ".7z")
+   if (ext == ".7z")
+      return DownloadKind::SevenZipArchive;
+   if (ext == ".rar")
       return DownloadKind::UnsupportedArchive;
    return DownloadKind::Other;
 }
@@ -268,6 +271,12 @@ ZipContent ClassifyZip(std::string_view zipFileName, const std::vector<std::stri
    }
    if (hasTableFiles)
       return ZipContent::TableArchive;
+   std::vector<std::string> safeEntries;
+   for (const auto& raw : entryPaths)
+      if (auto safe = SanitizeEntryPath(raw))
+         safeEntries.push_back(std::move(*safe));
+   if (!VPX::TableKit::PlanPacks(safeEntries, Stem(zipFileName), {}).empty())
+      return ZipContent::PackArchive;
    if (IsKnownRom(Stem(zipFileName), knownRomNames))
       return ZipContent::RomSet;
    return ZipContent::Unknown;
@@ -395,6 +404,16 @@ std::vector<std::string> StableFileDetector::Poll(const std::map<std::string, Fi
       }
    }
    return ready;
+}
+
+
+std::optional<size_t> MostRecentPick(const std::vector<Pick>& picks, int64_t nowMs, int64_t maxAgeMs)
+{
+   std::optional<size_t> best;
+   for (size_t i = 0; i < picks.size(); i++)
+      if (nowMs - picks[i].pickedAtMs <= maxAgeMs && (!best || picks[*best].pickedAtMs <= picks[i].pickedAtMs))
+         best = i;
+   return best;
 }
 
 }

@@ -132,6 +132,11 @@ namespace
          e.tableFormat = GetString(f, "tableFormat");
          e.edition = GetString(f, "edition");
          e.parentId = GetString(f, "parentId");
+         e.imgUrl = GetString(f, "imgUrl");
+         e.folder = GetString(f, "folder");
+         e.fileName = GetString(f, "fileName");
+         e.type = GetString(f, "type");
+         e.gameFileName = GetString(f, "gameFileName");
          e.authors = GetStringArray(f, "authors");
          e.features = GetStringArray(f, "features");
          e.urls = GetUrls(f);
@@ -195,6 +200,21 @@ std::string FileEntry::PrimaryUrl() const
 bool FileEntry::HasUsableUrl() const
 {
    return std::any_of(urls.begin(), urls.end(), [](const Url& u) { return !u.broken && !u.url.empty(); });
+}
+
+bool FileEntry::HasFeature(std::string_view feature) const
+{
+   const std::string wanted = ToLower(feature);
+   return std::any_of(features.begin(), features.end(), [&](const std::string& f) { return ToLower(f) == wanted; });
+}
+
+std::string FileEntry::RomSetName() const
+{
+   if (LooksLikeRomName(name))
+      return name;
+   if (LooksLikeRomName(version))
+      return version;
+   return {};
 }
 
 std::string FileEntry::AuthorsLabel(size_t maxAuthors) const
@@ -266,6 +286,13 @@ bool ParseCatalog(std::string_view jsonText, Catalog& outCatalog, std::string& o
       game.tableFiles = GetFiles(g, "tableFiles", outCatalog.skippedEntries);
       game.b2sFiles = GetFiles(g, "b2sFiles", outCatalog.skippedEntries);
       game.romFiles = GetFiles(g, "romFiles", outCatalog.skippedEntries);
+      game.pupPackFiles = GetFiles(g, "pupPackFiles", outCatalog.skippedEntries);
+      game.altSoundFiles = GetFiles(g, "altSoundFiles", outCatalog.skippedEntries);
+      game.altColorFiles = GetFiles(g, "altColorFiles", outCatalog.skippedEntries);
+      game.soundFiles = GetFiles(g, "soundFiles", outCatalog.skippedEntries);
+      game.wheelArtFiles = GetFiles(g, "wheelArtFiles", outCatalog.skippedEntries);
+      game.mediaPackFiles = GetFiles(g, "mediaPackFiles", outCatalog.skippedEntries);
+      game.imgUrl = GetString(g, "imgUrl");
       outCatalog.games.push_back(std::move(game));
    }
    if (outCatalog.games.empty() && !doc.empty())
@@ -456,16 +483,30 @@ std::vector<size_t> FilterGames(const Catalog& catalog, const Filter& filter)
 void LibraryIndex::Clear()
 {
    m_names.clear();
+   m_paths.clear();
    m_exact.clear();
 }
 
-void LibraryIndex::Add(std::string_view tableNameOrStem)
+void LibraryIndex::Add(std::string_view tableNameOrStem) { Add(tableNameOrStem, std::string_view()); }
+
+void LibraryIndex::Add(std::string_view tableNameOrStem, std::string_view tablePath)
 {
    std::string n = NormalizeTitle(tableNameOrStem);
    if (n.empty())
       return;
    m_exact.insert(n);
    m_names.push_back(std::move(n));
+   m_paths.emplace_back(tablePath);
+}
+
+bool LibraryIndex::Matches(const std::string& n, const std::string& g)
+{
+   if (n == g)
+      return true;
+   if (n.size() <= g.size() || !n.starts_with(g) || n[g.size()] != ' ')
+      return false;
+   const std::vector<std::string> rest = SplitWords(n.substr(g.size() + 1));
+   return !(!rest.empty() && IsSequelMarker(rest[0]) && (rest.size() == 1 || !IsDigits(rest[1]))); // "jaws 2" is not "jaws"
 }
 
 bool LibraryIndex::Contains(const Game& game) const
@@ -475,16 +516,21 @@ bool LibraryIndex::Contains(const Game& game) const
       return false;
    if (m_exact.contains(g))
       return true;
-   for (const auto& n : m_names)
-   {
-      if (n.size() <= g.size() || !n.starts_with(g) || n[g.size()] != ' ')
-         continue;
-      const std::vector<std::string> rest = SplitWords(n.substr(g.size() + 1));
-      if (!rest.empty() && IsSequelMarker(rest[0]) && (rest.size() == 1 || !IsDigits(rest[1])))
-         continue; // "jaws 2" is not "jaws"
-      return true;
-   }
-   return false;
+   return std::any_of(m_names.begin(), m_names.end(), [&](const std::string& n) { return Matches(n, g); });
+}
+
+std::string LibraryIndex::FindPath(const Game& game) const
+{
+   const std::string g = NormalizeTitle(game.name);
+   if (g.empty())
+      return {};
+   for (size_t i = 0; i < m_names.size(); i++)
+      if (!m_paths[i].empty() && m_names[i] == g)
+         return m_paths[i];
+   for (size_t i = 0; i < m_names.size(); i++)
+      if (!m_paths[i].empty() && Matches(m_names[i], g))
+         return m_paths[i];
+   return {};
 }
 
 std::string FormatDate(int64_t msSinceEpoch)
@@ -503,6 +549,23 @@ std::string FormatDate(int64_t msSinceEpoch)
    char buf[64];
    std::snprintf(buf, sizeof(buf), "%04d-%02d-%02d", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday);
    return buf;
+}
+
+
+bool LooksLikeRomName(std::string_view name)
+{
+   if (name.empty() || name.size() > 32)
+      return false;
+   bool letter = false;
+   for (const char ch : name)
+   {
+      const unsigned char u = static_cast<unsigned char>(ch);
+      if (std::isalpha(u))
+         letter = true;
+      else if (!std::isdigit(u) && ch != '_' && ch != '-' && ch != '.')
+         return false;
+   }
+   return letter && name.front() != '.' && name.front() != '-';
 }
 
 }
