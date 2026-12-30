@@ -1370,7 +1370,7 @@ void TableBrowserView::RenderSource(const Vps::Game& game)
    ImGui::EndDisabled();
    if (Control(Kind::ChecklistOpen, 100000, hasPage, clicked))
       SDL_OpenURL(summary.pageUrl.c_str());
-   if (hasPage && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
+   if (hasPage && m_lastInput.ShowTooltips() && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
       ImGui::SetTooltip("%s", summary.pageUrl.c_str());
    ImGui::Separator();
 }
