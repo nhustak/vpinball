@@ -90,6 +90,9 @@
     <ClCompile Include="../../tests/core/test-inputlayers.cpp">
         <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="../../tests/core/test-outputplacement.cpp">
+        <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="../../tests/core/test-autoinstall.cpp">
         <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>

@@ -314,6 +314,14 @@ private:
    unsigned int m_onPrepareFrameMsgId;
    const std::thread::id m_osThreadId;
    SDL_Window *GetInputEventWindow(SDL_WindowID &windowID) const;
+   // Key events of our ancillary output windows are handled as playfield events (and the focus is given back to the playfield)
+   bool RouteKeyEventWindow(SDL_WindowID &windowID, bool outputBeingDragged);
+   bool IsOutputWindow(const SDL_Window *wnd) const;
+   bool IsOutputPlacementPageOpened() const;
+   // Brings the playfield (and the menu drawn over it) back above output windows covering most of it
+   void KeepPlayfieldVisible();
+   bool m_playfieldRaisedOverOutputs = false;
+   unsigned int m_outputSafetyNoticeShown = 0; // Bit per output: startup safety net notice already shown
 
 #ifdef ENABLE_BGFX
    bool CallbackSteppedGameLoop();

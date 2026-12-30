@@ -841,6 +841,35 @@ vector<Window::DisplayConfig> Window::GetDisplays()
    return displays;
 }
 
+vector<OutputPlacement::Display> Window::ToPlacementDisplays(const vector<DisplayConfig>& displays)
+{
+   vector<OutputPlacement::Display> result;
+   result.reserve(displays.size());
+   for (const DisplayConfig& d : displays)
+   {
+      OutputPlacement::Display pd;
+      pd.id = d.displayId;
+      pd.bounds = OutputPlacement::Rect { d.left, d.top, d.videomode.width, d.videomode.height };
+      pd.pixelDensity = d.videomode.pixelDensity > 0.f ? d.videomode.pixelDensity : 1.f;
+      pd.primary = d.isPrimary;
+      result.push_back(std::move(pd));
+   }
+   return result;
+}
+
+string Window::GetDisplayIdOf(const Window* wnd)
+{
+   if (wnd == nullptr || wnd->m_isVR || wnd->GetCore() == nullptr)
+      return string();
+   const SDL_DisplayID id = SDL_GetDisplayForWindow(wnd->GetCore());
+   if (id == 0)
+      return string();
+   for (const DisplayConfig& d : GetDisplays())
+      if (d.display == id)
+         return d.displayId;
+   return string();
+}
+
 vector<Window::VideoMode> Window::GetDisplayModes(const DisplayConfig& display)
 {
    vector<Window::VideoMode> modes;
@@ -991,7 +1020,7 @@ RenderOutput::~RenderOutput()
 
 RenderOutput::OutputMode RenderOutput::GetMode() const { return m_mode; }
 
-void RenderOutput::SetMode(const Settings& settings, OutputMode mode, bool allowOversizedWindow, bool forceWindowed, bool reapplyWindowLayout)
+void RenderOutput::SetMode(const Settings& settings, OutputMode mode, bool allowOversizedWindow, bool forceWindowed, bool reapplyWindowLayout, const string& overrideDisplay)
 {
 #if defined(ENABLE_BGFX) && !defined(__EMSCRIPTEN__)
    constexpr bool isSingleView = g_isMobile;
@@ -1056,7 +1085,7 @@ void RenderOutput::SetMode(const Settings& settings, OutputMode mode, bool allow
                : m_windowId == VPXWindowId::VPXWINDOW_ScoreView                                        ? "Visual Pinball Score View"sv
                : m_windowId == VPXWindowId::VPXWINDOW_Topper                                           ? "Visual Pinball Topper"sv
                                                                                                        : "Visual Pinball X"sv),
-         settings, m_windowId, allowOversizedWindow, 0, 0, forceWindowed, reapplyWindowLayout);
+         settings, m_windowId, allowOversizedWindow, 0, 0, forceWindowed, reapplyWindowLayout, overrideDisplay);
       break;
 
    case OM_CAPTURE:

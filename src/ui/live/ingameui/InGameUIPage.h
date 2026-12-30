@@ -7,6 +7,10 @@
 #include "UIKeyboardNav.h"
 #include "imgui/imgui.h"
 
+#include <cstdint>
+
+namespace VPX::OutputPlacement { enum class Key : uint8_t; }
+
 class Player;
 
 namespace VPX::InGameUI
@@ -58,6 +62,9 @@ public:
    virtual bool IsDefaults() const;
    virtual bool IsModified() const;
    virtual bool IsFlipperNavNeeded() const { return false; }
+   // Pages with a modal placement mode (output placement in the display settings) get the keyboard and cabinet
+   // navigation inputs first. Returns true when the input was consumed.
+   virtual bool OnPlacementKey(VPX::OutputPlacement::Key /*key*/, bool /*shift*/) { return false; }
    virtual bool HasQuickFilter() const { return false; }
    virtual void RequestQuickFilterFocus() { }
 

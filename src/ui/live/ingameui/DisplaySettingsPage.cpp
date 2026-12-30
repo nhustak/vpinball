@@ -199,6 +199,8 @@ void DisplaySettingsPage::FitToContent()
 
 void DisplaySettingsPage::Close(bool isBackwardAnimation)
 {
+   if (m_placement.active)
+      EndPlacement(false);
    if (m_isDraggingMainWindow)
    {
       m_isDraggingMainWindow = false;
@@ -592,6 +594,9 @@ void DisplaySettingsPage::BuildPage()
                     RequestRebuild();
                  }))
          .m_excludeFromDefault = true;
+      BuildPlacementSection();
+      if (m_placement.active)
+         return; // Placement mode owns the inputs: only show its status and help
       switch (GetOutput(m_wndId).GetMode())
       {
       case VPX::RenderOutput::OM_WINDOW: BuildWindowPage(); break;
@@ -1271,6 +1276,303 @@ void DisplaySettingsPage::Update(float elapsedS)
       m_isDraggingMainWindow = false;
       m_player->RememberWindowPlacements();
    }
+}
+
+
+//+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+// Cabinet aware placement of the ancillary outputs
+
+VPX::OutputPlacement::Output DisplaySettingsPage::GetPlacementOutput() const
+{
+   return m_wndId == VPXWindowId::VPXWINDOW_Backglass ? VPX::OutputPlacement::Output::Backglass
+      : m_wndId == VPXWindowId::VPXWINDOW_ScoreView   ? VPX::OutputPlacement::Output::ScoreView
+                                                      : VPX::OutputPlacement::Output::Topper;
+}
+
+vector<VPX::OutputPlacement::Display> DisplaySettingsPage::GetPlacementDisplays() const { return Window::ToPlacementDisplays(m_displays); }
+
+VPX::OutputPlacement::Roles DisplaySettingsPage::GetRoles() const
+{
+   return VPX::OutputPlacement::DetectRoles(GetPlacementDisplays(), Window::GetDisplayIdOf(m_player->m_playfieldWnd));
+}
+
+// Aspect ratio of what the output renderer draws (e.g. the .directb2s image), 0 when nothing was drawn yet
+float DisplaySettingsPage::GetContentAspect() const
+{
+   const vec4& bounds = m_player->m_renderer->GetAncillaryContentBounds(m_wndId);
+   const VPX::RenderOutput& output = m_wndId == VPXWindowId::VPXWINDOW_Backglass ? m_player->m_backglassOutput
+      : m_wndId == VPXWindowId::VPXWINDOW_ScoreView                            ? m_player->m_scoreViewOutput
+                                                                               : m_player->m_topperOutput;
+   const float w = (bounds.z - bounds.x) * static_cast<float>(output.GetWidth());
+   const float h = (bounds.w - bounds.y) * static_cast<float>(output.GetHeight());
+   return (w > 0.f && h > 0.f) ? w / h : 0.f;
+}
+
+string DisplaySettingsPage::GetPlacementScreenName() const
+{
+   return m_wndId == VPXWindowId::VPXWINDOW_Backglass ? "Backglass screen"s : m_wndId == VPXWindowId::VPXWINDOW_ScoreView ? "DMD screen"s : "Topper screen"s;
+}
+
+VPX::OutputPlacement::Target DisplaySettingsPage::GetCurrentTarget()
+{
+   VPX::OutputPlacement::Target target;
+   VPX::RenderOutput& output = GetOutput(m_wndId);
+   switch (output.GetMode())
+   {
+   case VPX::RenderOutput::OM_WINDOW:
+   {
+      const Window* const wnd = output.GetWindow();
+      target.kind = VPX::OutputPlacement::Kind::Window;
+      target.display = FindDisplayIndexForWindow(wnd);
+      int x, y;
+      wnd->GetPos(x, y);
+      target.rect.x = wnd->LogicalToPixel(x - m_displays[target.display].left);
+      target.rect.y = wnd->LogicalToPixel(y - m_displays[target.display].top);
+      target.rect.w = wnd->GetPixelWidth();
+      target.rect.h = wnd->GetPixelHeight();
+      break;
+   }
+   case VPX::RenderOutput::OM_EMBEDDED:
+      target.kind = VPX::OutputPlacement::Kind::Embedded;
+      output.GetPos(target.rect.x, target.rect.y);
+      target.rect.w = output.GetWidth();
+      target.rect.h = output.GetHeight();
+      target.rotation = m_player->m_renderer->GetEmbeddedOutputRotation() / 90;
+      break;
+   default: break;
+   }
+   return target;
+}
+
+void DisplaySettingsPage::GetTargetBounds(const VPX::OutputPlacement::Target& target, int& w, int& h) const
+{
+   if (target.kind == VPX::OutputPlacement::Kind::Window && target.display >= 0 && target.display < static_cast<int>(m_displays.size()))
+   {
+      w = m_displays[target.display].videomode.GetPixelWidth();
+      h = m_displays[target.display].videomode.GetPixelHeight();
+   }
+   else
+   {
+      w = m_player->m_playfieldWnd->GetWidth();
+      h = m_player->m_playfieldWnd->GetHeight();
+   }
+}
+
+// Applies a placement live, and stores it in the application settings (saved to disk when persist is set)
+void DisplaySettingsPage::ApplyTarget(const VPX::OutputPlacement::Target& target, bool persist)
+{
+   Settings& settings = g_settingsService.GetAppSettings();
+   VPX::RenderOutput& output = GetOutput(m_wndId);
+   switch (target.kind)
+   {
+   case VPX::OutputPlacement::Kind::Disabled:
+      settings.SetWindow_Mode(m_wndId, VPX::RenderOutput::OM_DISABLED, false);
+      if (output.GetMode() != VPX::RenderOutput::OM_DISABLED)
+         output.SetMode(g_settingsService.GetActiveSettings(), VPX::RenderOutput::OM_DISABLED);
+      break;
+
+   case VPX::OutputPlacement::Kind::Window:
+   {
+      if (target.display < 0 || target.display >= static_cast<int>(m_displays.size()))
+         return;
+      settings.SetWindow_Mode(m_wndId, VPX::RenderOutput::OM_WINDOW, false);
+      settings.SetWindow_Display(m_wndId, m_displays[target.display].displayId, false);
+      settings.SetWindow_FullScreen(m_wndId, 0, false); // A borderless window placed by the user (it covers the screen when filling it)
+      settings.SetWindow_WndX(m_wndId, target.rect.x, false);
+      settings.SetWindow_WndY(m_wndId, target.rect.y, false);
+      settings.SetWindow_Width(m_wndId, target.rect.w, false);
+      settings.SetWindow_Height(m_wndId, target.rect.h, false);
+      const Window* const wnd = output.GetWindow();
+      if (wnd != nullptr && wnd->GetWindowMode() == Window::WindowMode::Windowed)
+         ApplyWindowGeometry(target.display, target.rect.x, target.rect.y, target.rect.w, target.rect.h);
+      else
+      {
+         // Enabled, or leaving fullscreen: (re)configure the shared window from the settings set above
+         output.SetMode(g_settingsService.GetActiveSettings(), VPX::RenderOutput::OM_WINDOW, false, false, true);
+         if (Window* const created = output.GetWindow(); created != nullptr)
+         {
+            created->SetFocusable(true); // Draggable while this page is opened (restored on close)
+            created->Show();
+         }
+         OnStaticRenderDirty();
+      }
+      break;
+   }
+
+   case VPX::OutputPlacement::Kind::Embedded:
+      settings.SetWindow_Mode(m_wndId, VPX::RenderOutput::OM_EMBEDDED, false);
+      settings.SetWindow_WndX(m_wndId, target.rect.x, false);
+      settings.SetWindow_WndY(m_wndId, target.rect.y, false);
+      settings.SetWindow_Width(m_wndId, target.rect.w, false);
+      settings.SetWindow_Height(m_wndId, target.rect.h, false);
+      if (output.GetMode() != VPX::RenderOutput::OM_EMBEDDED)
+         output.SetMode(g_settingsService.GetActiveSettings(), VPX::RenderOutput::OM_EMBEDDED);
+      output.SetWidth(target.rect.w);
+      output.SetHeight(target.rect.h);
+      output.SetPos(target.rect.x, target.rect.y);
+      OnStaticRenderDirty();
+      break;
+   }
+   if (persist)
+      settings.Save();
+   ResetARLock();
+   RequestRebuild();
+}
+
+void DisplaySettingsPage::SnapToPreset(VPX::OutputPlacement::Preset preset)
+{
+   m_lastPreset = preset;
+   const VPX::OutputPlacement::PresetResult result = VPX::OutputPlacement::ApplyPreset(preset, GetPlacementDisplays(), GetRoles(), GetPlacementOutput(), GetContentAspect(),
+      m_player->m_playfieldWnd->GetWidth(), m_player->m_playfieldWnd->GetHeight(), m_player->m_renderer->GetEmbeddedOutputRotation() / 90);
+   if (!result.available)
+   {
+      m_player->m_liveUI->PushNotification(std::format("No {} found on this cabinet: it is never placed over the playfield screen", lowerCase(GetPlacementScreenName())), 4000);
+      return;
+   }
+   if (m_placement.active)
+   {
+      // Keep editing from the snapped placement: Start saves it, Exit restores the original one
+      m_placement.current = result.target;
+      GetTargetBounds(result.target, m_placement.boundsW, m_placement.boundsH);
+      ApplyTarget(result.target, false);
+   }
+   else
+      ApplyTarget(result.target, true);
+}
+
+void DisplaySettingsPage::BeginPlacement()
+{
+   const Settings& settings = g_settingsService.GetAppSettings();
+   m_placementOriginalFullScreen = settings.GetWindow_FullScreen(m_wndId);
+   m_placementOriginalMode = settings.GetWindow_Mode(m_wndId);
+   VPX::OutputPlacement::Target target = GetCurrentTarget();
+   const VPX::OutputPlacement::Target original = target;
+   if (target.kind == VPX::OutputPlacement::Kind::Disabled)
+   {
+      // Start from the cabinet screen of the output, or from the top of the playfield on a single screen cabinet
+      VPX::OutputPlacement::PresetResult start = VPX::OutputPlacement::DefaultTarget(GetPlacementDisplays(), GetRoles(), GetPlacementOutput(), GetContentAspect());
+      if (start.target.kind == VPX::OutputPlacement::Kind::Disabled)
+         start = VPX::OutputPlacement::ApplyPreset(VPX::OutputPlacement::Preset::TopOfPlayfield, GetPlacementDisplays(), GetRoles(), GetPlacementOutput(), GetContentAspect(),
+            m_player->m_playfieldWnd->GetWidth(), m_player->m_playfieldWnd->GetHeight(), m_player->m_renderer->GetEmbeddedOutputRotation() / 90);
+      target = start.target;
+   }
+   int bw, bh;
+   GetTargetBounds(target, bw, bh);
+   m_placement = VPX::OutputPlacement::Begin(target, bw, bh);
+   m_placement.original = original;
+   if (target.kind == VPX::OutputPlacement::Kind::Window && (original.kind != VPX::OutputPlacement::Kind::Window || m_placementOriginalFullScreen != 0))
+      ApplyTarget(target, false); // Enable, or turn a fullscreen window into a movable one covering the same area
+   else if (original.kind == VPX::OutputPlacement::Kind::Disabled)
+      ApplyTarget(target, false);
+   PLOGI << "Output placement mode started for " << VPX::OutputPlacement::OutputName(GetPlacementOutput());
+   RequestRebuild();
+}
+
+void DisplaySettingsPage::EndPlacement(bool save)
+{
+   if (save)
+   {
+      ApplyTarget(m_placement.current, true);
+      m_player->m_liveUI->PushNotification(std::format("{} placement saved", VPX::OutputPlacement::OutputName(GetPlacementOutput())), 3000);
+   }
+   else
+   {
+      // Restore the placement in use when the mode was entered, including its fullscreen mode
+      const VPX::OutputPlacement::Target original = m_placement.original;
+      ApplyTarget(original, false);
+      Settings& settings = g_settingsService.GetAppSettings();
+      if (original.kind == VPX::OutputPlacement::Kind::Window && m_placementOriginalFullScreen != 0)
+      {
+         settings.SetWindow_FullScreen(m_wndId, m_placementOriginalFullScreen, false);
+         GetOutput(m_wndId).SetMode(g_settingsService.GetActiveSettings(), VPX::RenderOutput::OM_WINDOW, false, false, true);
+      }
+      settings.SetWindow_Mode(m_wndId, m_placementOriginalMode, false);
+      settings.Save();
+      m_player->m_liveUI->PushNotification(std::format("{} placement cancelled", VPX::OutputPlacement::OutputName(GetPlacementOutput())), 3000);
+   }
+   m_placement = VPX::OutputPlacement::PlacementEdit {};
+   RequestRebuild();
+}
+
+bool DisplaySettingsPage::OnPlacementKey(VPX::OutputPlacement::Key key, bool shift)
+{
+   if (!m_placement.active)
+      return false;
+   // Follow mouse drags done since the last key
+   if (const VPX::OutputPlacement::Target live = GetCurrentTarget(); live.kind == m_placement.current.kind && live.display == m_placement.current.display)
+      m_placement.current.rect = live.rect;
+   const VPX::OutputPlacement::Rect before = m_placement.current.rect;
+   const VPX::OutputPlacement::PlacementEdit modeBefore = m_placement;
+   const VPX::OutputPlacement::EditResult result = VPX::OutputPlacement::Apply(m_placement, VPX::OutputPlacement::MapKey(m_placement, key, shift), shift);
+   switch (result.outcome)
+   {
+   case VPX::OutputPlacement::Outcome::Saved: EndPlacement(true); break;
+   case VPX::OutputPlacement::Outcome::Cancelled:
+      m_placement.active = true; // EndPlacement restores from the original placement
+      EndPlacement(false);
+      break;
+   case VPX::OutputPlacement::Outcome::NextPresetRequested: SnapToPreset(VPX::OutputPlacement::NextPreset(m_lastPreset)); break;
+   case VPX::OutputPlacement::Outcome::Continue:
+      if (!(m_placement.current.rect == before))
+         ApplyTarget(m_placement.current, false);
+      if (m_placement.resize != modeBefore.resize || m_placement.vertical != modeBefore.vertical || m_placement.coarse != modeBefore.coarse)
+         RequestRebuild();
+      break;
+   }
+   return true; // The placement mode owns every navigation input
+}
+
+// Held buttons repeat through the page navigation: keep moving / resizing
+void DisplaySettingsPage::SelectNextItem()
+{
+   if (!OnPlacementKey(VPX::OutputPlacement::Key::ArrowDown, ImGui::GetIO().KeyShift))
+      InGameUIPage::SelectNextItem();
+}
+
+void DisplaySettingsPage::SelectPrevItem()
+{
+   if (!OnPlacementKey(VPX::OutputPlacement::Key::ArrowUp, ImGui::GetIO().KeyShift))
+      InGameUIPage::SelectPrevItem();
+}
+
+void DisplaySettingsPage::AdjustItem(float direction, bool isInitialPress)
+{
+   if (!OnPlacementKey(direction < 0.f ? VPX::OutputPlacement::Key::LeftFlipper : VPX::OutputPlacement::Key::RightFlipper, ImGui::GetIO().KeyShift))
+      InGameUIPage::AdjustItem(direction, isInitialPress);
+}
+
+void DisplaySettingsPage::BuildPlacementSection()
+{
+   if (m_isMainWindow)
+      return;
+   const vector<VPX::OutputPlacement::Display> displays = GetPlacementDisplays();
+   const VPX::OutputPlacement::Roles roles = GetRoles();
+   const auto describe = [&displays](int index)
+   { return index < 0 ? "none"s : std::format("{} ({}x{})", displays[index].id, displays[index].PixelWidth(), displays[index].PixelHeight()); };
+   AddItem(std::make_unique<InGameUIItem>(InGameUIItem::LabelType::Header, "Placement"s));
+   AddItem(std::make_unique<InGameUIItem>(InGameUIItem::LabelType::Info,
+      std::format("Screens: playfield {}, backglass {}, DMD {}, topper {}", describe(roles.playfield), describe(roles.backglass), describe(roles.dmd), describe(roles.topper))));
+
+   if (m_placement.active)
+   {
+      const char* const what = m_placement.resize ? (m_placement.vertical ? "Resizing height" : "Resizing width") : (m_placement.vertical ? "Moving up / down" : "Moving left / right");
+      AddItem(std::make_unique<InGameUIItem>(InGameUIItem::LabelType::Info,
+         std::format("PLACING {}: {} ({} steps), {}x{} at {}, {}", VPX::OutputPlacement::OutputName(GetPlacementOutput()), what, m_placement.coarse ? "coarse" : "fine",
+            m_placement.current.rect.w, m_placement.current.rect.h, m_placement.current.rect.x, m_placement.current.rect.y)));
+      AddItem(std::make_unique<InGameUIItem>(InGameUIItem::LabelType::Info,
+         "Flippers / arrow keys: move or resize. MagnaSaves: switch move / resize and axis (Tab: move / resize). Shift or Launch Ball: coarse steps. Credit: next preset. Start: save. Exit: cancel and restore. The mouse can drag it too."s));
+      return;
+   }
+
+   AddItem(std::make_unique<InGameUIItem>("Place visually"s,
+      "Move and resize the output live with the flippers / MagnaSaves or the arrow keys, Start saves, Exit cancels"s, [this]() { BeginPlacement(); }));
+   AddItem(std::make_unique<InGameUIItem>("Snap: "s + GetPlacementScreenName(), "Fullscreen on its own cabinet screen, fitted to the content aspect ratio (e.g. the .directb2s image)"s,
+      [this]() { SnapToPreset(VPX::OutputPlacement::Preset::BackglassScreen); }));
+   AddItem(std::make_unique<InGameUIItem>("Snap: Top of playfield"s, "Embedded at the far end of the playfield, leaving the play area visible"s,
+      [this]() { SnapToPreset(VPX::OutputPlacement::Preset::TopOfPlayfield); }));
+   AddItem(std::make_unique<InGameUIItem>("Snap: Fill screen"s, "Whole cabinet screen of the output (never the playfield screen)"s,
+      [this]() { SnapToPreset(VPX::OutputPlacement::Preset::FillScreen); }));
+   AddItem(std::make_unique<InGameUIItem>("Snap: Off"s, "Turn this output off"s, [this]() { SnapToPreset(VPX::OutputPlacement::Preset::Off); }));
 }
 
 }

@@ -98,6 +98,9 @@
     <ClCompile Include="../../tests/core/test-inputlayers.cpp">
       <Filter>core</Filter>
     </ClCompile>
+    <ClCompile Include="../../tests/core/test-outputplacement.cpp">
+      <Filter>core</Filter>
+    </ClCompile>
     <ClCompile Include="../../tests/core/test-autoinstall.cpp">
       <Filter>core</Filter>
     </ClCompile>
