@@ -364,7 +364,7 @@ TEST_CASE("Upstream merge 60138bc76: MediaPlayer throttles decoder errors and ha
 TEST_CASE("Upstream merge 60138bc76: PinMAME update and warning fix came in")
 {
    const std::string config = ReadRepoFile("platforms/config.sh");
-   CHECK(config.find("PINMAME_SHA=9821572f6c1ece729ca10cd6b4c981e482e5cfbb") != std::string::npos); // bumped again by upstream 9d16f007, f645845d, then 46cea7b8
+   CHECK(config.find("PINMAME_SHA=884cf28056599fe506dee00d7622c4542124644f") != std::string::npos); // bumped again by upstream 9d16f007, f645845d, 46cea7b8, then e71d05dd
    CHECK(config.find("PINMAME_SHA=9ea4a9964761fc6f731044c95b551c6ac06e1c7a") == std::string::npos);
 
    const std::string capture = ReadRepoFile("src/core/CaptureSpec.cpp");
@@ -493,9 +493,9 @@ TEST_CASE("Upstream merge 095a1844: dependency pins for PinMAME and libdof are b
 {
    const std::string config = ReadRepoFile("platforms/config.sh");
 
-   SUBCASE("PinMAME moved to ffbbda99 (upstream 9d16f007, fix #4869), then f8e491df (f645845d), then 9821572f (46cea7b8)")
+   SUBCASE("PinMAME moved to ffbbda99 (upstream 9d16f007, fix #4869), then f8e491df (f645845d), then 9821572f (46cea7b8), then 884cf280 (e71d05dd)")
    {
-      CHECK(config.find("PINMAME_SHA=9821572f6c1ece729ca10cd6b4c981e482e5cfbb\n") != std::string::npos);
+      CHECK(config.find("PINMAME_SHA=884cf28056599fe506dee00d7622c4542124644f\n") != std::string::npos);
       CHECK(config.find("PINMAME_SHA=ffbbda9950f9bfbc2e37e7113c93526a67e8fc80") == std::string::npos);
       CHECK(config.find("PINMAME_SHA=1c95b352357629060b383d5d2cf4d1b288efe083") == std::string::npos);
       CHECK(CountOccurrences(config, "PINMAME_SHA=") == 1);
@@ -1283,7 +1283,7 @@ TEST_CASE("Upstream merge 8e216d8c: plunger, PinMAME, renderer and AlphaDMD fixe
       const std::size_t cheat = controller.find("   PinmameSetCheat(m_cheat);\n   PinmameSetSolenoidMask(2, m_deviceMode);\n");
       CHECK(cheat != std::string::npos);
       const std::string config = ReadRepoFile("platforms/config.sh");
-      CHECK(config.find("PINMAME_SHA=9821572f6c1ece729ca10cd6b4c981e482e5cfbb\n") != std::string::npos); // bumped again by upstream 46cea7b8
+      CHECK(config.find("PINMAME_SHA=884cf28056599fe506dee00d7622c4542124644f\n") != std::string::npos); // bumped again by upstream 46cea7b8, then e71d05dd
       CHECK(config.find("PINMAME_SHA=f8e491dfc574fb4c13facf0fc5ac1f6938db44c2") == std::string::npos);
       CHECK(CountOccurrences(config, "PINMAME_SHA=") == 1);
    }
@@ -1685,7 +1685,7 @@ TEST_CASE("Upstream merge 3c0fa80d: other upstream changes and fork UI tweaks")
    SUBCASE("PinMAME pin bumped (46cea7b8) and POV export keeps table settings (fbec9b5c)")
    {
       const std::string config = ReadRepoFile("platforms/config.sh");
-      CHECK(config.find("PINMAME_SHA=9821572f6c1ece729ca10cd6b4c981e482e5cfbb\n") != std::string::npos);
+      CHECK(config.find("PINMAME_SHA=884cf28056599fe506dee00d7622c4542124644f\n") != std::string::npos);
       CHECK(CountOccurrences(config, "PINMAME_SHA=") == 1);
       const std::string commands = ReadRepoFile("src/core/AppCommands.cpp");
       CHECK(commands.find("table->ExportBackdropPOV(table->GetSettingsFileName());") != std::string::npos);
@@ -1797,5 +1797,56 @@ TEST_CASE("Upstream merge f75db2f4: position-only plunger release fix, cursor pe
       }
       CHECK(ReadRepoFile("make/CMakeLists_test.txt").find("tests/core/test-tableimport.cpp") != std::string::npos);
       CHECK(ReadRepoFile("make/vpx-test.vcxproj").find("tests/core/test-vpscatalog.cpp") != std::string::npos);
+   }
+}
+
+TEST_CASE("Upstream merge 8fe515ec: edit mode cursor, startup flipper shortcuts, script revisions; fork window title and input routing kept")
+{
+   const std::string player = ReadRepoFile("src/core/player.cpp");
+   SUBCASE("Edit modes always show the cursor (cc2a2321), cursor persistence kept")
+   {
+      CHECK(player.find("const bool editMode = m_playMode == PlayMode::EditPOV || m_playMode == PlayMode::LiveEdit || m_playMode == PlayMode::FullEdit;") != std::string::npos);
+      CHECK(player.find("if (persistedPlayerCursorVisible || editMode)") != std::string::npos);
+      CHECK(player.find("persistedPlayerCursorVisible = SDL_CursorVisible();") != std::string::npos);
+   }
+   SUBCASE("The fork window title helper is kept over the upstream title string (the only conflict)")
+   {
+      CHECK(player.find("player->m_playfieldWnd->SetTitle(VPX::GetDocumentWindowTitle(") != std::string::npos);
+      CHECK(player.find("\"Visual Pinball Player\"s") == std::string::npos);
+   }
+   SUBCASE("Startup flipper shortcuts after texture loading (390c097e) and the button state sync (518f240d)")
+   {
+      const std::string session = ReadRepoFile("src/core/GameSession.cpp");
+      CHECK(session.find("void GameSession::ApplyMirroring(Player &host)") != std::string::npos);
+      CHECK(session.find("host.m_pininput.SyncButtonStates();") != std::string::npos);
+      CHECK(ReadRepoFile("src/input/InputManager.cpp").find("void InputManager::SyncButtonStates()") != std::string::npos);
+   }
+   SUBCASE("PinMAME pin bumped (e71d05dd)")
+   {
+      const std::string config = ReadRepoFile("platforms/config.sh");
+      CHECK(config.find("PINMAME_SHA=884cf28056599fe506dee00d7622c4542124644f\n") != std::string::npos);
+      CHECK(config.find("PINMAME_SHA=9821572f6c1ece729ca10cd6b4c981e482e5cfbb") == std::string::npos);
+      CHECK(CountOccurrences(config, "PINMAME_SHA=") == 1);
+   }
+   SUBCASE("Table script revisions (8fe515ec)")
+   {
+      CHECK(ReadRepoFile("src/parts/pintable.h").find("uint64_t GetScriptRevision() const { return m_scriptRevision; }") != std::string::npos);
+   }
+   SUBCASE("Fork input routing survives the merge")
+   {
+      const std::string input = ReadRepoFile("src/input/InputManager.cpp");
+      CHECK(input.find("const Layer top = VPX::InputLayers::TopLayer(layers);") != std::string::npos);
+      CHECK(input.find("RouteToTableBrowser(id, isPressed, fromKeyboard);") != std::string::npos);
+   }
+   SUBCASE("No conflict markers")
+   {
+      for (const char* file : { "src/core/player.cpp", "src/core/GameSession.cpp", "src/input/InputManager.cpp", "src/parts/pintable.cpp", "src/ui/win/codeview.cpp",
+              "tests/render/test-window.cpp" })
+      {
+         INFO(file);
+         const std::string text = ReadRepoFile(file);
+         CHECK(text.find("<<<<<<< ") == std::string::npos);
+         CHECK(text.find(">>>>>>> ") == std::string::npos);
+      }
    }
 }

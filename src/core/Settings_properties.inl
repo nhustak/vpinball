@@ -11,6 +11,9 @@ PropBool(Global, CheckUpdatesOnStartup, "Check for Updates on Startup"s, "Automa
 PropEnum(Global, UpdateInstallMode, "Install Mode"s, "How updates are installed when you choose Install Update"s, int, 0,
    "Ask each time"s, "Silent install & relaunch"s, "Show installer wizard"s);
 PropString(Global, SkippedUpdateVersion, "Skipped Update Version"s, "Release tag that will not trigger automatic update notifications"s, ""s);
+PropBool(Updates, AutoInstallOnStartup, "Auto-install Updates on Startup"s, "At startup, before a table is loaded, download and install a newer fork release right away, then relaunch into it. Skipped when offline, on GitHub errors or when the check takes more than 10 seconds, and never when a table is started from the command line (-Play)"s, false);
+PropString(Updates, AutoInstallAttemptedVersion, "Auto-install Attempted Version"s, "Release tag of the last automatic install (loop guard)"s, ""s);
+PropInt(Updates, AutoInstallAttempts, "Auto-install Attempts"s, "Automatic install attempts of the attempted version (stops at 2)"s, 0, 100, 0);
 
 // Table browser (Virtual Pinball Spreadsheet catalog) and Downloads auto-import
 PropBool(TableBrowser, AutoImport, "Auto-Import Downloads"s, "Watch the Downloads folder and automatically unpack tables, backglasses and ROMs downloaded from the table browser into your table folder"s, true);

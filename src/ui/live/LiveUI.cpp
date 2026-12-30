@@ -2,6 +2,7 @@
 
 #include "core/stdafx.h"
 #include "LiveUI.h"
+#include "utils/AutoInstallPolicy.h"
 
 #include "core/VPApp.h"
 #include "core/VPXPluginAPIImpl.h"
@@ -24,6 +25,7 @@
 #include "utils/TableBrowserService.h"
 
 #include <chrono>
+#include <utility>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -69,6 +71,7 @@ LiveUI::LiveUI(RenderDevice *const rd)
    , m_perfUI(g_pplayer)
    , m_editorUI(*this)
    , m_frontendUI(*this)
+   , m_tableBrowserView(*this)
    , m_rd(rd)
    , m_player(g_pplayer)
    , m_renderer(m_player->m_renderer)
@@ -1234,6 +1237,9 @@ void LiveUI::BuildMainUI(const int width, const int height)
       // Tweak UI (aligned to playfield view, using custom flipper controls)
       m_inGameUI.Update();
 
+      // Dedicated Table Browser: drawn above the frontend and the settings pages, owns every input while open
+      m_tableBrowserView.Update();
+
       // Debugger tool window (may be opened along other UIs)
       m_debuggerUI.Update();
 
@@ -1243,7 +1249,7 @@ void LiveUI::BuildMainUI(const int width, const int height)
          m_editorUI.RenderUI();
          SetupImGuiStyle(false);
       }
-      else if (!m_inGameUI.IsOpened() && m_player->m_playMode != Player::PlayMode::Frontend)
+      else if (!m_inGameUI.IsOpened() && !m_tableBrowserView.IsOpen() && m_player->m_playMode != Player::PlayMode::Frontend)
       { // No UI displayed: process ball control & throw balls
          m_ballControl.Update(width, height);
       }
@@ -1598,6 +1604,114 @@ void LiveUI::UpdateTableBrowserService()
    }
 }
 
+void LiveUI::OpenTableBrowser()
+{
+   if (m_tableBrowserView.IsOpen())
+      return;
+   // Opened from a settings / menu page: that page is reopened when the browser closes
+   string returnPage;
+   if (m_inGameUI.IsOpened() && !m_inGameUI.GetNavigationHistory().empty())
+      returnPage = m_inGameUI.GetNavigationHistory().back();
+   m_tableBrowserView.Open(returnPage);
+}
+
+void LiveUI::OnUpdatePromptInput(VPX::InputLayers::PromptCommand command)
+{
+   if (m_updatePromptOpen && command != VPX::InputLayers::PromptCommand::None)
+      m_updatePromptPendingCommand = command;
+}
+
+namespace
+{
+   // Process wide (a frontend session and the table sessions it starts share one startup)
+   struct AutoInstallSession
+   {
+      bool started = false;
+      bool decided = false;
+      std::chrono::steady_clock::time_point start;
+   };
+   AutoInstallSession s_autoInstall;
+}
+
+bool LiveUI::IsAutoInstallPending() const
+{
+   return s_autoInstall.started && !s_autoInstall.decided;
+}
+
+void LiveUI::UpdateAutoInstallOnStartup()
+{
+   if (s_autoInstall.decided)
+      return;
+   namespace AI = VPX::AutoInstall;
+   auto& updater = VPX::GitHubUpdater::GetInstance();
+   Settings& appSettings = g_settingsService.GetAppSettings();
+   const auto now = std::chrono::steady_clock::now();
+   AI::GuardState guard { appSettings.GetUpdates_AutoInstallAttemptedVersion(), appSettings.GetUpdates_AutoInstallAttempts() };
+   if (!s_autoInstall.started)
+   {
+      s_autoInstall.started = true;
+      s_autoInstall.start = now;
+      // Running the version a previous automatic install went for: it worked, the loop guard is cleared
+      const AI::GuardState cleared = AI::OnStartup(guard, VP_FORK_RELEASE_TAG);
+      if (cleared.attemptedTag != guard.attemptedTag || cleared.attempts != guard.attempts)
+      {
+         guard = cleared;
+         appSettings.SetUpdates_AutoInstallAttemptedVersion(guard.attemptedTag, false);
+         appSettings.SetUpdates_AutoInstallAttempts(guard.attempts, false);
+         appSettings.Save();
+      }
+   }
+
+   const auto status = updater.GetStatus();
+   AI::Inputs in;
+   in.settingEnabled = appSettings.GetUpdates_AutoInstallOnStartup();
+   in.unattended = IsUnattendedMode();
+   in.launchedIntoTable = m_player->m_playMode != Player::PlayMode::Frontend;
+   in.devBuild = VPX::GitHubUpdater::IsDevBuild(VP_FORK_RELEASE_TAG);
+   in.tableActive = m_player->m_isLoading;
+   in.uiBusy = IsTableBrowserOpen() || IsInGameUIOpened() || IsEditorUIOpened();
+   switch (status.state)
+   {
+   case VPX::GitHubUpdater::State::Idle: in.check = AI::CheckState::NotStarted; break;
+   case VPX::GitHubUpdater::State::Checking: in.check = AI::CheckState::Checking; break;
+   case VPX::GitHubUpdater::State::UpToDate: in.check = AI::CheckState::UpToDate; break;
+   case VPX::GitHubUpdater::State::UpdateAvailable: in.check = AI::CheckState::UpdateAvailable; break;
+   case VPX::GitHubUpdater::State::Error: in.check = AI::CheckState::Error; break;
+   case VPX::GitHubUpdater::State::Downloading:
+   case VPX::GitHubUpdater::State::Verifying:
+   case VPX::GitHubUpdater::State::ReadyToInstall: in.check = AI::CheckState::Busy; break;
+   }
+   in.elapsedMs = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(now - s_autoInstall.start).count());
+   in.candidateTag = status.release.tagName;
+   in.candidatePrerelease = status.release.prerelease;
+   in.candidateIsNewer = !in.candidateTag.empty() && VPX::GitHubUpdater::IsUpdateAvailable(VP_FORK_RELEASE_TAG, in.candidateTag);
+   in.installerAvailable = !status.release.installerAsset.downloadUrl.empty();
+   in.guard = guard;
+
+   const AI::Result result = AI::Decide(in);
+   if (result.decision == AI::Decision::Wait)
+      return;
+   s_autoInstall.decided = true;
+   if (result.decision == AI::Decision::Skip)
+   {
+      if (in.settingEnabled)
+         PLOGI << "Auto-install updates on startup skipped: " << AI::SkipReasonText(result.reason);
+      if (result.showLoopGuardToast)
+         PushNotification(std::format("Automatic install of {} failed twice: it is not retried automatically. Install it from Settings > Updates.", in.candidateTag), 8000, 0, false);
+      return;
+   }
+
+   // Counted before launching, so an install that crashes or does not relaunch into the new version still counts
+   const AI::GuardState attempt = AI::OnAttempt(guard, in.candidateTag);
+   appSettings.SetUpdates_AutoInstallAttemptedVersion(attempt.attemptedTag, false);
+   appSettings.SetUpdates_AutoInstallAttempts(attempt.attempts, false);
+   appSettings.Save();
+   PLOGI << "Auto-install updates on startup: installing " << in.candidateTag;
+   updater.DismissStartupPrompt();
+   if (!BeginUpdateInstall(VPX::GitHubUpdater::InstallMode::SilentRelaunch))
+      PLOGW << "Auto-install updates on startup: the install screen could not start";
+}
+
 void LiveUI::UpdateAutoUpdaterUI()
 {
    m_updatePromptOpen = false;
@@ -1608,7 +1722,8 @@ void LiveUI::UpdateAutoUpdaterUI()
    Settings& appSettings = g_settingsService.GetAppSettings();
    const string skippedVersion = appSettings.GetGlobal_SkippedUpdateVersion();
 
-   updater.MaybeStartAutoCheck(appSettings.GetGlobal_CheckUpdatesOnStartup(), skippedVersion, IsUnattendedMode());
+   // The startup check also runs when only "Auto-install updates on startup" is on
+   updater.MaybeStartAutoCheck(appSettings.GetGlobal_CheckUpdatesOnStartup() || appSettings.GetUpdates_AutoInstallOnStartup(), skippedVersion, IsUnattendedMode());
 
    // Blocking install screen: drawn last (on top of settings pages and the update prompt), owns all input while shown
    ProcessUpdateInstallFlow();
@@ -1617,6 +1732,16 @@ void LiveUI::UpdateAutoUpdaterUI()
       RenderUpdateInstallOverlay();
       return;
    }
+
+   // Auto-install on startup: while it waits for the check (10 s at most) the prompt is not shown
+   UpdateAutoInstallOnStartup();
+   if (m_updateInstallFlow.IsActive())
+   {
+      RenderUpdateInstallOverlay();
+      return;
+   }
+   if (IsAutoInstallPending())
+      return;
 
    const auto status = updater.GetStatus();
    if (!updater.HasPendingStartupPrompt(skippedVersion))
@@ -1629,7 +1754,7 @@ void LiveUI::UpdateAutoUpdaterUI()
       PushNotification(std::format("Update available: {}", tag), 6000, 0, false);
    }
 
-   if (IsEditorUIOpened() || IsInGameUIOpened())
+   if (IsEditorUIOpened() || IsInGameUIOpened() || IsTableBrowserOpen())
       return;
 
    m_updatePromptOpen = true;
@@ -1645,6 +1770,15 @@ void LiveUI::UpdateAutoUpdaterUI()
    {
       constexpr int kPromptButtonCount = 4;
       const ImGuiIO& io = ImGui::GetIO();
+      // Cabinet buttons (routed by InputManager): flippers / MagnaSaves move, Start / Launch Ball press, Exit = Later
+      using VPX::InputLayers::PromptCommand;
+      const PromptCommand cabinet = std::exchange(m_updatePromptPendingCommand, PromptCommand::None);
+      if (cabinet == PromptCommand::Prev)
+         m_updatePromptFocusIndex = (m_updatePromptFocusIndex + kPromptButtonCount - 1) % kPromptButtonCount;
+      else if (cabinet == PromptCommand::Next)
+         m_updatePromptFocusIndex = (m_updatePromptFocusIndex + 1) % kPromptButtonCount;
+      else if (cabinet == PromptCommand::Dismiss)
+         m_updatePromptFocusIndex = 3; // Later
       if (!ImGui::IsAnyItemActive())
       {
          if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow) || (ImGui::IsKeyPressed(ImGuiKey_Tab) && io.KeyShift))
@@ -1657,8 +1791,8 @@ void LiveUI::UpdateAutoUpdaterUI()
             m_updatePromptFocusIndex = 0;
          }
       }
-      const bool activateFocused = !ImGui::IsAnyItemActive()
-         && (ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter) || ImGui::IsKeyPressed(ImGuiKey_Space));
+      const bool activateFocused = cabinet == PromptCommand::Activate || cabinet == PromptCommand::Dismiss
+         || (!ImGui::IsAnyItemActive() && (ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter) || ImGui::IsKeyPressed(ImGuiKey_Space)));
 
       ImGui::TextUnformatted(std::format("Visual Pinball X {} is available", tag).c_str());
       ImGui::TextDisabled("%s", std::format("Current version: {}", VP_FORK_RELEASE_TAG).c_str());

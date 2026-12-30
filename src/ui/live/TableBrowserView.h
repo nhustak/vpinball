@@ -1,0 +1,148 @@
+// license:GPLv3+
+
+#pragma once
+
+#include "utils/TableBrowserNav.h"
+#include "utils/VpsCatalog.h"
+
+#include <array>
+#include <memory>
+#include <optional>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+class LiveUI;
+class Player;
+class Sampler;
+
+namespace VPX
+{
+
+// Dedicated full-screen Table Browser on the Virtual Pinball Spreadsheet (VPS) catalog: search by name /
+// manufacturer / year, VPX-only filter, best builders first, "In library" flags, VPS screenshots and
+// "Get it" (a checklist of everything the chosen table version needs, whose missing pages are opened in
+// the default web browser; finished downloads are imported automatically).
+//
+// It is a layer of its own, above the settings pages, the frontend and the game: while it is open it owns
+// every key and cabinet button (the input manager routes them here and nothing reaches the settings,
+// the frontend or the table), and it is fully usable with the keyboard alone or the cabinet buttons alone
+// (see TableBrowserNav for the control map). Opened with F8 or the "Table Browser (VPS)" menu entries;
+// Esc / Exit / Menu / F8 close it and return to where it was opened from.
+class TableBrowserView final
+{
+public:
+   explicit TableBrowserView(LiveUI& liveUI);
+   ~TableBrowserView();
+
+   // returnPage: in-game UI page to reopen when the browser closes (empty = back to the frontend / game)
+   void Open(const std::string& returnPage);
+   void Close();
+   bool IsOpen() const { return m_open; }
+
+   // Cabinet buttons / input actions routed by the input manager while the browser owns input.
+   // fromKeyboard: the action was triggered by a keyboard key only (ignored while typing in the search box)
+   void OnActionInput(TableBrowserNav::Input input, bool pressed, bool fromKeyboard);
+
+   void Update(); // Render + keyboard, once per frame while open
+
+private:
+   void HandleKeyboard();
+   void HandleRepeats();
+   bool IsKeyBoundToBrowserAction(int imguiKey) const;
+   void BuildBoundKeys();
+   std::array<bool, 512> m_keyBound {};
+   void Apply(TableBrowserNav::Command cmd, bool fromCabinet);
+   void ActivateFocused(bool fromCabinet);
+   TableBrowserNav::Context MakeContext(bool fromKeyboard) const;
+   void UpdateCatalog();
+   void RefreshFilter();
+   const Vps::Game* GetSelectedGame() const;
+   void SelectRow(int row);
+
+   // Rendering (registers every control in the focus order)
+   void Render();
+   void RenderTopBar(float dpi);
+   void RenderList(float width, float height);
+   void RenderDetails(const Vps::Game& game, float dpi);
+   void RenderScreenshots(const Vps::Game& game, size_t tableIndex, float dpi);
+   void RenderChecklist(const Vps::Game& game, size_t tableIndex);
+   void RenderLetterPicker(float dpi);
+   void RenderPreview(float dpi);
+   void RenderConfirm(float dpi);
+   void RenderHints(float dpi);
+
+   // A control: registered in the focus order, highlighted when focused, true when clicked or activated
+   bool Control(TableBrowserNav::Kind kind, int index, bool enabled, bool clicked);
+   void FocusFrame(bool focused);
+   bool TakeActivation(TableBrowserNav::Kind kind, int index);
+
+   // Actions
+   void OpenResource(const Vps::Game& game, const std::string& url, const std::string& what, const std::string& primaryRom = std::string());
+   void GetIt(const Vps::Game& game, size_t tableIndex, bool includeOptional);
+   void OpenFocusedResource();
+   size_t ChecklistTable(const Vps::Game& game) const;
+   std::shared_ptr<Sampler> GetScreenshot(const std::string& url, bool& failed);
+   void ToggleVpxOnly();
+   void ToggleHideInstalled();
+   void Notify(const std::string& message, int ms = 3000);
+
+   LiveUI& m_liveUI;
+   Player* const m_player;
+   bool m_open = false;
+   bool m_justOpened = false;
+   bool m_pausedGame = false;
+   std::string m_returnPage;
+
+   TableBrowserNav::FocusModel m_focus;
+   std::vector<TableBrowserNav::Element> m_frameElements; // Controls drawn this frame, in focus order
+   TableBrowserNav::ListCursor m_list;
+   std::optional<TableBrowserNav::Element> m_pendingActivation;
+   bool m_scrollToFocus = true;
+   bool m_searchEditing = false;
+   bool m_moveSearchCursorToEnd = false;
+   bool m_scrollListToSelected = true;
+   std::optional<TableBrowserNav::Element> m_clickFocus;
+   std::array<bool, TableBrowserNav::kInputCount> m_armed {};
+   std::array<bool, TableBrowserNav::kInputCount> m_fromKeyboard {};
+   std::array<uint64_t, TableBrowserNav::kInputCount> m_pressedAtMs {};
+   std::array<uint64_t, TableBrowserNav::kInputCount> m_lastRepeatMs {};
+   bool m_escapeArmed = false;
+   bool m_backspaceArmed = false;
+   std::vector<std::string> m_screenshotUrls; // Thumbnails shown this frame (preview)
+   bool m_focusSearchInput = false;
+   bool m_stopSearchInput = false;
+   TableBrowserNav::LetterPicker m_picker;
+   bool m_previewOpen = false;
+   bool m_confirmOpen = false;
+   bool m_confirmYes = false;
+   TableBrowserNav::HoldTracker m_startHold, m_launchHold;
+   std::array<bool, 512> m_keySuppressed {}; // Keys held when the browser opened: ignored until released
+   std::vector<std::string> m_visibleNames;  // Display names of the filtered rows (jump by letter)
+
+   struct Screenshot
+   {
+      std::shared_ptr<Sampler> sampler;
+      bool failed = false;
+      uint64_t lastUsedFrame = 0;
+   };
+   std::unordered_map<std::string, Screenshot> m_screenshots;
+   std::string m_previewUrl;
+   uint64_t m_frame = 0;
+   std::string m_checklistGameId;
+   std::string m_checklistTableId;
+   std::string m_detailsGameId;
+
+   std::shared_ptr<const Vps::Catalog> m_catalog;
+   std::string m_query;
+   std::string m_appliedQuery = "\x01";
+   bool m_vpxOnly = true;
+   bool m_appliedVpxOnly = true;
+   bool m_hideInstalled = false;
+   bool m_appliedHideInstalled = false;
+   std::vector<size_t> m_filtered;
+   uint64_t m_lastRevision = ~0ull;
+   int m_listPageSize = 10;
+};
+
+}

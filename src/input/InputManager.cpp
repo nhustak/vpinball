@@ -1393,12 +1393,13 @@ void InputManager::CreateInputActions()
       std::make_unique<InputAction>(this, "OpenTableBrowser"s, "Open Table Browser"s, keyMapping(SDL_SCANCODE_F8),
          [this](const InputAction&, bool, bool isPressed)
          {
-            if (!isPressed || m_buttonCaptureState != 0 || m_player->m_playMode == Player::PlayMode::CaptureAttract)
+            // Global action: opens the dedicated Table Browser from the game, the frontend or a settings page (which is
+            // reopened when the browser closes), never while editing or capturing a key binding. While the browser is
+            // open, F8 is routed to it (and closes it) before reaching this callback.
+            if (!isPressed || m_player->m_playMode == Player::PlayMode::CaptureAttract || m_suppressCurrentButtonEventUINav)
                return;
-            if (!m_player->m_liveUI->IsOpened() && !m_player->m_liveUI->IsInGameUISessionActive())
-               m_player->m_liveUI->OpenInGameUI("tables/browser"s);
-            else if (m_player->m_liveUI->IsInGameUIOpened() && !m_player->m_liveUI->m_inGameUI.IsOpened("tables/browser"s) && !m_suppressCurrentButtonEventUINav)
-               m_player->m_liveUI->m_inGameUI.NavigateTo("tables/browser"s);
+            if (VPX::InputLayers::CanOpenTableBrowser(GetInputLayerState()))
+               m_player->m_liveUI->OpenTableBrowser();
          }))->GetActionId();
 
    auto volumeDown = AddAction(std::make_unique<InputAction>(this, "VolumeDown"s, "Volume Down"s, keyMapping(SDL_SCANCODE_MINUS),
@@ -1694,7 +1695,117 @@ VPX::InputUiGateState InputManager::GetUiGateState() const
       .isButtonCaptureActive = (m_buttonCaptureState != 0),
       .isEditorUiOpen = hasLiveUI && hasTable && m_player->m_liveUI->IsEditorUIOpened() && m_player->m_ptable->m_liveBaseTable == nullptr,
       .isUpdatePromptOpen = hasLiveUI && m_player->m_liveUI->IsUpdatePromptOpen(),
+      .isTableBrowserOpen = hasLiveUI && m_player->m_liveUI->IsTableBrowserOpen(),
    };
+}
+
+VPX::InputLayers::State InputManager::GetInputLayerState() const
+{
+   VPX::InputLayers::State s;
+   if (m_player == nullptr || m_player->m_liveUI == nullptr)
+      return s;
+   const LiveUI& ui = *m_player->m_liveUI;
+   s.updateInstallBlocking = ui.IsUpdateInstallBlockingInput();
+   s.tableBrowserOpen = ui.IsTableBrowserOpen();
+   s.updatePromptOpen = ui.IsUpdatePromptOpen() && !s.updateInstallBlocking;
+   s.inGameUIOpen = ui.IsInGameUIOpened() || ui.IsInGameUISessionActive();
+   s.editorOpen = ui.IsEditorUIOpened();
+   s.buttonCaptureActive = m_buttonCaptureState != 0;
+   s.frontendMode = m_player->m_playMode == Player::PlayMode::Frontend;
+   s.tablePlaying = m_player->m_playMode != Player::PlayMode::Frontend && !m_player->m_isLoading;
+   s.tableLoading = m_player->m_isLoading;
+   return s;
+}
+
+VPX::InputLayers::Action InputManager::ToLayerAction(unsigned int id) const
+{
+   using VPX::InputLayers::Action;
+   if (id == m_leftFlipperActionId)
+      return Action::LeftFlipper;
+   if (id == m_rightFlipperActionId)
+      return Action::RightFlipper;
+   if (id == m_stagedLeftFlipperActionId)
+      return Action::StagedLeftFlipper;
+   if (id == m_stagedRightFlipperActionId)
+      return Action::StagedRightFlipper;
+   if (id == m_leftMagnaActionId)
+      return Action::LeftMagna;
+   if (id == m_rightMagnaActionId)
+      return Action::RightMagna;
+   if (id == m_startActionId)
+      return Action::Start;
+   if (id == m_launchBallActionId)
+      return Action::LaunchBall;
+   if (id == m_exitGameActionId)
+      return Action::ExitGame;
+   if (id == m_openInGameUIActionId)
+      return Action::Menu;
+   if (id == m_openTableBrowserActionId)
+      return Action::OpenTableBrowser;
+   if (id == m_uiUpActionId)
+      return Action::ArrowUp;
+   if (id == m_uiDownActionId)
+      return Action::ArrowDown;
+   if (id == m_uiLeftActionId)
+      return Action::ArrowLeft;
+   if (id == m_uiRightActionId)
+      return Action::ArrowRight;
+   return Action::Other;
+}
+
+bool InputManager::IsPressedOnlyByKeyboard(const InputAction& action) const
+{
+   bool sawKeyboard = false;
+   for (const InputAction::Binding& b : action.GetBindings())
+   {
+      if (b.suppressed || b.buttons.empty() || !std::ranges::all_of(b.buttons, [](const ButtonMapping& m) { return m.IsPressed(); }))
+         continue;
+      if (!std::ranges::all_of(b.buttons, [this](const ButtonMapping& m) { return m.GetDeviceId() == m_keyboardDeviceId; }))
+         return false;
+      sawKeyboard = true;
+   }
+   return sawKeyboard;
+}
+
+void InputManager::RouteToTableBrowser(unsigned int id, bool isPressed, bool fromKeyboard)
+{
+   using VPX::TableBrowserNav::Input;
+   using VPX::InputLayers::Action;
+   // A staged flipper sharing a binding with its flipper (the default) is the same button: only the flipper counts
+   const auto sharesBinding = [this](unsigned int staged, unsigned int main)
+   {
+      if (staged >= m_inputActions.size() || main >= m_inputActions.size())
+         return false;
+      return std::ranges::any_of(m_inputActions[staged]->GetBindings(), [&](const InputAction::Binding& b) { return m_inputActions[main]->HasMapping(b.buttons); });
+   };
+   std::optional<Input> input;
+   switch (ToLayerAction(id))
+   {
+   case Action::LeftFlipper: input = Input::LeftFlipper; break;
+   case Action::RightFlipper: input = Input::RightFlipper; break;
+   case Action::StagedLeftFlipper:
+      if (!sharesBinding(m_stagedLeftFlipperActionId, m_leftFlipperActionId))
+         input = Input::StagedLeftFlipper;
+      break;
+   case Action::StagedRightFlipper:
+      if (!sharesBinding(m_stagedRightFlipperActionId, m_rightFlipperActionId))
+         input = Input::StagedRightFlipper;
+      break;
+   case Action::LeftMagna: input = Input::LeftMagna; break;
+   case Action::RightMagna: input = Input::RightMagna; break;
+   case Action::Start: input = Input::StartTap; break;
+   case Action::LaunchBall: input = Input::LaunchBallTap; break;
+   case Action::ExitGame: input = Input::ExitGame; break;
+   case Action::Menu: input = Input::MenuKey; break;
+   case Action::OpenTableBrowser: input = Input::OpenBrowserKey; break;
+   case Action::ArrowUp: input = Input::Up; break;
+   case Action::ArrowDown: input = Input::Down; break;
+   case Action::ArrowLeft: input = Input::Left; break;
+   case Action::ArrowRight: input = Input::Right; break;
+   default: break;
+   }
+   if (input.has_value())
+      m_player->m_liveUI->m_tableBrowserView.OnActionInput(*input, isPressed, fromKeyboard);
 }
 
 void InputManager::SyncUiGateState()
@@ -1763,6 +1874,38 @@ bool InputManager::OnInputActionStateChanged(InputAction* action)
          m_player->m_liveUI->OnUpdateInstallOverlayInput(input);
       return false;
    }
+
+   // One input owner (InputLayers): the Table Browser and the update prompt capture every press, and a press is
+   // delivered with its release to the layer that owned it, so the press that opens or closes a layer never
+   // reaches the layer below (no flipper / Start / Exit leaking into the settings, the frontend or the game)
+   if (m_player != nullptr && m_player->m_liveUI != nullptr)
+   {
+      using VPX::InputLayers::Layer;
+      const VPX::InputLayers::State layers = GetInputLayerState();
+      const Layer top = VPX::InputLayers::TopLayer(layers);
+      const bool isPressed = action->IsPressed();
+      const Layer owner = m_pressOwnership.OwnerOf(id);
+      const Layer target = isPressed ? m_pressOwnership.OnPress(id, top) : m_pressOwnership.OnRelease(id, top);
+      const bool captured = top == Layer::TableBrowser || owner == Layer::TableBrowser
+         || (top == Layer::UpdatePrompt && ToLayerAction(id) != VPX::InputLayers::Action::OpenTableBrowser && ToLayerAction(id) != VPX::InputLayers::Action::Menu)
+         || (!isPressed && owner == Layer::UpdatePrompt);
+      if (captured)
+      {
+         if (isPressed && id < m_pressFromKeyboard.size())
+            m_pressFromKeyboard[id] = IsPressedOnlyByKeyboard(*action);
+         const bool fromKeyboard = id < m_pressFromKeyboard.size() && m_pressFromKeyboard[id];
+         if (target == Layer::TableBrowser)
+            RouteToTableBrowser(id, isPressed, fromKeyboard);
+         else if (target == Layer::UpdatePrompt && isPressed)
+            m_player->m_liveUI->OnUpdatePromptInput(VPX::InputLayers::MapPromptInput(ToLayerAction(id)));
+         // Keep the gameplay gate tracker in sync (no gameplay forwarding while captured)
+         m_uiGateTracker.OnActionEvent(id, isPressed, GetUiGateState());
+         if (id < m_actionForwardToGameplay.size())
+            m_actionForwardToGameplay[id] = 0;
+         return false;
+      }
+   }
+
    const bool forwardGameplay = m_uiGateTracker.OnActionEvent(id, action->IsPressed(), GetUiGateState());
    if (id < m_actionForwardToGameplay.size())
       m_actionForwardToGameplay[id] = forwardGameplay ? 1 : 0;

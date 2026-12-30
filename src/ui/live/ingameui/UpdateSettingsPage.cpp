@@ -116,6 +116,11 @@ void UpdateSettingsPage::BuildPage()
       [this](bool v) { g_settingsService.GetActiveSettings().SetGlobal_CheckUpdatesOnStartup(v, false); }));
 
    AddItem(std::make_unique<InGameUIItem>( //
+      Settings::m_propUpdates_AutoInstallOnStartup, //
+      [this]() { return g_settingsService.GetActiveSettings().GetUpdates_AutoInstallOnStartup(); }, //
+      [this](bool v) { g_settingsService.GetActiveSettings().SetUpdates_AutoInstallOnStartup(v, false); }));
+
+   AddItem(std::make_unique<InGameUIItem>( //
       Settings::m_propGlobal_UpdateInstallMode, //
       [this]() { return g_settingsService.GetActiveSettings().GetGlobal_UpdateInstallMode(); }, //
       [this](int, int v) { g_settingsService.GetActiveSettings().SetGlobal_UpdateInstallMode(v, false); }));

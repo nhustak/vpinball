@@ -635,7 +635,7 @@ ChromeNavOutcome ApplyChromeNavAction(ChromeNavState& state, NavAction action, c
 bool ShouldFrontendHandleInput(const FrontendInputGate& gate)
 {
    return !gate.inGameUIOpened && !gate.editorUIOpened && !gate.updatePromptOpened && !gate.modalPopupOpened && !gate.textInputActive && !gate.tableLoading
-      && !gate.jukeboxInputSuppressed;
+      && !gate.jukeboxInputSuppressed && !gate.tableBrowserOpened;
 }
 
 ArrowAdjustPolicy EvaluateKeyboardArrowOnPageItem(PageItemKind kind, int direction)

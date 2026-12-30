@@ -3,12 +3,14 @@
 #pragma once
 
 #include <SDL3/SDL.h>
+#include <array>
 #include <bitset>
 #include <mutex>
 #include <optional>
 
 #include "input/InputAction.h"
 #include "input/InputUiGatePolicy.h"
+#include "utils/InputLayers.h"
 #include "input/PhysicsSensor.h"
 #include "input/TouchRegions.h"
 #include "math/vector.h"
@@ -331,6 +333,13 @@ private:
    vector<uint8_t> m_isGameplayScriptAction;
    vector<uint8_t> m_actionForwardToGameplay;
    VPX::InputUiGateState GetUiGateState() const;
+   // Which UI layer owns input (see InputLayers): the Table Browser / update prompt capture and the F8 policy use it
+   VPX::InputLayers::State GetInputLayerState() const;
+   VPX::InputLayers::Action ToLayerAction(unsigned int actionId) const;
+   bool IsPressedOnlyByKeyboard(const InputAction& action) const;
+   void RouteToTableBrowser(unsigned int actionId, bool isPressed, bool fromKeyboard);
+   VPX::InputLayers::PressOwnership m_pressOwnership;
+   std::array<bool, VPX::InputLayers::PressOwnership::kMaxIds> m_pressFromKeyboard {};
    void SyncUiGateState();
    bool ShouldForwardActionToGameplay(unsigned int actionId) const
    {

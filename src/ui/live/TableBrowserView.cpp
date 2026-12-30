@@ -1,0 +1,1345 @@
+// license:GPLv3+
+
+#include "core/stdafx.h"
+#include "TableBrowserView.h"
+
+#include "core/player.h"
+#include "core/SettingsService.h"
+#include "renderer/Sampler.h"
+#include "renderer/Texture.h"
+#include "ui/live/IconsLucide.h"
+#include "ui/live/LiveUI.h"
+#include "utils/TableBrowserService.h"
+#include "utils/TableKit.h"
+#include "utils/SevenZipTool.h"
+
+#include "imgui/imgui_internal.h"
+#include "imgui/imgui_stdlib.h"
+
+#include <algorithm>
+#include <filesystem>
+#include <utility>
+
+namespace VPX
+{
+
+using namespace TableBrowserNav;
+
+namespace
+{
+   static_assert(ImGuiKey_NamedKey_COUNT <= 512, "key arrays are too small");
+
+   constexpr ImU32 kLibraryBadgeBg = IM_COL32(46, 125, 72, 220);
+   constexpr ImU32 kTopBuilderColor = IM_COL32(255, 200, 90, 255);
+   constexpr ImU32 kFocusColor = IM_COL32(110, 180, 255, 255);
+   constexpr ImVec4 kErrorText { 0.94f, 0.46f, 0.41f, 1.f };
+   constexpr ImVec4 kInfoText { 0.54f, 0.84f, 0.62f, 1.f };
+   constexpr ImVec4 kIncludedText { 0.55f, 0.75f, 0.95f, 1.f };
+   constexpr size_t kMaxScreenshots = 24; // Textures kept alive (older ones are released)
+   constexpr uint64_t kRepeatDelayMs = 400;
+   constexpr uint64_t kRepeatPeriodMs = 70;
+   constexpr ImGuiWindowFlags kNoNav = ImGuiWindowFlags_NoNav;
+
+   int KeyIndex(ImGuiKey key) { return static_cast<int>(key) - static_cast<int>(ImGuiKey_NamedKey_BEGIN); }
+
+   const char* StateIcon(TableKit::ItemState state)
+   {
+      switch (state)
+      {
+      case TableKit::ItemState::Installed: return ICON_LC_CIRCLE_DOT;
+      case TableKit::ItemState::Included: return ICON_LC_BOX;
+      case TableKit::ItemState::Manual: return ICON_LC_POINTER;
+      case TableKit::ItemState::Missing: return ICON_LC_CIRCLE;
+      }
+      return ICON_LC_CIRCLE;
+   }
+
+   const char* StateText(TableKit::ItemState state)
+   {
+      switch (state)
+      {
+      case TableKit::ItemState::Installed: return "installed";
+      case TableKit::ItemState::Included: return "included with the table";
+      case TableKit::ItemState::Manual: return "install manually";
+      case TableKit::ItemState::Missing: return "missing";
+      }
+      return "";
+   }
+
+   void Badge(const char* text, ImU32 bg)
+   {
+      ImDrawList* dl = ImGui::GetWindowDrawList();
+      const ImVec2 size = ImGui::CalcTextSize(text);
+      const ImVec2 pad(4.f, 1.f);
+      const ImVec2 pos = ImGui::GetCursorScreenPos();
+      dl->AddRectFilled(pos, ImVec2(pos.x + size.x + pad.x * 2.f, pos.y + size.y + pad.y * 2.f), bg, 3.f);
+      dl->AddText(ImVec2(pos.x + pad.x, pos.y + pad.y), IM_COL32_WHITE, text);
+      ImGui::Dummy(ImVec2(size.x + pad.x * 2.f, size.y + pad.y * 2.f));
+   }
+
+   const char* TierLabel(int tier)
+   {
+      switch (tier)
+      {
+      case 0: return "VPW";
+      case 1: return "Apophis";
+      case 2: return "Tomate";
+      default: return nullptr;
+      }
+   }
+
+   string JoinFeatures(const std::vector<std::string>& features)
+   {
+      string out;
+      for (const auto& f : features)
+      {
+         if (!out.empty())
+            out += ", ";
+         out += f;
+      }
+      return out;
+   }
+
+   uint64_t NowMs() { return SDL_GetTicks(); }
+
+   int MoveCursorToEndCallback(ImGuiInputTextCallbackData* data)
+   {
+      bool* pending = static_cast<bool*>(data->UserData);
+      if (pending != nullptr && *pending)
+      {
+         data->CursorPos = data->SelectionStart = data->SelectionEnd = data->BufTextLen;
+         *pending = false;
+      }
+      return 0;
+   }
+}
+
+TableBrowserView::TableBrowserView(LiveUI& liveUI)
+   : m_liveUI(liveUI)
+   , m_player(g_pplayer)
+{
+}
+
+TableBrowserView::~TableBrowserView() = default;
+
+void TableBrowserView::Open(const std::string& returnPage)
+{
+   if (m_open)
+      return;
+   m_returnPage = returnPage;
+   m_liveUI.HideUI(); // Closes the settings / menu pages (the browser replaces them, they are reopened on close)
+   m_pausedGame = false;
+   if (m_player != nullptr && m_player->m_playMode != Player::PlayMode::Frontend && m_player->IsPlaying())
+   {
+      m_player->SetPlayState(false);
+      m_pausedGame = true;
+   }
+   m_open = true;
+   m_justOpened = true;
+   m_searchEditing = false;
+   m_focusSearchInput = false;
+   m_stopSearchInput = false;
+   m_picker.Close();
+   m_previewOpen = false;
+   m_confirmOpen = false;
+   m_startHold.Reset();
+   m_launchHold.Reset();
+   m_armed.fill(false);
+   m_escapeArmed = m_backspaceArmed = false;
+   m_pendingActivation.reset();
+   m_clickFocus.reset();
+   m_scrollToFocus = true;
+   m_scrollListToSelected = true;
+   // Keys held while opening (F8, Enter of the menu entry, ...) are ignored until released
+   for (int k = ImGuiKey_NamedKey_BEGIN; k < ImGuiKey_NamedKey_END; k++)
+      m_keySuppressed[KeyIndex(static_cast<ImGuiKey>(k))] = ImGui::IsKeyDown(static_cast<ImGuiKey>(k));
+   BuildBoundKeys();
+   auto& service = TableBrowserService::GetInstance();
+   service.RequestCatalog(false);
+   service.RequestLibraryScan();
+}
+
+void TableBrowserView::Close()
+{
+   if (!m_open)
+      return;
+   m_open = false;
+   m_searchEditing = false;
+   m_picker.Close();
+   m_previewOpen = false;
+   m_confirmOpen = false;
+   m_pendingActivation.reset();
+   if (m_pausedGame && m_player != nullptr)
+      m_player->SetPlayState(true);
+   m_pausedGame = false;
+   if (!m_returnPage.empty())
+      m_liveUI.OpenInGameUI(m_returnPage);
+   m_returnPage.clear();
+}
+
+void TableBrowserView::BuildBoundKeys()
+{
+   // Keys bound to the input actions the browser receives from the input manager are handled there
+   // (as cabinet buttons), never twice through the keyboard path
+   m_keyBound.fill(false);
+   if (m_player == nullptr)
+      return;
+   const InputManager& input = m_player->m_pininput;
+   const uint16_t keyboard = input.GetKeyboardDeviceId();
+   const std::array<unsigned int, 15> ids { input.GetLeftFlipperActionId(), input.GetRightFlipperActionId(), input.GetStagedLeftFlipperActionId(),
+      input.GetStagedRightFlipperActionId(), input.GetLeftMagnaActionId(), input.GetRightMagnaActionId(), input.GetStartActionId(), input.GetLaunchBallActionId(),
+      input.GetExitGameActionId(), input.GetOpenInGameUIActionId(), input.GetOpenTableBrowserActionId(), input.GetUIUpActionId(), input.GetUIDownActionId(),
+      input.GetUILeftActionId(), input.GetUIRightActionId() };
+   for (const auto& action : input.GetInputActions())
+   {
+      if (std::ranges::find(ids, action->GetActionId()) == ids.end())
+         continue;
+      for (const InputAction::Binding& b : action->GetBindings())
+         for (const ButtonMapping& m : b.buttons)
+            if (m.GetDeviceId() == keyboard)
+            {
+               const ImGuiKey key = LiveUI::GetImGuiKeyFromSDLScancode(static_cast<SDL_Scancode>(m.GetAxisOrButtonId()));
+               const int idx = KeyIndex(key);
+               if (idx >= 0 && idx < static_cast<int>(m_keyBound.size()))
+                  m_keyBound[idx] = true;
+            }
+   }
+}
+
+bool TableBrowserView::IsKeyBoundToBrowserAction(int imguiKey) const
+{
+   const int idx = KeyIndex(static_cast<ImGuiKey>(imguiKey));
+   return idx >= 0 && idx < static_cast<int>(m_keyBound.size()) && m_keyBound[idx];
+}
+
+Context TableBrowserView::MakeContext(bool fromKeyboard) const
+{
+   Context ctx;
+   ctx.zone = m_focus.FocusedZone();
+   ctx.searchEditing = m_searchEditing;
+   ctx.letterPickerOpen = m_picker.IsOpen();
+   ctx.previewOpen = m_previewOpen;
+   ctx.confirmOpen = m_confirmOpen;
+   ctx.fromKeyboard = fromKeyboard;
+   return ctx;
+}
+
+void TableBrowserView::OnActionInput(Input input, bool pressed, bool fromKeyboard)
+{
+   if (!m_open)
+      return;
+   const size_t i = static_cast<size_t>(input);
+   const uint64_t now = NowMs();
+   if (input == Input::StartTap || input == Input::LaunchBallTap)
+   {
+      HoldTracker& hold = input == Input::StartTap ? m_startHold : m_launchHold;
+      if (pressed)
+      {
+         hold.Press(now);
+         return;
+      }
+      switch (hold.Release(now))
+      {
+      case HoldTracker::Released::Tap: Apply(Map(input, MakeContext(fromKeyboard)), !fromKeyboard); break;
+      case HoldTracker::Released::Hold: Apply(Map(input == Input::StartTap ? Input::StartHold : Input::LaunchBallHold, MakeContext(fromKeyboard)), !fromKeyboard); break;
+      case HoldTracker::Released::None: break;
+      }
+      return;
+   }
+   // Back / close buttons act on release (so the press and its release both belong to the browser), the others on press
+   const bool onRelease = input == Input::ExitGame || input == Input::MenuKey || input == Input::OpenBrowserKey;
+   if (pressed)
+   {
+      m_armed[i] = true;
+      m_fromKeyboard[i] = fromKeyboard;
+      m_pressedAtMs[i] = m_lastRepeatMs[i] = now;
+      if (!onRelease)
+         Apply(Map(input, MakeContext(fromKeyboard)), !fromKeyboard);
+      return;
+   }
+   const bool wasArmed = m_armed[i];
+   m_armed[i] = false;
+   if (onRelease && wasArmed)
+      Apply(Map(input, MakeContext(fromKeyboard)), !fromKeyboard);
+}
+
+void TableBrowserView::HandleRepeats()
+{
+   // Holding a flipper / MagnaSave scrolls; holding Start / Launch Ball runs its hold action once
+   const uint64_t now = NowMs();
+   for (const Input input : { Input::LeftFlipper, Input::RightFlipper, Input::LeftMagna, Input::RightMagna })
+   {
+      const size_t i = static_cast<size_t>(input);
+      if (!m_armed[i] || now - m_pressedAtMs[i] < kRepeatDelayMs || now - m_lastRepeatMs[i] < kRepeatPeriodMs)
+         continue;
+      m_lastRepeatMs[i] = now;
+      Apply(Map(input, MakeContext(m_fromKeyboard[i])), !m_fromKeyboard[i]);
+   }
+   if (m_startHold.PollHold(now))
+      Apply(Map(Input::StartHold, MakeContext(false)), true);
+   if (m_launchHold.PollHold(now))
+      Apply(Map(Input::LaunchBallHold, MakeContext(false)), true);
+}
+
+void TableBrowserView::HandleKeyboard()
+{
+   for (int k = ImGuiKey_NamedKey_BEGIN; k < ImGuiKey_NamedKey_END; k++)
+   {
+      bool& suppressed = m_keySuppressed[KeyIndex(static_cast<ImGuiKey>(k))];
+      if (suppressed && !ImGui::IsKeyDown(static_cast<ImGuiKey>(k)))
+         suppressed = false;
+   }
+   const ImGuiIO& io = ImGui::GetIO();
+   const auto usable = [this](ImGuiKey key) { return !m_keySuppressed[KeyIndex(key)] && !IsKeyBoundToBrowserAction(key); };
+   const auto pressed = [&usable](ImGuiKey key, bool repeat = true) { return usable(key) && ImGui::IsKeyPressed(key, repeat); };
+
+   if (m_searchEditing)
+   {
+      // Typing: the search box gets every key, except the ones that leave it (handled before the box is drawn)
+      if (pressed(ImGuiKey_Enter, false) || pressed(ImGuiKey_KeypadEnter, false) || pressed(ImGuiKey_DownArrow, false) || pressed(ImGuiKey_Tab, false))
+         Apply(Command::LeaveSearch, false);
+      if (ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+      {
+         // Stop typing, keep the text. When Esc is bound to Exit, its release must not also close the browser
+         m_stopSearchInput = true;
+         m_armed[static_cast<size_t>(Input::ExitGame)] = false;
+      }
+      return;
+   }
+
+   const Context ctx = MakeContext(true);
+   const auto run = [this, &ctx](Input input) { Apply(Map(input, ctx), false); };
+   if (pressed(ImGuiKey_UpArrow))
+      run(Input::Up);
+   else if (pressed(ImGuiKey_DownArrow))
+      run(Input::Down);
+   else if (pressed(ImGuiKey_LeftArrow))
+      run(Input::Left);
+   else if (pressed(ImGuiKey_RightArrow))
+      run(Input::Right);
+   else if (pressed(ImGuiKey_Tab))
+      run(io.KeyShift ? Input::ShiftTab : Input::Tab);
+   else if (pressed(ImGuiKey_PageUp))
+      run(Input::PageUp);
+   else if (pressed(ImGuiKey_PageDown))
+      run(Input::PageDown);
+   else if (pressed(ImGuiKey_Home, false))
+      run(Input::Home);
+   else if (pressed(ImGuiKey_End, false))
+      run(Input::End);
+   else if (pressed(ImGuiKey_Enter, false) || pressed(ImGuiKey_KeypadEnter, false))
+      run(Input::Enter);
+   else if (pressed(ImGuiKey_Space, false))
+      run(Input::Space);
+   else if (io.KeyCtrl && pressed(ImGuiKey_F, false))
+      run(Input::CtrlF);
+   else if (pressed(ImGuiKey_Slash, false) || pressed(ImGuiKey_KeypadDivide, false))
+      run(Input::Slash);
+   else if (!io.KeyCtrl && !io.KeyAlt)
+   {
+      // Shortcuts, else the first letter of a search
+      static constexpr std::pair<ImGuiKey, Input> kShortcuts[] = { { ImGuiKey_G, Input::KeyG }, { ImGuiKey_X, Input::KeyX }, { ImGuiKey_O, Input::KeyO },
+         { ImGuiKey_C, Input::KeyC }, { ImGuiKey_T, Input::KeyT }, { ImGuiKey_R, Input::KeyR } };
+      bool handled = false;
+      for (const auto& [key, input] : kShortcuts)
+         if (pressed(key, false))
+         {
+            run(input);
+            handled = true;
+            break;
+         }
+      if (!handled)
+      {
+         for (int k = ImGuiKey_A; k <= ImGuiKey_Z && !handled; k++)
+            if (pressed(static_cast<ImGuiKey>(k), false))
+            {
+               m_query += static_cast<char>('a' + (k - ImGuiKey_A));
+               run(Input::OtherChar);
+               handled = true;
+            }
+         for (int k = ImGuiKey_0; k <= ImGuiKey_9 && !handled; k++)
+            if (pressed(static_cast<ImGuiKey>(k), false))
+            {
+               m_query += static_cast<char>('0' + (k - ImGuiKey_0));
+               run(Input::OtherChar);
+               handled = true;
+            }
+      }
+   }
+
+   // Esc / Backspace (when not bound to Exit) go back on release, so the key never reaches the page reopened below
+   if (usable(ImGuiKey_Escape) && ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+      m_escapeArmed = true;
+   if (m_escapeArmed && ImGui::IsKeyReleased(ImGuiKey_Escape))
+   {
+      m_escapeArmed = false;
+      run(Input::Escape);
+   }
+   if (usable(ImGuiKey_Backspace) && ImGui::IsKeyPressed(ImGuiKey_Backspace, false))
+      m_backspaceArmed = true;
+   if (m_backspaceArmed && ImGui::IsKeyReleased(ImGuiKey_Backspace))
+   {
+      m_backspaceArmed = false;
+      run(Input::Backspace);
+   }
+}
+
+void TableBrowserView::Apply(Command cmd, bool fromCabinet)
+{
+   if (!m_open || cmd == Command::None)
+      return;
+   auto& service = TableBrowserService::GetInstance();
+   const int previousRow = m_list.selected;
+   switch (cmd)
+   {
+   case Command::Back:
+      switch (ResolveBack(MakeContext(!fromCabinet)))
+      {
+      case BackTarget::ClosePreview: m_previewOpen = false; return;
+      case BackTarget::ClosePicker: m_picker.Close(); return;
+      case BackTarget::CancelConfirm: m_confirmOpen = false; return;
+      case BackTarget::LeaveSearch: m_stopSearchInput = true; return;
+      case BackTarget::ToList:
+      case BackTarget::CloseBrowser: break;
+      }
+      break;
+   case Command::Close: Close(); return;
+   case Command::LeaveSearch:
+      m_stopSearchInput = true;
+      if (!m_focus.EnterZone(Zone::List))
+         m_focus.EnterZone(Zone::Details);
+      m_scrollToFocus = true;
+      return;
+   case Command::FocusSearch:
+      m_focus.Focus(Kind::Search);
+      m_focusSearchInput = true;
+      return;
+   case Command::StartSearchWithChar:
+      m_focus.Focus(Kind::Search);
+      m_focusSearchInput = true;
+      return;
+   case Command::ToggleVpxOnly: ToggleVpxOnly(); return;
+   case Command::ToggleHideInstalled: ToggleHideInstalled(); return;
+   case Command::GetIt:
+   case Command::GetItExtras:
+      if (const Vps::Game* game = GetSelectedGame())
+         GetIt(*game, ChecklistTable(*game), cmd == Command::GetItExtras);
+      return;
+   case Command::OpenFocused: OpenFocusedResource(); return;
+   case Command::CheckVersion:
+      if (const auto f = m_focus.Focused(); f && (f->kind == Kind::VersionCheck || f->kind == Kind::VersionGetIt || f->kind == Kind::VersionPage))
+         if (const Vps::Game* game = GetSelectedGame())
+         {
+            const auto ranked = Vps::RankTableFiles(*game, m_vpxOnly);
+            if (f->index >= 0 && f->index < static_cast<int>(ranked.size()))
+            {
+               m_checklistGameId = game->id;
+               m_checklistTableId = game->tableFiles[ranked[f->index]].id;
+            }
+         }
+      return;
+   case Command::StopTracking:
+      if (const Vps::Game* game = GetSelectedGame(); game && service.GetKit(game->id).has_value())
+      {
+         service.DismissKit(game->id);
+         Notify(std::format("Stopped tracking {}", game->name));
+      }
+      return;
+   case Command::Refresh:
+      service.RequestCatalog(true);
+      service.RequestLibraryScan();
+      Notify("Refreshing the VPS catalog and the table library"s);
+      return;
+   case Command::PickerPrev: m_picker.Move(-1); return;
+   case Command::PickerNext: m_picker.Move(1); return;
+   case Command::PickerPrevRow: m_picker.MoveRow(-1); return;
+   case Command::PickerNextRow: m_picker.MoveRow(1); return;
+   case Command::PickerChoose: m_picker.Choose(m_query); return;
+   case Command::ConfirmToggle: m_confirmYes = !m_confirmYes; return;
+   case Command::ConfirmChoose:
+      m_confirmOpen = false;
+      if (m_confirmYes)
+      {
+         // Settings are a page of the settings menu, never part of the browser: leave the browser for it
+         m_returnPage.clear();
+         Close();
+         m_liveUI.OpenInGameUI("settings/table_browser"s);
+      }
+      return;
+   case Command::StepPrev:
+   case Command::StepNext:
+      if (m_previewOpen)
+      {
+         // Previous / next screenshot
+         const auto before = m_focus.Focused();
+         if (m_focus.Step(cmd == Command::StepNext ? 1 : -1, false) && m_focus.Focused()->kind != Kind::Screenshot && before)
+            m_focus.Focus(before->kind, before->index);
+         return;
+      }
+      break;
+   default: break;
+   }
+
+   switch (Navigate(m_focus, m_list, cmd, m_listPageSize, &m_visibleNames))
+   {
+   case Outcome::None: break;
+   case Outcome::Moved: m_scrollToFocus = true; break;
+   case Outcome::ActivateFocused: ActivateFocused(fromCabinet); break;
+   case Outcome::Close: Close(); break;
+   }
+   if (m_list.selected != previousRow)
+      m_scrollListToSelected = true;
+}
+
+void TableBrowserView::ActivateFocused(bool fromCabinet)
+{
+   const auto f = m_focus.Focused();
+   if (!f || !f->enabled)
+      return;
+   switch (f->kind)
+   {
+   case Kind::Search:
+      if (fromCabinet)
+         m_picker.Open(); // No keyboard: on-screen letter picker
+      else
+         m_focusSearchInput = true;
+      return;
+   case Kind::Settings:
+      m_confirmOpen = true;
+      m_confirmYes = false;
+      return;
+   default: m_pendingActivation = *f; return;
+   }
+}
+
+bool TableBrowserView::TakeActivation(Kind kind, int index)
+{
+   if (m_pendingActivation && m_pendingActivation->kind == kind && m_pendingActivation->index == index)
+   {
+      m_pendingActivation.reset();
+      return true;
+   }
+   return false;
+}
+
+void TableBrowserView::FocusFrame(bool focused)
+{
+   if (!focused)
+      return;
+   const float dpi = m_liveUI.GetDPI();
+   const ImVec2 pad(3.f * dpi, 2.f * dpi);
+   const ImVec2 mn(ImGui::GetItemRectMin().x - pad.x, ImGui::GetItemRectMin().y - pad.y);
+   const ImVec2 mx(ImGui::GetItemRectMax().x + pad.x, ImGui::GetItemRectMax().y + pad.y);
+   ImGui::GetWindowDrawList()->AddRect(mn, mx, kFocusColor, 4.f * dpi, 0, 2.5f * dpi);
+   if (m_scrollToFocus)
+   {
+      ImGui::ScrollToItem(ImGuiScrollFlags_KeepVisibleEdgeY);
+      m_scrollToFocus = false;
+   }
+}
+
+bool TableBrowserView::Control(Kind kind, int index, bool enabled, bool clicked)
+{
+   m_frameElements.push_back(Element { kind, index, enabled });
+   FocusFrame(enabled && m_focus.IsFocused(kind, index));
+   if (clicked && enabled)
+      m_clickFocus = Element { kind, index, enabled };
+   const bool activated = enabled && TakeActivation(kind, index);
+   return enabled && (clicked || activated);
+}
+
+void TableBrowserView::Notify(const std::string& message, int ms)
+{
+   m_liveUI.PushNotification(message, ms, 0, false);
+}
+
+void TableBrowserView::ToggleVpxOnly()
+{
+   m_vpxOnly = !m_vpxOnly;
+   Notify(m_vpxOnly ? "VPX only: on"s : "VPX only: off"s, 1500);
+}
+
+void TableBrowserView::ToggleHideInstalled()
+{
+   m_hideInstalled = !m_hideInstalled;
+   Notify(m_hideInstalled ? "Hide installed: on"s : "Hide installed: off"s, 1500);
+}
+
+void TableBrowserView::UpdateCatalog()
+{
+   auto& service = TableBrowserService::GetInstance();
+   const auto status = service.GetCatalogStatus();
+   if (status.revision != m_lastRevision)
+   {
+      m_lastRevision = status.revision;
+      auto catalog = service.GetCatalog();
+      if (catalog != m_catalog)
+      {
+         m_catalog = std::move(catalog);
+         m_appliedQuery = "\x01"s; // Force a filter refresh
+      }
+      if (m_hideInstalled)
+         m_appliedQuery = "\x01"s; // Library flags changed
+   }
+   if (m_query != m_appliedQuery || m_vpxOnly != m_appliedVpxOnly || m_hideInstalled != m_appliedHideInstalled)
+      RefreshFilter();
+   m_frame++;
+   if (m_screenshots.size() > kMaxScreenshots)
+      std::erase_if(m_screenshots, [this](const auto& entry) { return entry.second.lastUsedFrame + 2 < m_frame; });
+}
+
+void TableBrowserView::RefreshFilter()
+{
+   const string previousId = GetSelectedGame() ? GetSelectedGame()->id : ""s;
+   m_appliedQuery = m_query;
+   m_appliedVpxOnly = m_vpxOnly;
+   m_appliedHideInstalled = m_hideInstalled;
+   m_filtered.clear();
+   if (m_catalog)
+   {
+      Vps::Filter filter;
+      filter.query = m_query;
+      filter.vpxOnly = m_vpxOnly;
+      m_filtered = Vps::FilterGames(*m_catalog, filter);
+      if (m_hideInstalled)
+      {
+         auto& service = TableBrowserService::GetInstance();
+         std::erase_if(m_filtered, [&](size_t i) { return service.IsInLibrary(m_catalog->games[i]); });
+      }
+   }
+   m_visibleNames.clear();
+   m_visibleNames.reserve(m_filtered.size());
+   for (const size_t i : m_filtered)
+      m_visibleNames.push_back(m_catalog->games[i].DisplayName());
+   m_list.count = static_cast<int>(m_filtered.size());
+   m_list.selected = 0;
+   if (!previousId.empty() && m_catalog)
+      for (size_t i = 0; i < m_filtered.size(); i++)
+         if (m_catalog->games[m_filtered[i]].id == previousId)
+         {
+            m_list.selected = static_cast<int>(i);
+            break;
+         }
+   m_scrollListToSelected = true;
+}
+
+const Vps::Game* TableBrowserView::GetSelectedGame() const
+{
+   if (!m_catalog || m_list.selected < 0 || m_list.selected >= static_cast<int>(m_filtered.size()))
+      return nullptr;
+   const size_t idx = m_filtered[m_list.selected];
+   return idx < m_catalog->games.size() ? &m_catalog->games[idx] : nullptr;
+}
+
+void TableBrowserView::SelectRow(int row)
+{
+   if (m_filtered.empty())
+      return;
+   m_list.selected = std::clamp(row, 0, static_cast<int>(m_filtered.size()) - 1);
+   m_scrollListToSelected = true;
+}
+
+void TableBrowserView::OpenResource(const Vps::Game& game, const std::string& url, const std::string& what, const std::string& primaryRom)
+{
+   if (url.empty())
+   {
+      Notify("No download link available for this entry"s);
+      return;
+   }
+   auto& service = TableBrowserService::GetInstance();
+   const string installed = service.InstalledTablePath(game);
+   service.AddPick(game, primaryRom, installed.empty() ? string() : PathToUTF8(PathFromUTF8OrString(installed).parent_path()));
+   SDL_OpenURL(url.c_str());
+   const auto config = service.GetConfig();
+   const string watch = config.enabled ? std::format(" - auto-import is watching {}", PathToUTF8(config.downloadsFolder)) : ""s;
+   Notify(std::format("Opened {} for {} in your browser{}", what, game.name, watch), 5000);
+}
+
+size_t TableBrowserView::ChecklistTable(const Vps::Game& game) const
+{
+   // A tracked Get it, else the version picked in the list, else the best ranked one
+   std::string wanted;
+   if (const auto kit = TableBrowserService::GetInstance().GetKit(game.id))
+      wanted = kit->list.tableFileId;
+   else if (m_checklistGameId == game.id)
+      wanted = m_checklistTableId;
+   if (!wanted.empty())
+      for (size_t i = 0; i < game.tableFiles.size(); i++)
+         if (game.tableFiles[i].id == wanted)
+            return i;
+   const auto ranked = Vps::RankTableFiles(game, m_vpxOnly);
+   return ranked.empty() ? TableKit::kNone : ranked.front();
+}
+
+void TableBrowserView::GetIt(const Vps::Game& game, size_t tableIndex, bool includeOptional)
+{
+   if (tableIndex >= game.tableFiles.size())
+   {
+      Notify(std::format("No table to get for {}", game.name));
+      return;
+   }
+   auto& service = TableBrowserService::GetInstance();
+   const auto start = service.StartKit(game, tableIndex, includeOptional);
+   const auto& list = start.kit.list;
+   string opened;
+   for (const size_t i : start.toOpen)
+   {
+      SDL_OpenURL(list.items[i].url.c_str());
+      opened += (opened.empty() ? "" : ", ") + list.items[i].label;
+   }
+   string message;
+   if (!start.toOpen.empty())
+   {
+      const auto config = service.GetConfig();
+      message = std::format("Get it - {}: opened {} in your browser{}", game.name, opened, config.enabled ? ", downloads are imported automatically" : " (auto-import is off)");
+   }
+   else if (start.kit.complete)
+      message = std::format("Everything {} needs is already installed", game.name);
+   else
+      message = std::format("{}: {} (no download link, see the checklist)", game.name, TableKit::MissingSummary(list));
+   m_liveUI.PushNotification(message, 7000, 0, true);
+}
+
+void TableBrowserView::OpenFocusedResource()
+{
+   // "Open" on the focused link (checklist item, version page, backglass, ROM, screenshot, 7-Zip), else the game's VPS page
+   const auto f = m_focus.Focused();
+   if (f && IsOpenable(f->kind) && f->kind != Kind::OpenOnVps)
+   {
+      m_pendingActivation = *f;
+      return;
+   }
+   if (const Vps::Game* game = GetSelectedGame())
+      SDL_OpenURL((string(Vps::kWebsiteUrl) + "game/" + game->id + "/").c_str());
+}
+
+std::shared_ptr<Sampler> TableBrowserView::GetScreenshot(const std::string& url, bool& failed)
+{
+   Screenshot& slot = m_screenshots[url];
+   slot.lastUsedFrame = m_frame;
+   failed = slot.failed;
+   if (slot.sampler || slot.failed)
+      return slot.sampler;
+   std::filesystem::path path;
+   switch (TableBrowserService::GetInstance().RequestImage(url, path))
+   {
+   case TableBrowserService::ImageState::Loading: return nullptr;
+   case TableBrowserService::ImageState::Failed: slot.failed = failed = true; return nullptr;
+   case TableBrowserService::ImageState::Ready: break;
+   }
+   std::shared_ptr<const BaseTexture> tex;
+   if (m_player != nullptr && m_player->m_renderer != nullptr)
+      tex = BaseTexture::CreateFromFile(path, 768);
+   if (tex == nullptr)
+   {
+      // Unreadable / corrupt cached image: dropped so a later visit downloads it again
+      std::error_code ec;
+      std::filesystem::remove(path, ec);
+      slot.failed = failed = true;
+      return nullptr;
+   }
+   slot.sampler = std::make_shared<Sampler>(m_player->m_renderer->m_renderDevice, "TableBrowserScreenshot"s, tex, false);
+   return slot.sampler;
+}
+
+void TableBrowserView::Update()
+{
+   if (!m_open)
+      return;
+   UpdateCatalog();
+   if (!m_liveUI.IsUpdateInstallBlockingInput())
+   {
+      HandleRepeats();
+      if (m_open)
+         HandleKeyboard();
+   }
+   if (m_open)
+      Render();
+}
+
+void TableBrowserView::Render()
+{
+   const float dpi = m_liveUI.GetDPI();
+   const ImGuiIO& io = ImGui::GetIO();
+   m_frameElements.clear();
+   m_screenshotUrls.clear();
+   m_clickFocus.reset();
+
+   ImGui::SetNextWindowPos(ImVec2(0.f, 0.f));
+   ImGui::SetNextWindowSize(io.DisplaySize);
+   ImGui::SetNextWindowBgAlpha(0.97f);
+   if (m_justOpened)
+      ImGui::SetNextWindowFocus();
+   m_justOpened = false;
+   const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar
+      | ImGuiWindowFlags_NoScrollWithMouse | kNoNav;
+   if (ImGui::Begin("Table Browser##TableBrowserView", nullptr, flags))
+   {
+      // Above the frontend (whose own windows hoist themselves to the front every frame)
+      ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
+      RenderTopBar(dpi);
+
+      auto& service = TableBrowserService::GetInstance();
+      const auto recent = service.GetRecentEvents();
+      const size_t recentCount = std::min<size_t>(recent.size(), 3);
+      const float hintsH = ImGui::GetTextLineHeightWithSpacing() * 2.f + ImGui::GetStyle().ItemSpacing.y;
+      const float recentH = ImGui::GetTextLineHeightWithSpacing() * static_cast<float>(recentCount);
+      const float bodyH = std::max(160.f * dpi, ImGui::GetContentRegionAvail().y - hintsH - recentH - ImGui::GetStyle().ItemSpacing.y);
+      const float listW = std::max(220.f * dpi, ImGui::GetContentRegionAvail().x * 0.38f);
+
+      RenderList(listW, bodyH);
+      ImGui::SameLine();
+      if (ImGui::BeginChild("##tbDetails", ImVec2(0.f, bodyH), ImGuiChildFlags_Borders, kNoNav))
+      {
+         if (const Vps::Game* game = GetSelectedGame())
+         {
+            if (game->id != m_detailsGameId)
+            {
+               m_detailsGameId = game->id;
+               m_focus.ForgetZone(Zone::Details); // Another game: details start at the top
+            }
+            RenderDetails(*game, dpi);
+         }
+         else
+            ImGui::TextWrapped("Select a game to see its table versions. Get it opens the download pages in your web browser (VPUniverse / VPForums need a free account); "
+                               "finished downloads are imported automatically into your table folder.");
+      }
+      ImGui::EndChild();
+
+      for (size_t i = recent.size() - recentCount; i < recent.size(); i++)
+      {
+         const auto& e = recent[i];
+         if (e.kind == TableBrowserService::Event::Kind::Error)
+            ImGui::TextColored(kErrorText, ICON_LC_DOWNLOAD " %s", e.message.c_str());
+         else if (e.kind == TableBrowserService::Event::Kind::Imported)
+            ImGui::TextColored(kInfoText, ICON_LC_DOWNLOAD " %s", e.message.c_str());
+         else
+            ImGui::TextDisabled(ICON_LC_DOWNLOAD " %s", e.message.c_str());
+      }
+      RenderHints(dpi);
+   }
+   ImGui::End();
+
+   if (m_previewOpen)
+      RenderPreview(dpi);
+   if (m_picker.IsOpen())
+      RenderLetterPicker(dpi);
+   if (m_confirmOpen)
+      RenderConfirm(dpi);
+
+   // The focus order of this frame is used by the next inputs; a click moves the focus to the clicked control
+   m_focus.SetElements(std::move(m_frameElements));
+   m_frameElements = {};
+   if (m_clickFocus)
+      m_focus.Focus(m_clickFocus->kind, m_clickFocus->index);
+   m_pendingActivation.reset(); // An activation of a control that vanished is dropped
+   m_list.count = static_cast<int>(m_filtered.size());
+}
+
+void TableBrowserView::RenderTopBar(float dpi)
+{
+   auto& service = TableBrowserService::GetInstance();
+   const auto status = service.GetCatalogStatus();
+
+   ImGui::TextUnformatted(ICON_LC_IMPORT " Table Browser");
+   ImGui::SameLine();
+
+   // Search: Enter / "/" / any letter types, Start on a cabinet opens the letter picker
+   if (m_stopSearchInput)
+   {
+      if (m_searchEditing)
+         ImGui::ClearActiveID();
+      m_searchEditing = false;
+      m_stopSearchInput = false;
+   }
+   if (m_focusSearchInput)
+   {
+      ImGui::SetKeyboardFocusHere();
+      m_focusSearchInput = false;
+      m_moveSearchCursorToEnd = true;
+   }
+   ImGui::SetNextItemWidth(std::max(160.f * dpi, ImGui::GetContentRegionAvail().x * 0.35f));
+   ImGui::InputTextWithHint("##tbSearch", ICON_LC_SEARCH " Search name, manufacturer or year  (/)", &m_query, ImGuiInputTextFlags_CallbackAlways, MoveCursorToEndCallback,
+      &m_moveSearchCursorToEnd);
+   m_searchEditing = ImGui::IsItemActive();
+   Control(Kind::Search, 0, true, ImGui::IsItemActivated());
+
+   ImGui::SameLine();
+   bool vpxOnly = m_vpxOnly;
+   if (Control(Kind::VpxOnly, 0, true, ImGui::Checkbox("VPX only", &vpxOnly)))
+      ToggleVpxOnly();
+   ImGui::SameLine();
+   bool hideInstalled = m_hideInstalled;
+   if (Control(Kind::HideInstalled, 0, true, ImGui::Checkbox("Hide installed", &hideInstalled)))
+      ToggleHideInstalled();
+   ImGui::SameLine();
+   const bool busy = status.state == TableBrowserService::CatalogState::Loading;
+   ImGui::BeginDisabled(busy);
+   const bool refreshClicked = ImGui::Button(ICON_LC_REFRESH_CW " Refresh");
+   ImGui::EndDisabled();
+   if (Control(Kind::Refresh, 0, !busy, refreshClicked))
+   {
+      service.RequestCatalog(true);
+      service.RequestLibraryScan();
+   }
+   ImGui::SameLine();
+   if (Control(Kind::Settings, 0, true, ImGui::Button(ICON_LC_SETTINGS " Settings...")))
+   {
+      m_confirmOpen = true;
+      m_confirmYes = false;
+   }
+   ImGui::SameLine();
+   if (Control(Kind::CloseButton, 0, true, ImGui::Button(ICON_LC_X " Close")))
+   {
+      Close();
+      return;
+   }
+
+   if (status.state == TableBrowserService::CatalogState::Error)
+      ImGui::TextColored(kErrorText, "%s", status.message.c_str());
+   else
+      ImGui::TextDisabled("%s%s", status.message.c_str(), m_catalog ? std::format(" - {} shown, {} local tables indexed", m_filtered.size(), service.GetLibrarySize()).c_str() : "");
+
+   // A picked .rar download needs 7-Zip (solid RAR4 / multi-volume archives the built-in reader can't unpack)
+   if (service.NeedsSevenZip())
+   {
+      ImGui::AlignTextToFramePadding();
+      ImGui::TextColored(kErrorText, ICON_LC_DOWNLOAD " Install 7-Zip to unpack .rar files");
+      ImGui::SameLine();
+      if (Control(Kind::GetSevenZip, 0, true, ImGui::SmallButton(ICON_LC_EXTERNAL_LINK " Get 7-Zip")))
+         SDL_OpenURL(SevenZipTool::kDownloadUrl);
+      ImGui::SameLine();
+      if (Control(Kind::DismissSevenZip, 0, true, ImGui::SmallButton(ICON_LC_X " Dismiss")))
+         service.DismissSevenZipHint();
+   }
+}
+
+void TableBrowserView::RenderList(float width, float height)
+{
+   auto& service = TableBrowserService::GetInstance();
+   const bool listFocused = m_focus.IsFocused(Kind::GameList);
+   m_frameElements.push_back(Element { Kind::GameList, 0, !m_filtered.empty() });
+   if (ImGui::BeginChild("##tbList", ImVec2(width, height), ImGuiChildFlags_Borders, kNoNav))
+   {
+      const auto status = service.GetCatalogStatus();
+      if (!m_catalog)
+         ImGui::TextDisabled(status.state == TableBrowserService::CatalogState::Loading ? "Loading catalog..." : "No catalog loaded yet.");
+      else if (m_filtered.empty())
+         ImGui::TextDisabled("No game matches your search.");
+      m_listPageSize = std::max(1, static_cast<int>(height / ImGui::GetTextLineHeightWithSpacing()) - 1);
+      ImGuiListClipper clipper;
+      clipper.Begin(static_cast<int>(m_filtered.size()));
+      if (m_scrollListToSelected && m_list.selected >= 0 && m_list.selected < static_cast<int>(m_filtered.size()))
+         clipper.IncludeItemByIndex(m_list.selected);
+      while (clipper.Step())
+      {
+         for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; row++)
+         {
+            const Vps::Game& g = m_catalog->games[m_filtered[row]];
+            ImGui::PushID(row);
+            const bool selected = row == m_list.selected;
+            const bool inLibrary = service.IsInLibrary(g);
+            const string label = std::format("{}{}", g.DisplayName(), inLibrary ? "  " ICON_LC_FOLDER : "");
+            if (ImGui::Selectable(label.c_str(), selected))
+            {
+               SelectRow(row);
+               m_clickFocus = Element { Kind::GameList, 0, true };
+            }
+            if (inLibrary && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
+               ImGui::SetTooltip("Already in your table library");
+            if (selected && listFocused)
+               ImGui::GetWindowDrawList()->AddRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), kFocusColor, 3.f, 0, 2.5f * m_liveUI.GetDPI());
+            if (selected && m_scrollListToSelected)
+            {
+               ImGui::SetScrollHereY(0.5f);
+               m_scrollListToSelected = false;
+            }
+            ImGui::PopID();
+         }
+      }
+   }
+   ImGui::EndChild();
+   if (listFocused)
+      ImGui::GetWindowDrawList()->AddRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), IM_COL32(110, 180, 255, 140), 4.f, 0, 1.5f * m_liveUI.GetDPI());
+}
+
+void TableBrowserView::RenderDetails(const Vps::Game& game, float dpi)
+{
+   auto& service = TableBrowserService::GetInstance();
+   ImGui::TextUnformatted(game.DisplayName().c_str());
+   if (service.IsInLibrary(game))
+   {
+      ImGui::SameLine();
+      Badge("IN LIBRARY", kLibraryBadgeBg);
+   }
+   if (!game.type.empty() || !game.theme.empty())
+      ImGui::TextDisabled("%s%s%s", game.type.c_str(), (!game.type.empty() && !game.theme.empty()) ? " - " : "", JoinFeatures(game.theme).c_str());
+   if (Control(Kind::OpenOnVps, 0, true, ImGui::SmallButton(ICON_LC_GLOBE " Open on VPS")))
+      SDL_OpenURL((string(Vps::kWebsiteUrl) + "game/" + game.id + "/").c_str());
+   const size_t checklistTable = ChecklistTable(game);
+   RenderScreenshots(game, checklistTable, dpi);
+   ImGui::Separator();
+   RenderChecklist(game, checklistTable);
+   ImGui::Separator();
+
+   const auto ranked = Vps::RankTableFiles(game, m_vpxOnly);
+   ImGui::Text("Tables (%d)", static_cast<int>(ranked.size()));
+   if (ranked.empty())
+      ImGui::TextDisabled(m_vpxOnly ? "No VPX table for this game." : "No table for this game.");
+   for (size_t r = 0; r < ranked.size(); r++)
+   {
+      const Vps::FileEntry& f = game.tableFiles[ranked[r]];
+      const int row = static_cast<int>(r);
+      ImGui::PushID(static_cast<int>(ranked[r]));
+      ImGui::BeginGroup();
+      if (Control(Kind::VersionGetIt, row, true, ImGui::Button(ICON_LC_DOWNLOAD " Get it")))
+      {
+         m_checklistGameId = game.id;
+         m_checklistTableId = f.id;
+         GetIt(game, ranked[r], false);
+      }
+      if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
+         ImGui::SetTooltip("Open the pages of the table and everything it is missing (ROM, backglass, ...)");
+      const bool shown = ranked[r] == checklistTable;
+      ImGui::BeginDisabled(shown);
+      const bool checkClicked = ImGui::SmallButton(shown ? ICON_LC_SEARCH " Shown" : ICON_LC_SEARCH " Check");
+      ImGui::EndDisabled();
+      if (Control(Kind::VersionCheck, row, !shown, checkClicked))
+      {
+         m_checklistGameId = game.id;
+         m_checklistTableId = f.id;
+      }
+      ImGui::SameLine();
+      if (Control(Kind::VersionPage, row, true, ImGui::SmallButton(ICON_LC_EXTERNAL_LINK " Page")))
+         OpenResource(game, f.PrimaryUrl(), "the table page"s);
+      if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
+         ImGui::SetTooltip("%s", f.PrimaryUrl().empty() ? "No link" : f.PrimaryUrl().c_str());
+      ImGui::EndGroup();
+      ImGui::SameLine();
+      ImGui::BeginGroup();
+      if (TierLabel(Vps::BuilderTier(f.authors)))
+         ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kTopBuilderColor), ICON_LC_CROWN " %s", f.AuthorsLabel(4).c_str());
+      else
+         ImGui::TextUnformatted(f.AuthorsLabel(4).c_str());
+      string details;
+      if (!f.tableFormat.empty() && !f.IsVpx())
+         details += f.tableFormat + "  ";
+      if (!f.version.empty())
+         details += "v" + f.version + "  ";
+      if (const string date = Vps::FormatDate(f.LastChange()); !date.empty())
+         details += "updated " + date + "  ";
+      if (f.IsMod())
+         details += "MOD (needs the original table)  ";
+      if (!f.HasUsableUrl())
+         details += "link reported broken  ";
+      ImGui::TextDisabled("%s", details.c_str());
+      if (!f.features.empty())
+         ImGui::TextDisabled("%s", JoinFeatures(f.features).c_str());
+      if (!f.comment.empty())
+      {
+         ImGui::PushTextWrapPos(0.f);
+         ImGui::TextDisabled("%s", f.comment.c_str());
+         ImGui::PopTextWrapPos();
+      }
+      ImGui::EndGroup();
+      ImGui::PopID();
+      ImGui::Spacing();
+   }
+
+   if (!game.b2sFiles.empty())
+   {
+      ImGui::Separator();
+      ImGui::Text("Backglasses (%d)", static_cast<int>(game.b2sFiles.size()));
+      const auto b2s = Vps::RankByRecency(game.b2sFiles);
+      for (size_t i = 0; i < b2s.size() && i < 6; i++)
+      {
+         const auto& f = game.b2sFiles[b2s[i]];
+         ImGui::PushID(1000000 + static_cast<int>(b2s[i]));
+         if (Control(Kind::Backglass, static_cast<int>(i), true, ImGui::SmallButton(ICON_LC_EXTERNAL_LINK " B2S")))
+            OpenResource(game, f.PrimaryUrl(), "the backglass page"s);
+         ImGui::SameLine();
+         const string date = Vps::FormatDate(f.LastChange());
+         ImGui::TextUnformatted(std::format("{}{}{}", f.AuthorsLabel(3), f.version.empty() ? ""s : "  v" + f.version, date.empty() ? ""s : "  " + date).c_str());
+         ImGui::PopID();
+      }
+   }
+
+   if (!game.romFiles.empty())
+   {
+      ImGui::Separator();
+      ImGui::Text("ROMs (%d)", static_cast<int>(game.romFiles.size()));
+      const auto roms = Vps::RankByRecency(game.romFiles);
+      for (size_t i = 0; i < roms.size() && i < 6; i++)
+      {
+         const auto& f = game.romFiles[roms[i]];
+         ImGui::PushID(2000000 + static_cast<int>(roms[i]));
+         if (Control(Kind::Rom, static_cast<int>(i), true, ImGui::SmallButton(ICON_LC_EXTERNAL_LINK " ROM")))
+            OpenResource(game, f.PrimaryUrl(), "the ROM page"s);
+         ImGui::SameLine();
+         const string rom = f.RomSetName();
+         ImGui::TextUnformatted(std::format("{}{}", rom.empty() ? (f.name.empty() ? "ROM"s : f.name) : rom, f.comment.empty() ? ""s : "  " + f.comment).c_str());
+         ImGui::PopID();
+      }
+   }
+}
+
+void TableBrowserView::RenderScreenshots(const Vps::Game& game, size_t tableIndex, float dpi)
+{
+   if (!g_settingsService.GetActiveSettings().GetTableBrowser_ShowScreenshots())
+      return;
+   const std::vector<std::string> urls = TableKit::GameImageUrls(game, tableIndex);
+   if (urls.empty())
+   {
+      ImGui::TextDisabled(ICON_LC_IMAGE " No screenshot on VPS");
+      return;
+   }
+   const float height = 120.f * dpi;
+   const float maxW = ImGui::GetContentRegionAvail().x;
+   float usedW = 0.f;
+   int shown = 0, failedCount = 0;
+   for (const std::string& url : urls)
+   {
+      bool failed = false;
+      const std::shared_ptr<Sampler> sampler = GetScreenshot(url, failed);
+      if (failed)
+      {
+         failedCount++;
+         continue;
+      }
+      float w = height * 0.75f;
+      if (sampler && sampler->GetHeight() > 0)
+         w = height * static_cast<float>(sampler->GetWidth()) / static_cast<float>(sampler->GetHeight());
+      w = std::min(w, std::max(maxW - usedW, 40.f * dpi));
+      if (shown > 0)
+      {
+         if (usedW + w > maxW)
+            break;
+         ImGui::SameLine();
+      }
+      ImGui::PushID(4000000 + shown);
+      if (sampler)
+         ImGui::Image(sampler, ImVec2(w, height));
+      else
+      {
+         // Placeholder while downloading
+         const ImVec2 pos = ImGui::GetCursorScreenPos();
+         ImDrawList* dl = ImGui::GetWindowDrawList();
+         dl->AddRect(pos, ImVec2(pos.x + w, pos.y + height), IM_COL32(128, 128, 128, 160), 4.f);
+         dl->AddText(ImVec2(pos.x + 6.f * dpi, pos.y + height * 0.5f - ImGui::GetTextLineHeight() * 0.5f), IM_COL32(160, 160, 160, 255), ICON_LC_IMAGE " Loading...");
+         ImGui::Dummy(ImVec2(w, height));
+      }
+      const bool clicked = ImGui::IsItemClicked();
+      if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
+         ImGui::SetTooltip("%s", url.c_str());
+      m_screenshotUrls.push_back(url);
+      if (Control(Kind::Screenshot, shown, true, clicked))
+      {
+         m_previewUrl = url;
+         m_previewOpen = true;
+      }
+      ImGui::PopID();
+      usedW += w + ImGui::GetStyle().ItemSpacing.x;
+      shown++;
+   }
+   if (shown == 0 && failedCount > 0)
+      ImGui::TextDisabled(ICON_LC_IMAGE " Screenshots unavailable (offline?)");
+}
+
+void TableBrowserView::RenderChecklist(const Vps::Game& game, size_t tableIndex)
+{
+   if (tableIndex >= game.tableFiles.size())
+      return;
+   auto& service = TableBrowserService::GetInstance();
+   const auto kit = service.GetKit(game.id);
+   const bool tracked = kit.has_value() && kit->list.tableFileId == game.tableFiles[tableIndex].id;
+   const TableKit::Checklist list = service.PreviewKit(game, tableIndex);
+   const bool complete = TableKit::IsComplete(list);
+
+   ImGui::Text("What this table needs%s", tracked ? "  (tracking downloads)" : "");
+   ImGui::TextDisabled("%s - %s", game.tableFiles[tableIndex].AuthorsLabel(3).c_str(), game.tableFiles[tableIndex].version.empty() ? "no version" : ("v" + game.tableFiles[tableIndex].version).c_str());
+   if (complete)
+      ImGui::TextColored(kInfoText, ICON_LC_CIRCLE_DOT " Everything needed is installed");
+   else
+      ImGui::TextColored(kErrorText, ICON_LC_TRIANGLE_ALERT " %s", TableKit::MissingSummary(list).c_str());
+
+   if (Control(Kind::GetIt, 0, true, ImGui::Button(ICON_LC_DOWNLOAD " Get it  (G)")))
+      GetIt(game, tableIndex, false);
+   if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
+      ImGui::SetTooltip("Open the download page of every missing required piece and track them until the table is complete");
+   ImGui::SameLine();
+   const size_t withOptional = TableKit::ItemsToOpen(list, true).size();
+   const bool optionalMissing = withOptional > 0 && withOptional > TableKit::ItemsToOpen(list, false).size();
+   ImGui::BeginDisabled(!optionalMissing);
+   const bool extrasClicked = ImGui::Button(ICON_LC_PLUS " Get it + extras  (X)");
+   ImGui::EndDisabled();
+   if (Control(Kind::GetItExtras, 0, optionalMissing, extrasClicked))
+      GetIt(game, tableIndex, true);
+   if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal | ImGuiHoveredFlags_AllowWhenDisabled))
+      ImGui::SetTooltip("Also open the missing optional packs (PUP pack, alt sound, alt color)");
+   if (kit.has_value())
+   {
+      ImGui::SameLine();
+      if (Control(Kind::StopTracking, 0, true, ImGui::Button(ICON_LC_X " Stop tracking  (T)")))
+         service.DismissKit(game.id);
+   }
+
+   for (size_t i = 0; i < list.items.size(); i++)
+   {
+      const TableKit::ChecklistItem& item = list.items[i];
+      ImGui::PushID(3000000 + static_cast<int>(i));
+      const ImVec4 color = item.state == TableKit::ItemState::Installed ? kInfoText
+         : item.state == TableKit::ItemState::Included                  ? kIncludedText
+         : item.state == TableKit::ItemState::Missing && item.required  ? kErrorText
+                                                                         : ImGui::GetStyle().Colors[ImGuiCol_TextDisabled];
+      ImGui::TextColored(color, "%s", StateIcon(item.state));
+      ImGui::SameLine();
+      ImGui::TextUnformatted(item.label.c_str());
+      ImGui::SameLine();
+      ImGui::TextDisabled("%s - %s", item.required ? "required" : "optional", StateText(item.state));
+      if (!item.url.empty() && item.state != TableKit::ItemState::Installed)
+      {
+         ImGui::SameLine();
+         if (Control(Kind::ChecklistOpen, static_cast<int>(i), true, ImGui::SmallButton(ICON_LC_EXTERNAL_LINK " Open")))
+            OpenResource(game, item.url, item.label, list.romName);
+         if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
+            ImGui::SetTooltip("%s", item.url.c_str());
+      }
+      if (!item.detail.empty() || item.alternatives > 0)
+         ImGui::TextDisabled("      %s%s", item.detail.c_str(), item.alternatives > 0 ? std::format("  (+{} other on VPS)", item.alternatives).c_str() : "");
+      ImGui::PopID();
+   }
+}
+
+namespace
+{
+   // Centered modal-looking window drawn above the browser
+   bool BeginOverlay(const char* name, ImVec2 size)
+   {
+      const ImGuiIO& io = ImGui::GetIO();
+      ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+      if (size.x > 0.f)
+         ImGui::SetNextWindowSize(size);
+      ImGui::SetNextWindowBgAlpha(0.98f);
+      const bool open = ImGui::Begin(name, nullptr,
+         ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoNav);
+      ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
+      return open;
+   }
+
+   bool ChoiceButton(const char* label, bool focused, float dpi)
+   {
+      if (focused)
+         ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonHovered));
+      const bool clicked = ImGui::Button(label);
+      if (focused)
+      {
+         ImGui::PopStyleColor();
+         ImGui::GetWindowDrawList()->AddRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), kFocusColor, 4.f * dpi, 0, 2.5f * dpi);
+      }
+      return clicked;
+   }
+}
+
+void TableBrowserView::RenderPreview(float dpi)
+{
+   const auto f = m_focus.Focused();
+   if (f && f->kind == Kind::Screenshot && f->index >= 0 && f->index < static_cast<int>(m_screenshotUrls.size()))
+      m_previewUrl = m_screenshotUrls[f->index];
+   const ImGuiIO& io = ImGui::GetIO();
+   if (BeginOverlay("##tbPreview", ImVec2(0.f, 0.f)))
+   {
+      bool failed = false;
+      const std::shared_ptr<Sampler> sampler = m_previewUrl.empty() ? nullptr : GetScreenshot(m_previewUrl, failed);
+      const float maxH = io.DisplaySize.y * 0.8f, maxW = io.DisplaySize.x * 0.85f;
+      if (sampler && sampler->GetHeight() > 0)
+      {
+         float h = maxH;
+         float w = h * static_cast<float>(sampler->GetWidth()) / static_cast<float>(sampler->GetHeight());
+         if (w > maxW)
+         {
+            h *= maxW / w;
+            w = maxW;
+         }
+         ImGui::Image(sampler, ImVec2(w, h));
+         if (ImGui::IsItemClicked())
+            m_previewOpen = false;
+      }
+      else
+         ImGui::TextDisabled(failed ? ICON_LC_IMAGE " Screenshot unavailable" : ICON_LC_IMAGE " Loading...");
+      ImGui::TextDisabled("Left / Right or flippers: previous / next   Enter, Esc, Start or Exit: close");
+      if (ChoiceButton(ICON_LC_X " Close", true, dpi))
+         m_previewOpen = false;
+   }
+   ImGui::End();
+}
+
+void TableBrowserView::RenderLetterPicker(float dpi)
+{
+   if (BeginOverlay("##tbLetterPicker", ImVec2(0.f, 0.f)))
+   {
+      ImGui::TextUnformatted(ICON_LC_SEARCH " Search");
+      ImGui::SameLine();
+      ImGui::TextColored(kIncludedText, "%s_", m_query.c_str());
+      ImGui::Separator();
+      const float cell = 44.f * dpi;
+      for (int i = 0; i < LetterPicker::CellCount(); i++)
+      {
+         if (i % LetterPicker::kColumns != 0)
+            ImGui::SameLine();
+         const LetterPicker::Cell kind = LetterPicker::CellAt(i);
+         const float w = kind == LetterPicker::Cell::Char ? cell : cell * 2.f;
+         ImGui::PushID(i);
+         const bool focused = m_picker.Index() == i;
+         if (focused)
+            ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonHovered));
+         const bool clicked = ImGui::Button(LetterPicker::LabelAt(i).c_str(), ImVec2(w, cell));
+         if (focused)
+         {
+            ImGui::PopStyleColor();
+            ImGui::GetWindowDrawList()->AddRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), kFocusColor, 4.f * dpi, 0, 2.5f * dpi);
+         }
+         if (clicked)
+         {
+            while (m_picker.Index() != i)
+               m_picker.Move(1);
+            m_picker.Choose(m_query);
+         }
+         ImGui::PopID();
+      }
+      ImGui::TextDisabled("Flippers: previous / next   MagnaSaves: row up / down   Start: choose   Exit: done");
+   }
+   ImGui::End();
+}
+
+void TableBrowserView::RenderConfirm(float dpi)
+{
+   if (BeginOverlay("##tbConfirm", ImVec2(0.f, 0.f)))
+   {
+      ImGui::TextUnformatted(ICON_LC_SETTINGS " Open Table Browser Settings?");
+      ImGui::TextDisabled("The browser closes and the settings page opens (Downloads folder, import folder, ROMs, 7-Zip, cache).");
+      ImGui::Spacing();
+      if (ChoiceButton("Open settings", m_confirmYes, dpi))
+      {
+         m_confirmYes = true;
+         Apply(Command::ConfirmChoose, false);
+      }
+      ImGui::SameLine();
+      if (m_confirmOpen && ChoiceButton("Cancel", !m_confirmYes, dpi))
+      {
+         m_confirmYes = false;
+         Apply(Command::ConfirmChoose, false);
+      }
+      ImGui::TextDisabled("Left / Right or flippers: choose   Enter or Start: confirm   Esc or Exit: cancel");
+   }
+   ImGui::End();
+}
+
+void TableBrowserView::RenderHints(float dpi)
+{
+   (void)dpi;
+   ImGui::Separator();
+   for (const std::string& line : HintLines())
+      ImGui::TextDisabled("%s", line.c_str());
+}
+
+}
