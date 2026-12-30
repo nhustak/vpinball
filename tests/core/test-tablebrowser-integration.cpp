@@ -299,7 +299,7 @@ TEST_CASE("Fork changelog: every release has a section, upstream merges are one-
       INFO(line);
       CHECK(std::regex_match(line, std::regex(R"(- (Updated to|Based on) upstream vpinball [0-9a-z.]+( RC[0-9]+\+?)?( \([0-9a-f]{7,9}\))?\.)")));
    }
-   CHECK(upstreamLines == 11); // nh.1 base + the nh.12, 14, 15, 16, 17, 19, 20, 21, 22 and 24 syncs
+   CHECK(upstreamLines == 12); // nh.1 base + the nh.12, 14, 15, 16, 17, 19, 20, 21, 22, 24 and 27 syncs
 
    // No personal names
    for (const char* name : { "Nick", "Hustak" })
