@@ -72,8 +72,18 @@
   #define HAVE_DIRECT_H 1
   #if defined(_MSC_VER)
     #define HAVE_DECL_SSIZE_MAX 0
-    /* Types MSVC does not define (values used by libarchive's CMake build for MSVC) */
-    #define dev_t unsigned int
+    /* The include path has a C++ only compat inttypes.h (third-party/include/compat/msvc): use stdint.h and the
+       PRIx32 / PRId32 fallbacks of archive_platform.h instead */
+    #undef HAVE_INTTYPES_H
+    #define HAVE_INTTYPES_H 0
+    #define SIZEOF_INT 4
+    #define SIZEOF_LONG 4
+    /* Types MSVC does not define (values used by libarchive's CMake build for MSVC). The UCRT declares dev_t
+       itself unless the non-standard names are disabled. */
+    #include <sys/types.h>
+    #if !_CRT_DECLARE_NONSTDC_NAMES
+      #define dev_t unsigned int
+    #endif
     #define gid_t short
     #define id_t short
     #define mode_t unsigned short
