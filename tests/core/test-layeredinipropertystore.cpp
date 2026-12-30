@@ -725,4 +725,149 @@ TEST_CASE("LayeredINIPropertyStore")
       if (mINI::INIFile(parentPath).read(parentIni))
          CHECK_FALSE(parentIni.has("TableOption"s));
    }
+
+   SUBCASE("save keeps the previous file as a rolling backup and leaves no temp file")
+   {
+      PropertyRegistry registry;
+      const auto ids = RegisterTestProps(registry);
+      const std::filesystem::path iniPath = GetTestTmpDir() / "layered-store-atomic.ini";
+      std::filesystem::path backupPath = iniPath;
+      backupPath += ".bak";
+      std::filesystem::path tempPath = iniPath;
+      tempPath += ".tmp";
+      std::error_code ec;
+      std::filesystem::remove(iniPath, ec);
+      std::filesystem::remove(backupPath, ec);
+      std::filesystem::remove(tempPath, ec);
+
+      {
+         LayeredINIPropertyStore store(registry);
+         store.SetIniPath(iniPath);
+         store.Set(ids.stringProp, "first"s);
+         store.Save();
+      }
+      REQUIRE(FileExists(iniPath));
+      CHECK_FALSE(FileExists(backupPath)); // nothing previous to back up
+      CHECK_FALSE(FileExists(tempPath));
+
+      {
+         LayeredINIPropertyStore store(registry);
+         store.SetIniPath(iniPath);
+         REQUIRE(store.Load());
+         store.Set(ids.stringProp, "second"s);
+         store.Save();
+      }
+      REQUIRE(FileExists(backupPath));
+      CHECK_FALSE(FileExists(tempPath));
+
+      mINI::INIStructure backup;
+      REQUIRE(mINI::INIFile(backupPath).read(backup));
+      CHECK(backup["TestGroup"s]["StringProp"s] == "first");
+
+      LayeredINIPropertyStore loaded(registry);
+      loaded.SetIniPath(iniPath);
+      REQUIRE(loaded.Load());
+      CHECK(loaded.GetString(ids.stringProp) == "second");
+   }
+
+   SUBCASE("missing settings file is restored from the rolling backup")
+   {
+      PropertyRegistry registry;
+      const auto ids = RegisterTestProps(registry);
+      const std::filesystem::path iniPath = GetTestTmpDir() / "layered-store-restore.ini";
+      std::filesystem::path backupPath = iniPath;
+      backupPath += ".bak";
+      std::error_code ec;
+      std::filesystem::remove(iniPath, ec);
+      std::filesystem::remove(backupPath, ec);
+
+      {
+         LayeredINIPropertyStore store(registry);
+         store.SetIniPath(iniPath);
+         store.Set(ids.intProp, 11);
+         store.Set(ids.stringProp, "kept"s);
+         store.Save();
+         store.Set(ids.intProp, 12);
+         store.Save();
+      }
+      REQUIRE(FileExists(backupPath));
+      std::filesystem::remove(iniPath, ec);
+      REQUIRE_FALSE(FileExists(iniPath));
+
+      LayeredINIPropertyStore loaded(registry);
+      loaded.SetIniPath(iniPath);
+      REQUIRE(loaded.Load());
+      CHECK(loaded.GetInt(ids.intProp) == 11);
+      CHECK(loaded.GetString(ids.stringProp) == "kept");
+      CHECK(loaded.IsModified());
+   }
+
+   SUBCASE("save preserves input mappings for a device that is not currently present")
+   {
+      PropertyRegistry registry;
+      const auto ids = RegisterTestProps(registry);
+      const std::filesystem::path iniPath = GetTestTmpDir() / "layered-store-absent-device.ini";
+      std::error_code ec;
+      std::filesystem::remove(iniPath, ec);
+
+      {
+         std::ofstream out(iniPath);
+         out << "[Input]\n";
+         out << "Devices = Key;SDLJoy_absent_1\n";
+         out << "Mapping.LeftFlipper = Key;225 | SDLJoy_absent_1;3\n";
+         out << "Mapping.RightFlipper = Key;229 | SDLJoy_absent_1;0\n";
+         out << "Mapping.ExitGame = SDLJoy_absent_1;9\n";
+         out << "[TestGroup]\n";
+         out << "IntProp = 4\n";
+      }
+
+      LayeredINIPropertyStore store(registry);
+      store.SetIniPath(iniPath);
+      REQUIRE(store.Load());
+      store.Set(ids.intProp, 5);
+      store.Save();
+
+      mINI::INIStructure ini;
+      REQUIRE(mINI::INIFile(iniPath).read(ini));
+      REQUIRE(ini.has("Input"s));
+      CHECK(ini["Input"s]["Devices"s] == "Key;SDLJoy_absent_1");
+      CHECK(ini["Input"s]["Mapping.LeftFlipper"s] == "Key;225 | SDLJoy_absent_1;3");
+      CHECK(ini["Input"s]["Mapping.RightFlipper"s] == "Key;229 | SDLJoy_absent_1;0");
+      CHECK(ini["Input"s]["Mapping.ExitGame"s] == "SDLJoy_absent_1;9");
+      CHECK(ini["TestGroup"s]["IntProp"s] == "5");
+   }
+
+   SUBCASE("a settings file that lost its Input section does not replace a backup that still has it")
+   {
+      PropertyRegistry registry;
+      const auto ids = RegisterTestProps(registry);
+      const std::filesystem::path iniPath = GetTestTmpDir() / "layered-store-keep-input-bak.ini";
+      std::filesystem::path backupPath = iniPath;
+      backupPath += ".bak";
+      std::error_code ec;
+      std::filesystem::remove(iniPath, ec);
+      std::filesystem::remove(backupPath, ec);
+
+      {
+         std::ofstream out(backupPath);
+         out << "[Input]\n";
+         out << "Mapping.LeftFlipper = Key;225 | SDLJoy_absent_1;3\n";
+      }
+      {
+         std::ofstream out(iniPath);
+         out << "[TestGroup]\n";
+         out << "IntProp = 4\n";
+      }
+
+      LayeredINIPropertyStore store(registry);
+      store.SetIniPath(iniPath);
+      REQUIRE(store.Load());
+      store.Set(ids.intProp, 6);
+      store.Save();
+
+      mINI::INIStructure backup;
+      REQUIRE(mINI::INIFile(backupPath).read(backup));
+      REQUIRE(backup.has("Input"s));
+      CHECK(backup["Input"s]["Mapping.LeftFlipper"s] == "Key;225 | SDLJoy_absent_1;3");
+   }
 }
