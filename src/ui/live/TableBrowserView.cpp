@@ -9,6 +9,7 @@
 #include "renderer/Texture.h"
 #include "ui/live/IconsLucide.h"
 #include "ui/live/LiveUI.h"
+#include "utils/TableBrowserLayout.h"
 #include "utils/TableBrowserService.h"
 #include "utils/TableKit.h"
 #include "utils/SevenZipTool.h"
@@ -102,6 +103,26 @@ namespace
 
    uint64_t NowMs() { return SDL_GetTicks(); }
 
+   float TextWidth(std::string_view text) { return ImGui::CalcTextSize(text.data(), text.data() + text.size()).x; }
+   const TableBrowserLayout::MeasureFn kMeasure = [](std::string_view text) { return TextWidth(text); };
+   float ButtonWidth(const char* label) { return ImGui::CalcTextSize(label, nullptr, true).x + ImGui::GetStyle().FramePadding.x * 2.f; }
+   float CheckboxWidth(const char* label) { return ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize(label, nullptr, true).x; }
+
+   // Flow layout: the next item stays on the line only if it fits the content width (window, child or table cell)
+   void SameLineIfFits(float itemWidth)
+   {
+      const ImGuiWindow* window = ImGui::GetCurrentWindow();
+      if (TableBrowserLayout::FitsOnSameLine(ImGui::GetItemRectMax().x, ImGui::GetStyle().ItemSpacing.x, itemWidth, window->WorkRect.Max.x))
+         ImGui::SameLine();
+   }
+
+   // Opaque pane background (the panes never show what is drawn behind or beside them)
+   ImVec4 PaneBackground()
+   {
+      const ImVec4 bg = ImGui::GetStyle().Colors[ImGuiCol_WindowBg];
+      return ImVec4(bg.x * 0.8f, bg.y * 0.8f, bg.z * 0.8f, 1.f);
+   }
+
    int MoveCursorToEndCallback(ImGuiInputTextCallbackData* data)
    {
       bool* pending = static_cast<bool*>(data->UserData);
@@ -150,6 +171,8 @@ void TableBrowserView::Open(const std::string& returnPage)
    m_clickFocus.reset();
    m_scrollToFocus = true;
    m_scrollListToSelected = true;
+   m_lastInput.OnKeyOrButton();
+   m_notice.clear();
    // Keys held while opening (F8, Enter of the menu entry, ...) are ignored until released
    for (int k = ImGuiKey_NamedKey_BEGIN; k < ImGuiKey_NamedKey_END; k++)
       m_keySuppressed[KeyIndex(static_cast<ImGuiKey>(k))] = ImGui::IsKeyDown(static_cast<ImGuiKey>(k));
@@ -388,6 +411,7 @@ void TableBrowserView::Apply(Command cmd, bool fromCabinet)
 {
    if (!m_open || cmd == Command::None)
       return;
+   m_lastInput.OnKeyOrButton();
    auto& service = TableBrowserService::GetInstance();
    const int previousRow = m_list.selected;
    switch (cmd)
@@ -548,9 +572,12 @@ bool TableBrowserView::Control(Kind kind, int index, bool enabled, bool clicked)
    return enabled && (clicked || activated);
 }
 
-void TableBrowserView::Notify(const std::string& message, int ms)
+void TableBrowserView::Notify(const std::string& message, int ms, int tone)
 {
-   m_liveUI.PushNotification(message, ms, 0, false);
+   // Inline in the browser's status area: a toast would be drawn over the lists
+   m_notice = message;
+   m_noticeTone = tone;
+   m_noticeUntilMs = NowMs() + static_cast<uint64_t>(std::max(ms, 0));
 }
 
 void TableBrowserView::ToggleVpxOnly()
@@ -697,7 +724,8 @@ void TableBrowserView::GetIt(const Vps::Game& game, size_t tableIndex, bool incl
       message = std::format("Everything {} needs is already installed", game.name);
    else
       message = std::format("{}: {} (no download link, see the checklist)", game.name, TableKit::MissingSummary(list));
-   m_liveUI.PushNotification(message, 7000, 0, true);
+   LiveUI::LogNotificationIfError(message);
+   Notify(message, 7000, start.toOpen.empty() && !start.kit.complete ? 2 : 1);
 }
 
 void TableBrowserView::OpenFocusedResource()
@@ -747,6 +775,11 @@ void TableBrowserView::Update()
    if (!m_open)
       return;
    UpdateCatalog();
+   {
+      const ImGuiIO& io = ImGui::GetIO();
+      if (io.MouseDelta.x != 0.f || io.MouseDelta.y != 0.f || io.MouseWheel != 0.f || ImGui::IsMouseClicked(ImGuiMouseButton_Left) || ImGui::IsMouseClicked(ImGuiMouseButton_Right))
+         m_lastInput.OnMouse();
+   }
    if (!m_liveUI.IsUpdateInstallBlockingInput())
    {
       HandleRepeats();
@@ -767,7 +800,7 @@ void TableBrowserView::Render()
 
    ImGui::SetNextWindowPos(ImVec2(0.f, 0.f));
    ImGui::SetNextWindowSize(io.DisplaySize);
-   ImGui::SetNextWindowBgAlpha(0.97f);
+   ImGui::SetNextWindowBgAlpha(1.f); // Opaque: nothing of the frontend / table shows through
    if (m_justOpened)
       ImGui::SetNextWindowFocus();
    m_justOpened = false;
@@ -779,17 +812,22 @@ void TableBrowserView::Render()
       ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
       RenderTopBar(dpi);
 
-      auto& service = TableBrowserService::GetInstance();
-      const auto recent = service.GetRecentEvents();
-      const size_t recentCount = std::min<size_t>(recent.size(), 3);
-      const float hintsH = ImGui::GetTextLineHeightWithSpacing() * 2.f + ImGui::GetStyle().ItemSpacing.y;
-      const float recentH = ImGui::GetTextLineHeightWithSpacing() * static_cast<float>(recentCount);
-      const float bodyH = std::max(160.f * dpi, ImGui::GetContentRegionAvail().y - hintsH - recentH - ImGui::GetStyle().ItemSpacing.y);
-      const float listW = std::max(220.f * dpi, ImGui::GetContentRegionAvail().x * 0.38f);
+      // Body: the two panes, then the inline status lines (notices, Get it tracking, imports) and the hints.
+      // Heights come from the real (wrapped) text so nothing is pushed off screen or drawn over the panes.
+      const ImGuiStyle& style = ImGui::GetStyle();
+      const std::vector<StatusLine> status = BuildStatusLines();
+      const ImVec2 avail = ImGui::GetContentRegionAvail();
+      const float statusH = ImGui::GetTextLineHeightWithSpacing() * static_cast<float>(status.size());
+      const float bodyH = std::max(160.f * dpi, avail.y - HintsHeight(avail.x) - statusH - style.ItemSpacing.y);
+      const bool narrow = avail.x < TableBrowserLayout::kStackBelowWidth * dpi;
+      const TableBrowserLayout::Panes panes = TableBrowserLayout::ComputePanes(avail.x, bodyH, dpi, narrow ? style.ItemSpacing.y : style.ItemSpacing.x);
 
-      RenderList(listW, bodyH);
-      ImGui::SameLine();
-      if (ImGui::BeginChild("##tbDetails", ImVec2(0.f, bodyH), ImGuiChildFlags_Borders, kNoNav))
+      // Each pane is a child window: opaque background and its own clip rectangle, so neither draws into the other
+      ImGui::PushStyleColor(ImGuiCol_ChildBg, PaneBackground());
+      RenderList(panes.listW, panes.listH);
+      if (!panes.stacked)
+         ImGui::SameLine();
+      if (ImGui::BeginChild("##tbDetails", ImVec2(panes.detailsW, panes.detailsH), ImGuiChildFlags_Borders, kNoNav))
       {
          if (const Vps::Game* game = GetSelectedGame())
          {
@@ -805,17 +843,9 @@ void TableBrowserView::Render()
                                "finished downloads are imported automatically into your table folder.");
       }
       ImGui::EndChild();
+      ImGui::PopStyleColor();
 
-      for (size_t i = recent.size() - recentCount; i < recent.size(); i++)
-      {
-         const auto& e = recent[i];
-         if (e.kind == TableBrowserService::Event::Kind::Error)
-            ImGui::TextColored(kErrorText, ICON_LC_DOWNLOAD " %s", e.message.c_str());
-         else if (e.kind == TableBrowserService::Event::Kind::Imported)
-            ImGui::TextColored(kInfoText, ICON_LC_DOWNLOAD " %s", e.message.c_str());
-         else
-            ImGui::TextDisabled(ICON_LC_DOWNLOAD " %s", e.message.c_str());
-      }
+      RenderStatusLines(status);
       RenderHints(dpi);
    }
    ImGui::End();
@@ -842,7 +872,9 @@ void TableBrowserView::RenderTopBar(float dpi)
    const auto status = service.GetCatalogStatus();
 
    ImGui::TextUnformatted(ICON_LC_IMPORT " Table Browser");
-   ImGui::SameLine();
+   const float barW = ImGui::GetContentRegionAvail().x;
+   const float searchW = std::min(std::max(160.f * dpi, barW * 0.35f), barW);
+   SameLineIfFits(searchW); // Every item of the bar wraps to the next line on narrow (portrait) screens
 
    // Search: Enter / "/" / any letter types, Start on a cabinet opens the letter picker
    if (m_stopSearchInput)
@@ -858,21 +890,21 @@ void TableBrowserView::RenderTopBar(float dpi)
       m_focusSearchInput = false;
       m_moveSearchCursorToEnd = true;
    }
-   ImGui::SetNextItemWidth(std::max(160.f * dpi, ImGui::GetContentRegionAvail().x * 0.35f));
+   ImGui::SetNextItemWidth(searchW);
    ImGui::InputTextWithHint("##tbSearch", ICON_LC_SEARCH " Search name, manufacturer or year  (/)", &m_query, ImGuiInputTextFlags_CallbackAlways, MoveCursorToEndCallback,
       &m_moveSearchCursorToEnd);
    m_searchEditing = ImGui::IsItemActive();
    Control(Kind::Search, 0, true, ImGui::IsItemActivated());
 
-   ImGui::SameLine();
+   SameLineIfFits(CheckboxWidth("VPX only"));
    bool vpxOnly = m_vpxOnly;
    if (Control(Kind::VpxOnly, 0, true, ImGui::Checkbox("VPX only", &vpxOnly)))
       ToggleVpxOnly();
-   ImGui::SameLine();
+   SameLineIfFits(CheckboxWidth("Hide installed"));
    bool hideInstalled = m_hideInstalled;
    if (Control(Kind::HideInstalled, 0, true, ImGui::Checkbox("Hide installed", &hideInstalled)))
       ToggleHideInstalled();
-   ImGui::SameLine();
+   SameLineIfFits(ButtonWidth(ICON_LC_REFRESH_CW " Refresh"));
    const bool busy = status.state == TableBrowserService::CatalogState::Loading;
    ImGui::BeginDisabled(busy);
    const bool refreshClicked = ImGui::Button(ICON_LC_REFRESH_CW " Refresh");
@@ -882,33 +914,35 @@ void TableBrowserView::RenderTopBar(float dpi)
       service.RequestCatalog(true);
       service.RequestLibraryScan();
    }
-   ImGui::SameLine();
+   SameLineIfFits(ButtonWidth(ICON_LC_SETTINGS " Settings..."));
    if (Control(Kind::Settings, 0, true, ImGui::Button(ICON_LC_SETTINGS " Settings...")))
    {
       m_confirmOpen = true;
       m_confirmYes = false;
    }
-   ImGui::SameLine();
+   SameLineIfFits(ButtonWidth(ICON_LC_X " Close"));
    if (Control(Kind::CloseButton, 0, true, ImGui::Button(ICON_LC_X " Close")))
    {
       Close();
       return;
    }
 
+   ImGui::PushTextWrapPos(0.f);
    if (status.state == TableBrowserService::CatalogState::Error)
       ImGui::TextColored(kErrorText, "%s", status.message.c_str());
    else
       ImGui::TextDisabled("%s%s", status.message.c_str(), m_catalog ? std::format(" - {} shown, {} local tables indexed", m_filtered.size(), service.GetLibrarySize()).c_str() : "");
+   ImGui::PopTextWrapPos();
 
    // A picked .rar download needs 7-Zip (solid RAR4 / multi-volume archives the built-in reader can't unpack)
    if (service.NeedsSevenZip())
    {
       ImGui::AlignTextToFramePadding();
       ImGui::TextColored(kErrorText, ICON_LC_DOWNLOAD " Install 7-Zip to unpack .rar files");
-      ImGui::SameLine();
+      SameLineIfFits(ButtonWidth(ICON_LC_EXTERNAL_LINK " Get 7-Zip"));
       if (Control(Kind::GetSevenZip, 0, true, ImGui::SmallButton(ICON_LC_EXTERNAL_LINK " Get 7-Zip")))
          SDL_OpenURL(SevenZipTool::kDownloadUrl);
-      ImGui::SameLine();
+      SameLineIfFits(ButtonWidth(ICON_LC_X " Dismiss"));
       if (Control(Kind::DismissSevenZip, 0, true, ImGui::SmallButton(ICON_LC_X " Dismiss")))
          service.DismissSevenZipHint();
    }
@@ -927,6 +961,8 @@ void TableBrowserView::RenderList(float width, float height)
       else if (m_filtered.empty())
          ImGui::TextDisabled("No game matches your search.");
       m_listPageSize = std::max(1, static_cast<int>(height / ImGui::GetTextLineHeightWithSpacing()) - 1);
+      const float rowWidth = ImGui::GetContentRegionAvail().x;
+      const float libraryIconW = TextWidth("  " ICON_LC_FOLDER);
       ImGuiListClipper clipper;
       clipper.Begin(static_cast<int>(m_filtered.size()));
       if (m_scrollListToSelected && m_list.selected >= 0 && m_list.selected < static_cast<int>(m_filtered.size()))
@@ -939,13 +975,15 @@ void TableBrowserView::RenderList(float width, float height)
             ImGui::PushID(row);
             const bool selected = row == m_list.selected;
             const bool inLibrary = service.IsInLibrary(g);
-            const string label = std::format("{}{}", g.DisplayName(), inLibrary ? "  " ICON_LC_FOLDER : "");
+            // Long names end with "..." inside the list column (full name in the details pane)
+            const string name = TableBrowserLayout::Ellipsize(g.DisplayName(), rowWidth - (inLibrary ? libraryIconW : 0.f), kMeasure);
+            const string label = std::format("{}{}###row", name, inLibrary ? "  " ICON_LC_FOLDER : "");
             if (ImGui::Selectable(label.c_str(), selected))
             {
                SelectRow(row);
                m_clickFocus = Element { Kind::GameList, 0, true };
             }
-            if (inLibrary && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
+            if (inLibrary && m_lastInput.ShowTooltips() && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
                ImGui::SetTooltip("Already in your table library");
             if (selected && listFocused)
                ImGui::GetWindowDrawList()->AddRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), kFocusColor, 3.f, 0, 2.5f * m_liveUI.GetDPI());
@@ -966,6 +1004,7 @@ void TableBrowserView::RenderList(float width, float height)
 void TableBrowserView::RenderDetails(const Vps::Game& game, float dpi)
 {
    auto& service = TableBrowserService::GetInstance();
+   ImGui::PushTextWrapPos(0.f); // Every text of the details wraps at the pane (or table column) edge
    ImGui::TextUnformatted(game.DisplayName().c_str());
    if (service.IsInLibrary(game))
    {
@@ -986,19 +1025,35 @@ void TableBrowserView::RenderDetails(const Vps::Game& game, float dpi)
    ImGui::Text("Tables (%d)", static_cast<int>(ranked.size()));
    if (ranked.empty())
       ImGui::TextDisabled(m_vpxOnly ? "No VPX table for this game." : "No table for this game.");
+   // Version rows: the buttons in a fixed column, the description wrapped in the other (under the buttons when too narrow)
+   const ImGuiStyle& style = ImGui::GetStyle();
+   const float versionButtonsW = std::max(ButtonWidth(ICON_LC_DOWNLOAD " Get it"),
+      std::max(ButtonWidth(ICON_LC_SEARCH " Shown"), ButtonWidth(ICON_LC_SEARCH " Check")) + style.ItemSpacing.x + ButtonWidth(ICON_LC_EXTERNAL_LINK " Page"));
+   const TableBrowserLayout::RowColumns versionCols = TableBrowserLayout::ComputeRowColumns(ImGui::GetContentRegionAvail().x, versionButtonsW, 0.f, style.ItemSpacing.x, 180.f * dpi);
+   const bool versionTable = !ranked.empty() && !versionCols.stacked
+      && ImGui::BeginTable("##tbVersions", 2, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_NoSavedSettings | ImGuiTableFlags_NoPadOuterX);
+   if (versionTable)
+   {
+      ImGui::TableSetupColumn("##buttons", ImGuiTableColumnFlags_WidthFixed, versionCols.leadW);
+      ImGui::TableSetupColumn("##version", ImGuiTableColumnFlags_WidthStretch);
+   }
    for (size_t r = 0; r < ranked.size(); r++)
    {
       const Vps::FileEntry& f = game.tableFiles[ranked[r]];
       const int row = static_cast<int>(r);
       ImGui::PushID(static_cast<int>(ranked[r]));
-      ImGui::BeginGroup();
+      if (versionTable)
+      {
+         ImGui::TableNextRow();
+         ImGui::TableSetColumnIndex(0);
+      }
       if (Control(Kind::VersionGetIt, row, true, ImGui::Button(ICON_LC_DOWNLOAD " Get it")))
       {
          m_checklistGameId = game.id;
          m_checklistTableId = f.id;
          GetIt(game, ranked[r], false);
       }
-      if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
+      if (m_lastInput.ShowTooltips() && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
          ImGui::SetTooltip("Open the pages of the table and everything it is missing (ROM, backglass, ...)");
       const bool shown = ranked[r] == checklistTable;
       ImGui::BeginDisabled(shown);
@@ -1012,11 +1067,11 @@ void TableBrowserView::RenderDetails(const Vps::Game& game, float dpi)
       ImGui::SameLine();
       if (Control(Kind::VersionPage, row, true, ImGui::SmallButton(ICON_LC_EXTERNAL_LINK " Page")))
          OpenResource(game, f.PrimaryUrl(), "the table page"s);
-      if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
+      if (m_lastInput.ShowTooltips() && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
          ImGui::SetTooltip("%s", f.PrimaryUrl().empty() ? "No link" : f.PrimaryUrl().c_str());
-      ImGui::EndGroup();
-      ImGui::SameLine();
-      ImGui::BeginGroup();
+      if (versionTable)
+         ImGui::TableSetColumnIndex(1);
+      ImGui::PushTextWrapPos(0.f);
       if (TierLabel(Vps::BuilderTier(f.authors)))
          ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kTopBuilderColor), ICON_LC_CROWN " %s", f.AuthorsLabel(4).c_str());
       else
@@ -1036,15 +1091,13 @@ void TableBrowserView::RenderDetails(const Vps::Game& game, float dpi)
       if (!f.features.empty())
          ImGui::TextDisabled("%s", JoinFeatures(f.features).c_str());
       if (!f.comment.empty())
-      {
-         ImGui::PushTextWrapPos(0.f);
          ImGui::TextDisabled("%s", f.comment.c_str());
-         ImGui::PopTextWrapPos();
-      }
-      ImGui::EndGroup();
-      ImGui::PopID();
+      ImGui::PopTextWrapPos();
       ImGui::Spacing();
+      ImGui::PopID();
    }
+   if (versionTable)
+      ImGui::EndTable();
 
    if (!game.b2sFiles.empty())
    {
@@ -1081,6 +1134,7 @@ void TableBrowserView::RenderDetails(const Vps::Game& game, float dpi)
          ImGui::PopID();
       }
    }
+   ImGui::PopTextWrapPos();
 }
 
 void TableBrowserView::RenderScreenshots(const Vps::Game& game, size_t tableIndex, float dpi)
@@ -1129,7 +1183,7 @@ void TableBrowserView::RenderScreenshots(const Vps::Game& game, size_t tableInde
          ImGui::Dummy(ImVec2(w, height));
       }
       const bool clicked = ImGui::IsItemClicked();
-      if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
+      if (m_lastInput.ShowTooltips() && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
          ImGui::SetTooltip("%s", url.c_str());
       m_screenshotUrls.push_back(url);
       if (Control(Kind::Screenshot, shown, true, clicked))
@@ -1155,18 +1209,20 @@ void TableBrowserView::RenderChecklist(const Vps::Game& game, size_t tableIndex)
    const TableKit::Checklist list = service.PreviewKit(game, tableIndex);
    const bool complete = TableKit::IsComplete(list);
 
+   ImGui::PushTextWrapPos(0.f);
    ImGui::Text("What this table needs%s", tracked ? "  (tracking downloads)" : "");
    ImGui::TextDisabled("%s - %s", game.tableFiles[tableIndex].AuthorsLabel(3).c_str(), game.tableFiles[tableIndex].version.empty() ? "no version" : ("v" + game.tableFiles[tableIndex].version).c_str());
    if (complete)
       ImGui::TextColored(kInfoText, ICON_LC_CIRCLE_DOT " Everything needed is installed");
    else
       ImGui::TextColored(kErrorText, ICON_LC_TRIANGLE_ALERT " %s", TableKit::MissingSummary(list).c_str());
+   ImGui::PopTextWrapPos();
 
    if (Control(Kind::GetIt, 0, true, ImGui::Button(ICON_LC_DOWNLOAD " Get it  (G)")))
       GetIt(game, tableIndex, false);
-   if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
+   if (m_lastInput.ShowTooltips() && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
       ImGui::SetTooltip("Open the download page of every missing required piece and track them until the table is complete");
-   ImGui::SameLine();
+   SameLineIfFits(ButtonWidth(ICON_LC_PLUS " Get it + extras  (X)"));
    const size_t withOptional = TableKit::ItemsToOpen(list, true).size();
    const bool optionalMissing = withOptional > 0 && withOptional > TableKit::ItemsToOpen(list, false).size();
    ImGui::BeginDisabled(!optionalMissing);
@@ -1174,40 +1230,65 @@ void TableBrowserView::RenderChecklist(const Vps::Game& game, size_t tableIndex)
    ImGui::EndDisabled();
    if (Control(Kind::GetItExtras, 0, optionalMissing, extrasClicked))
       GetIt(game, tableIndex, true);
-   if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal | ImGuiHoveredFlags_AllowWhenDisabled))
+   if (m_lastInput.ShowTooltips() && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal | ImGuiHoveredFlags_AllowWhenDisabled))
       ImGui::SetTooltip("Also open the missing optional packs (PUP pack, alt sound, alt color)");
    if (kit.has_value())
    {
-      ImGui::SameLine();
+      SameLineIfFits(ButtonWidth(ICON_LC_X " Stop tracking  (T)"));
       if (Control(Kind::StopTracking, 0, true, ImGui::Button(ICON_LC_X " Stop tracking  (T)")))
          service.DismissKit(game.id);
    }
 
+   // Rows: state icon | label and wrapped status / detail | Open button, each in its own column so a long text
+   // wraps inside its column instead of running into the button or the next row (row heights follow the text).
+   // Too narrow for a readable text column (portrait screens, large DPI): the button goes under the text.
+   const ImGuiStyle& style = ImGui::GetStyle();
+   const auto hasButton = [](const TableKit::ChecklistItem& item) { return !item.url.empty() && item.state != TableKit::ItemState::Installed; };
+   const bool anyButton = std::ranges::any_of(list.items, hasButton);
+   const float iconW = std::max({ TextWidth(ICON_LC_CIRCLE_DOT), TextWidth(ICON_LC_BOX), TextWidth(ICON_LC_POINTER), TextWidth(ICON_LC_CIRCLE) });
+   const TableBrowserLayout::RowColumns cols = TableBrowserLayout::ComputeRowColumns(
+      ImGui::GetContentRegionAvail().x, iconW, anyButton ? ButtonWidth(ICON_LC_EXTERNAL_LINK " Open") : 0.f, style.ItemSpacing.x, 140.f * m_liveUI.GetDPI());
+   const bool buttonColumn = anyButton && !cols.stacked;
+   if (list.items.empty()
+      || !ImGui::BeginTable("##tbChecklist", buttonColumn ? 3 : 2, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_NoSavedSettings | ImGuiTableFlags_NoPadOuterX))
+      return;
+   ImGui::TableSetupColumn("##state", ImGuiTableColumnFlags_WidthFixed, cols.leadW);
+   ImGui::TableSetupColumn("##item", ImGuiTableColumnFlags_WidthStretch);
+   if (buttonColumn)
+      ImGui::TableSetupColumn("##open", ImGuiTableColumnFlags_WidthFixed, cols.trailW);
    for (size_t i = 0; i < list.items.size(); i++)
    {
       const TableKit::ChecklistItem& item = list.items[i];
       ImGui::PushID(3000000 + static_cast<int>(i));
+      ImGui::TableNextRow();
       const ImVec4 color = item.state == TableKit::ItemState::Installed ? kInfoText
          : item.state == TableKit::ItemState::Included                  ? kIncludedText
          : item.state == TableKit::ItemState::Missing && item.required  ? kErrorText
-                                                                         : ImGui::GetStyle().Colors[ImGuiCol_TextDisabled];
+                                                                         : style.Colors[ImGuiCol_TextDisabled];
+      ImGui::TableSetColumnIndex(0);
       ImGui::TextColored(color, "%s", StateIcon(item.state));
-      ImGui::SameLine();
-      ImGui::TextUnformatted(item.label.c_str());
-      ImGui::SameLine();
-      ImGui::TextDisabled("%s - %s", item.required ? "required" : "optional", StateText(item.state));
-      if (!item.url.empty() && item.state != TableKit::ItemState::Installed)
+      ImGui::TableSetColumnIndex(1);
+      ImGui::TextWrapped("%s", item.label.c_str());
+      string sub = std::format("{} - {}", item.required ? "required" : "optional", StateText(item.state));
+      if (!item.detail.empty())
+         sub += "  " + item.detail;
+      if (item.alternatives > 0)
+         sub += std::format("  (+{} other on VPS)", item.alternatives);
+      ImGui::PushStyleColor(ImGuiCol_Text, style.Colors[ImGuiCol_TextDisabled]);
+      ImGui::TextWrapped("%s", sub.c_str());
+      ImGui::PopStyleColor();
+      if (hasButton(item))
       {
-         ImGui::SameLine();
+         if (buttonColumn)
+            ImGui::TableSetColumnIndex(2);
          if (Control(Kind::ChecklistOpen, static_cast<int>(i), true, ImGui::SmallButton(ICON_LC_EXTERNAL_LINK " Open")))
             OpenResource(game, item.url, item.label, list.romName);
-         if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
+         if (m_lastInput.ShowTooltips() && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
             ImGui::SetTooltip("%s", item.url.c_str());
       }
-      if (!item.detail.empty() || item.alternatives > 0)
-         ImGui::TextDisabled("      %s%s", item.detail.c_str(), item.alternatives > 0 ? std::format("  (+{} other on VPS)", item.alternatives).c_str() : "");
       ImGui::PopID();
    }
+   ImGui::EndTable();
 }
 
 namespace
@@ -1338,8 +1419,63 @@ void TableBrowserView::RenderHints(float dpi)
 {
    (void)dpi;
    ImGui::Separator();
+   ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
    for (const std::string& line : HintLines())
-      ImGui::TextDisabled("%s", line.c_str());
+      ImGui::TextWrapped("%s", line.c_str()); // Wrapped on narrow (portrait) screens, its height is reserved by HintsHeight
+   ImGui::PopStyleColor();
+}
+
+float TableBrowserView::HintsHeight(float wrapWidth) const
+{
+   const ImGuiStyle& style = ImGui::GetStyle();
+   float height = style.ItemSpacing.y + 1.f; // Separator
+   for (const std::string& line : HintLines())
+      height += ImGui::CalcTextSize(line.c_str(), nullptr, false, std::max(wrapWidth, 1.f)).y + style.ItemSpacing.y;
+   return height;
+}
+
+std::vector<TableBrowserView::StatusLine> TableBrowserView::BuildStatusLines() const
+{
+   std::vector<StatusLine> lines;
+   if (!m_notice.empty() && NowMs() < m_noticeUntilMs)
+      lines.push_back({ m_noticeTone, m_notice });
+   // Get it tracking: the "<table> - Missing: ..." toast is not drawn while the browser is open, it is shown here instead
+   auto& service = TableBrowserService::GetInstance();
+   int tracked = 0, more = 0;
+   for (const auto& kit : service.GetKits())
+   {
+      if (kit.complete)
+         continue;
+      if (tracked++ < 2)
+         lines.push_back({ 2, std::format(ICON_LC_TRIANGLE_ALERT " {} - {}", kit.list.displayName, TableKit::MissingSummary(kit.list)) });
+      else
+         more++;
+   }
+   if (more > 0)
+      lines.push_back({ 2, std::format(ICON_LC_TRIANGLE_ALERT " +{} more tracked table{} with missing pieces", more, more > 1 ? "s" : "") });
+   const auto recent = service.GetRecentEvents();
+   const size_t recentCount = std::min<size_t>(recent.size(), 3);
+   for (size_t i = recent.size() - recentCount; i < recent.size(); i++)
+   {
+      const auto& e = recent[i];
+      const int tone = e.kind == TableBrowserService::Event::Kind::Error ? 2 : e.kind == TableBrowserService::Event::Kind::Imported ? 1 : 0;
+      lines.push_back({ tone, ICON_LC_DOWNLOAD " " + e.message });
+   }
+   return lines;
+}
+
+void TableBrowserView::RenderStatusLines(const std::vector<StatusLine>& lines)
+{
+   // One line each (ellipsized to the width, full text in a tooltip) so the reserved height is exact
+   const float width = ImGui::GetContentRegionAvail().x;
+   for (const StatusLine& line : lines)
+   {
+      const std::string shown = TableBrowserLayout::Ellipsize(line.text, width, kMeasure);
+      const ImVec4 color = line.tone == 2 ? kErrorText : line.tone == 1 ? kInfoText : ImGui::GetStyle().Colors[ImGuiCol_TextDisabled];
+      ImGui::TextColored(color, "%s", shown.c_str());
+      if (shown.size() != line.text.size() && m_lastInput.ShowTooltips() && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
+         ImGui::SetTooltip("%s", line.text.c_str());
+   }
 }
 
 }

@@ -3,6 +3,7 @@
 #include "core/stdafx.h"
 #include "LiveUI.h"
 #include "utils/AutoInstallPolicy.h"
+#include "utils/TableBrowserLayout.h"
 
 #include "core/VPApp.h"
 #include "core/VPXPluginAPIImpl.h"
@@ -1575,13 +1576,25 @@ void LiveUI::UpdateTableBrowserService()
    service.UpdateKits();
    static std::unordered_map<string, std::pair<unsigned int, string>> s_kitToasts; // game id -> (toast id, text)
    static auto s_lastKitToast = std::chrono::steady_clock::time_point();
-   const bool refresh = now - s_lastKitToast > std::chrono::seconds(10);
+   // While the Table Browser is open the toast is hidden (the browser shows the same "Missing: ..." text inline, so
+   // nothing is drawn over its lists); it is back as soon as the browser closes (gameplay, frontend)
+   static bool s_browserWasOpen = false;
+   const bool browserOpen = IsTableBrowserOpen();
+   const VPX::TableBrowserLayout::KitToastPlan kitPlan = VPX::TableBrowserLayout::PlanKitToasts(browserOpen, s_browserWasOpen, now - s_lastKitToast > std::chrono::seconds(10));
+   s_browserWasOpen = browserOpen;
+   if (kitPlan.clearExisting)
+   {
+      for (auto& [gameId, slot] : s_kitToasts)
+         PushNotification(""s, 0, slot.first, false);
+      s_kitToasts.clear();
+   }
+   const bool refresh = kitPlan.refreshNow;
    if (refresh)
       s_lastKitToast = now;
    std::unordered_set<string> incomplete;
    for (const auto& kit : service.GetKits())
    {
-      if (kit.complete)
+      if (kit.complete || !kitPlan.show)
          continue;
       incomplete.insert(kit.list.gameId);
       const string text = kit.list.displayName + " - " + VPX::TableKit::MissingSummary(kit.list);
@@ -1880,7 +1893,8 @@ void LiveUI::BuildOverlayUI()
    m_plumbOverlay.Update();
 
    // Display notification overlays except when script has an unaligned rotation
-   m_notificationOverlay.Update(true, m_overlayFont);
+   // Not drawn over the Table Browser (it shows its messages inline); their remaining time is held until it closes
+   m_notificationOverlay.Update(!IsTableBrowserOpen(), m_overlayFont);
 
    ImGui::PopFont();
 }

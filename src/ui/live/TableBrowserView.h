@@ -2,6 +2,7 @@
 
 #pragma once
 
+#include "utils/TableBrowserLayout.h"
 #include "utils/TableBrowserNav.h"
 #include "utils/VpsCatalog.h"
 
@@ -71,6 +72,14 @@ private:
    void RenderPreview(float dpi);
    void RenderConfirm(float dpi);
    void RenderHints(float dpi);
+   struct StatusLine
+   {
+      int tone = 0; // 0 disabled, 1 info, 2 error
+      std::string text;
+   };
+   std::vector<StatusLine> BuildStatusLines() const; // Notices, Get it tracking ("Missing: ...") and recent imports, shown inline
+   void RenderStatusLines(const std::vector<StatusLine>& lines);
+   float HintsHeight(float wrapWidth) const;
 
    // A control: registered in the focus order, highlighted when focused, true when clicked or activated
    bool Control(TableBrowserNav::Kind kind, int index, bool enabled, bool clicked);
@@ -85,9 +94,13 @@ private:
    std::shared_ptr<Sampler> GetScreenshot(const std::string& url, bool& failed);
    void ToggleVpxOnly();
    void ToggleHideInstalled();
-   void Notify(const std::string& message, int ms = 3000);
+   void Notify(const std::string& message, int ms = 3000, int tone = 0);
 
    LiveUI& m_liveUI;
+   TableBrowserLayout::LastInput m_lastInput; // Tooltips only after mouse use
+   std::string m_notice;                       // Browser messages, shown inline (no toast is drawn over the browser)
+   int m_noticeTone = 0;
+   uint64_t m_noticeUntilMs = 0;
    Player* const m_player;
    bool m_open = false;
    bool m_justOpened = false;

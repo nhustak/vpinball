@@ -234,7 +234,7 @@ TEST_CASE("Upstream f860b25b merge keeps the fork changes and brings the upstrea
 TEST_CASE("Fork changelog: every release has a section, upstream merges are one-liners")
 {
    const std::string changelog = ReadRepo("CHANGELOG.md");
-   for (int n = 1; n <= 24; n++)
+   for (int n = 1; n <= 26; n++)
    {
       const std::string tag = "v10.9.0-nh." + std::to_string(n);
       INFO(tag);
@@ -244,6 +244,8 @@ TEST_CASE("Fork changelog: every release has a section, upstream merges are one-
          CHECK_FALSE(ChangelogSection(changelog, tag).empty());
    }
    // Newest first
+   CHECK(changelog.find("## [v10.9.0-nh.26]") < changelog.find("## [v10.9.0-nh.25]"));
+   CHECK(changelog.find("## [v10.9.0-nh.25]") < changelog.find("## [v10.9.0-nh.24]"));
    CHECK(changelog.find("## [v10.9.0-nh.24]") < changelog.find("## [v10.9.0-nh.23]"));
    CHECK(changelog.find("## [v10.9.0-nh.23]") < changelog.find("## [v10.9.0-nh.22]"));
    CHECK(changelog.find("## [v10.9.0-nh.22]") < changelog.find("## [v10.9.0-nh.21]"));
@@ -282,6 +284,13 @@ TEST_CASE("Fork changelog: every release has a section, upstream merges are one-
    CHECK(nh24.find("full-screen") != std::string::npos);
    CHECK(nh24.find("Auto-install updates on startup") != std::string::npos);
    CHECK(nh24.find("-Play") != std::string::npos);
+   const std::string nh26 = ChangelogSection(changelog, "v10.9.0-nh.26");
+   CHECK(nh26.find("- Updated to upstream vpinball 10.9.0 RC5+ (2f9aae80).") == 0); // One line for the upstream merge, first
+   CHECK(nh26.find("upstream vpinball", 20) == std::string::npos);
+   CHECK(nh26.find("Missing: ...") != std::string::npos);
+   CHECK(nh26.find("portrait") != std::string::npos);
+   CHECK(nh26.find("opaque") != std::string::npos);
+   CHECK(ChangelogSection(changelog, "v10.9.0-nh.25").find("upstream vpinball") == std::string::npos);
    CHECK(ChangelogSection(changelog, "v10.9.0-nh.99").empty());
 
    // No upstream commit clutter: no merge commit subjects, no "Merge pull request", no upstream PR lists
@@ -299,7 +308,7 @@ TEST_CASE("Fork changelog: every release has a section, upstream merges are one-
       INFO(line);
       CHECK(std::regex_match(line, std::regex(R"(- (Updated to|Based on) upstream vpinball [0-9a-z.]+( RC[0-9]+\+?)?( \([0-9a-f]{7,9}\))?\.)")));
    }
-   CHECK(upstreamLines == 11); // nh.1 base + the nh.12, 14, 15, 16, 17, 19, 20, 21, 22 and 24 syncs
+   CHECK(upstreamLines == 12); // nh.1 base + the nh.12, 14, 15, 16, 17, 19, 20, 21, 22, 24 and 26 syncs
 
    // No personal names
    for (const char* name : { "Nick", "Hustak" })
@@ -531,4 +540,62 @@ TEST_CASE("InputManager never silently discards the UI gate tracker result (MSVC
       CHECK_MESSAGE((used || explicitDiscard), "bare OnActionEvent call discards a [[nodiscard]] result: " << line);
    }
    CHECK(calls >= 2);
+}
+
+TEST_CASE("Table browser: no bleed-through (nh.26): toasts, opaque clipped panes, column layout")
+{
+   const std::string view = ReadRepo("src/ui/live/TableBrowserView.cpp");
+   // 1. No toast over the browser: the overlay is hidden while it is open, the tracking toast is replaced by inline lines
+   const std::string live = ReadRepo("src/ui/live/LiveUI.cpp");
+   CHECK(live.find("m_notificationOverlay.Update(!IsTableBrowserOpen(), m_overlayFont);") != std::string::npos);
+   CHECK(live.find("VPX::TableBrowserLayout::PlanKitToasts(browserOpen, s_browserWasOpen,") != std::string::npos);
+   CHECK(live.find("if (kit.complete || !kitPlan.show)") != std::string::npos);
+   const std::string overlay = ReadRepo("src/ui/live/NotificationOverlay.cpp");
+   CHECK(overlay.find("VPX::TableBrowserLayout::HeldDisappearTick(n.disappearTick, m_lastUpdateTick, tick, false)") != std::string::npos);
+   CHECK(overlay.find("if (lengthMs <= 0)") != std::string::npos); // A removed toast is never held and shown later
+   CHECK(view.find("m_liveUI.PushNotification(") == std::string::npos); // Browser messages are inline
+   CHECK(view.find("TableKit::MissingSummary(kit.list)") != std::string::npos);
+   CHECK(view.find("RenderStatusLines(status);") != std::string::npos);
+   CHECK(view.find("LiveUI::LogNotificationIfError(message);") != std::string::npos); // Get it results still reach the log
+
+   // 2. Checklist and versions: one column per part, wrapped text, rows sized by their content
+   CHECK(view.find("ImGui::BeginTable(\"##tbChecklist\", buttonColumn ? 3 : 2,") != std::string::npos);
+   CHECK(view.find("ImGui::BeginTable(\"##tbVersions\", 2,") != std::string::npos);
+   CHECK(view.find("TableBrowserLayout::ComputeRowColumns(") != std::string::npos);
+   CHECK(view.find("ImGui::TextWrapped(\"%s\", item.label.c_str());") != std::string::npos);
+   CHECK(view.find("ImGui::TextWrapped(\"%s\", sub.c_str());") != std::string::npos);
+   CHECK(view.find("SameLineIfFits(ButtonWidth(ICON_LC_X \" Stop tracking  (T)\"));") != std::string::npos);
+
+   // 3. Opaque, separately clipped panes (child windows), stacked on narrow screens
+   CHECK(view.find("ImGui::SetNextWindowBgAlpha(1.f);") != std::string::npos);
+   CHECK(view.find("ImGui::SetNextWindowBgAlpha(0.97f);") == std::string::npos);
+   CHECK(view.find("ImGui::PushStyleColor(ImGuiCol_ChildBg, PaneBackground());") != std::string::npos);
+   CHECK(view.find("TableBrowserLayout::ComputePanes(avail.x, bodyH, dpi,") != std::string::npos);
+   CHECK(view.find("if (ImGui::BeginChild(\"##tbList\", ImVec2(width, height), ImGuiChildFlags_Borders, kNoNav))") != std::string::npos);
+   CHECK(view.find("if (ImGui::BeginChild(\"##tbDetails\", ImVec2(panes.detailsW, panes.detailsH), ImGuiChildFlags_Borders, kNoNav))") != std::string::npos);
+   CHECK(view.find("TableBrowserLayout::Ellipsize(g.DisplayName(),") != std::string::npos);
+
+   // Tooltips only after mouse use: every hover tooltip is guarded
+   size_t hovered = 0, guarded = 0;
+   for (size_t at = view.find("ImGui::IsItemHovered("); at != std::string::npos; at = view.find("ImGui::IsItemHovered(", at + 1))
+   {
+      hovered++;
+      const size_t lineStart = view.rfind('\n', at);
+      if (view.substr(lineStart, at - lineStart).find("m_lastInput.ShowTooltips() &&") != std::string::npos)
+         guarded++;
+   }
+   CHECK(hovered >= 8);
+   CHECK(guarded == hovered);
+
+   // Pure layout module is built everywhere without the precompiled header, with its test
+   const std::string items = ReadRepo("make/vpx-core.vcxitems");
+   CHECK(items.find("src/utils/TableBrowserLayout.cpp\">\n      <PrecompiledHeader>NotUsing</PrecompiledHeader>") != std::string::npos);
+   CHECK(items.find("src/utils/TableBrowserLayout.h\" />") != std::string::npos);
+   CHECK(ReadRepo("make/vpx-core.vcxitems.filters").find("src/utils/TableBrowserLayout.cpp") != std::string::npos);
+   const std::string cmake = ReadRepo("make/CMakeLists_sources.txt");
+   CHECK(cmake.find("   src/utils/TableBrowserLayout.cpp\n   src/utils/TableBrowserLayout.h\n") != std::string::npos);
+   CHECK(cmake.find("   src/utils/AutoInstallPolicy.cpp\n   src/utils/TableBrowserLayout.cpp\n   third-party") != std::string::npos);
+   CHECK(ReadRepo("make/vpx-test.vcxproj").find("tests/core/test-tablebrowserlayout.cpp\">\n        <PrecompiledHeader>NotUsing</PrecompiledHeader>") != std::string::npos);
+   CHECK(ReadRepo("make/vpx-test.vcxproj.filters").find("tests/core/test-tablebrowserlayout.cpp") != std::string::npos);
+   CHECK(ReadRepo("make/CMakeLists_test.txt").find("tests/core/test-tablebrowserlayout.cpp") != std::string::npos);
 }
