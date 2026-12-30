@@ -5,11 +5,19 @@
 #include "imgui/imgui_internal.h" // Needed for FindRenderedTextEnd (should be adapted when this function will be refactored in ImGui)
 
 #include "NotificationOverlay.h"
+#include "utils/TableBrowserLayout.h"
 
 unsigned int NotificationOverlay::PushNotification(const string &message, const int lengthMs, const unsigned int reuseId)
 {
    const std::lock_guard<std::mutex> lock(m_mutex);
    auto notif = std::ranges::find_if(m_notifications, [reuseId](const Notification &n) { return n.id == reuseId; });
+   if (lengthMs <= 0)
+   {
+      // Removal (also while hidden: a removed toast must not be held and shown later)
+      if (notif != m_notifications.end())
+         m_notifications.erase(notif);
+      return reuseId;
+   }
    if (notif != m_notifications.end())
    {
       notif->message = message;
@@ -28,6 +36,11 @@ void NotificationOverlay::Update(bool showNotification, ImFont * font)
 {
    const std::lock_guard<std::mutex> lock(m_mutex);
    const uint64_t tick = SDL_GetTicks();
+   // Hidden (Table Browser open): the remaining time of each toast is held, so it is shown once visible again
+   if (!showNotification)
+      for (Notification &n : m_notifications)
+         n.disappearTick = VPX::TableBrowserLayout::HeldDisappearTick(n.disappearTick, m_lastUpdateTick, tick, false);
+   m_lastUpdateTick = tick;
    const auto& io = ImGui::GetIO();
    float notifY = io.DisplaySize.y * 0.25f;
    ImGui::PushFont(font, font->LegacySize);

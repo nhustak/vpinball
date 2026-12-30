@@ -4,6 +4,18 @@ Changes made in this fork (Visual Pinball X, Windows x64 BGFX builds). Upstream 
 
 The release workflow (`.github/workflows/fork-release.yml`) uses the section of the version being released as its release notes, so add a section here before cutting a release.
 
+## [v10.9.0-nh.26] - 2026-12-30
+- Updated to upstream vpinball 10.9.0 RC5+ (3e34d0d5).
+
+### Fixed
+- **Table Browser** content no longer overlaps (seen on a portrait cabinet screen):
+  - The Get it tracking notification ("<table> - Missing: ...") was drawn on top of the checklist. While the browser is open, toasts are no longer drawn over it. The tracking status shows inline at the bottom of the browser instead, as do the browser's own messages. The tracking toast is back as soon as the browser closes, during gameplay and in the frontend, and other toasts keep their remaining time until then.
+  - Checklist rows ran into each other and into their Open buttons. Each row now has its own columns (state icon, wrapped text, Open button), and rows grow with their text. When the details pane is too narrow, the button goes under the text. Table versions use the same layout, with the buttons in their own column and the description wrapped beside them.
+  - The game list and the details pane are opaque, separately clipped panes, so neither shows through or draws into the other. Long game names end with "..." inside the list.
+  - On narrow (portrait) screens, the list is stacked above the details. Top bar buttons, the Get it buttons and the hint bar wrap to the next line instead of running off the screen. This works at any DPI, from rotated playfield screens up to 8K.
+  - Tooltips only show after the mouse is used, so a mouse cursor left over a button no longer covers the list while browsing with the keyboard or the cabinet buttons.
+- Unit tests for the pane split, the row columns and row heights of multi-line items on every screen size, DPI and rotation, plus the button flow, the ellipsis and the toast rules while the browser is open.
+
 ## [v10.9.0-nh.25] - 2026-12-30
 
 ### Fixed

@@ -33,6 +33,7 @@ set(VPX_TEST_SOURCES
    tests/core/test-tablebrowsernav.cpp
    tests/core/test-inputlayers.cpp
    tests/core/test-autoinstall.cpp
+   tests/core/test-tablebrowserlayout.cpp
    tests/core/test-inputjump.cpp
    tests/core/test-layeredinipropertystore.cpp
    tests/core/test-pinundo.cpp

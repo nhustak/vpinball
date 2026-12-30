@@ -93,6 +93,9 @@
     <ClCompile Include="../../tests/core/test-autoinstall.cpp">
         <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="../../tests/core/test-tablebrowserlayout.cpp">
+        <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="../../tests/core/test-layeredinipropertystore.cpp" />
     <ClCompile Include="../../tests/core/test-pinundo.cpp" />
     <ClCompile Include="../../tests/core/test-player.cpp" />
