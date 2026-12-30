@@ -285,7 +285,7 @@ TEST_CASE("Fork changelog: every release has a section, upstream merges are one-
    CHECK(nh24.find("Auto-install updates on startup") != std::string::npos);
    CHECK(nh24.find("-Play") != std::string::npos);
    const std::string nh26 = ChangelogSection(changelog, "v10.9.0-nh.26");
-   CHECK(nh26.find("- Updated to upstream vpinball 10.9.0 RC5+ (2f9aae80).") == 0); // One line for the upstream merge, first
+   CHECK(nh26.find("- Updated to upstream vpinball 10.9.0 RC5+ (3e34d0d5).") == 0); // One line for the upstream merge, first
    CHECK(nh26.find("upstream vpinball", 20) == std::string::npos);
    CHECK(nh26.find("Missing: ...") != std::string::npos);
    CHECK(nh26.find("portrait") != std::string::npos);

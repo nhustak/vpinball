@@ -1851,7 +1851,7 @@ TEST_CASE("Upstream merge 8fe515ec: edit mode cursor, startup flipper shortcuts,
    }
 }
 
-TEST_CASE("Upstream merge 2f9aae80: string processing cleanups; fork input device page kept")
+TEST_CASE("Upstream merge 3e34d0d5: string processing cleanups (2f9aae80), Wayland window placement; fork input device page kept")
 {
    const std::string page = ReadRepoFile("src/ui/live/ingameui/InputDevicePage.cpp");
    SUBCASE("The only conflict (InputDevicePage.cpp): fork structure kept with the upstream literal cleanups")
@@ -1865,9 +1865,15 @@ TEST_CASE("Upstream merge 2f9aae80: string processing cleanups; fork input devic
       CHECK(page.find("label += '\\'';") != std::string::npos);
       CHECK(page.find("chord += \" and \";") != std::string::npos);
    }
+   SUBCASE("Reused windows left to the compositor without window positioning (3e34d0d5)")
+   {
+      const std::string window = ReadRepoFile("src/renderer/Window.cpp");
+      CHECK(window.find("(!reapplyLayout || !m_isPositioningSupported || IsLayoutCurrent(layout))") != std::string::npos);
+      CHECK(window.find("if (!m_isPositioningSupported && m_windowId != VPXWindowId::VPXWINDOW_Playfield && IsVisible())") != std::string::npos);
+   }
    SUBCASE("No conflict markers")
    {
-      for (const char* file : { "src/ui/live/ingameui/InputDevicePage.cpp", "src/ui/live/ingameui/StartupWizardPage.cpp", "src/ui/win/WinEditor.cpp" })
+      for (const char* file : { "src/ui/live/ingameui/InputDevicePage.cpp", "src/ui/live/ingameui/StartupWizardPage.cpp", "src/ui/win/WinEditor.cpp", "src/renderer/Window.cpp" })
       {
          INFO(file);
          const std::string text = ReadRepoFile(file);

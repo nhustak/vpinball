@@ -5,7 +5,7 @@ Changes made in this fork (Visual Pinball X, Windows x64 BGFX builds). Upstream 
 The release workflow (`.github/workflows/fork-release.yml`) uses the section of the version being released as its release notes, so add a section here before cutting a release.
 
 ## [v10.9.0-nh.26] - 2026-12-30
-- Updated to upstream vpinball 10.9.0 RC5+ (2f9aae80).
+- Updated to upstream vpinball 10.9.0 RC5+ (3e34d0d5).
 
 ### Fixed
 - **Table Browser** content no longer overlaps (seen on a portrait cabinet screen):
