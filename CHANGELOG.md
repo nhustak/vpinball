@@ -4,6 +4,11 @@ Changes made in this fork (Visual Pinball X, Windows x64 BGFX builds). Upstream 
 
 The release workflow (`.github/workflows/fork-release.yml`) uses the section of the version being released as its release notes, so add a section here before cutting a release.
 
+## [v10.9.0-nh.25] - 2026-12-30
+
+### Fixed
+- Removed a compiler warning (C4834) in input routing: the UI gate result is now explicitly ignored while a UI layer captures input. No behavior change.
+
 ## [v10.9.0-nh.24] - 2026-12-30
 - Updated to upstream vpinball 10.9.0 RC5+ (8fe515ec).
 
