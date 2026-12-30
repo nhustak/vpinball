@@ -368,7 +368,7 @@ TEST_CASE("Upstream merge 60138bc76: PinMAME update and warning fix came in")
    CHECK(config.find("PINMAME_SHA=9ea4a9964761fc6f731044c95b551c6ac06e1c7a") == std::string::npos);
 
    const std::string capture = ReadRepoFile("src/core/CaptureSpec.cpp");
-   CHECK(capture.find("if (!playfieldViewMode.empty() && playfieldViewMode != \"default\"s && playfieldViewMode != \"system\"s)\n      {\n") != std::string::npos);
+   CHECK(capture.find("if (!playfieldViewMode.empty() && playfieldViewMode != \"default\" && playfieldViewMode != \"system\")\n      {\n") != std::string::npos); // Literals cleaned up by upstream 2f9aae80
 }
 
 TEST_CASE("Upstream merge e1e5aeae: AO shader comments use the corrected wording")
@@ -1842,6 +1842,38 @@ TEST_CASE("Upstream merge 8fe515ec: edit mode cursor, startup flipper shortcuts,
    {
       for (const char* file : { "src/core/player.cpp", "src/core/GameSession.cpp", "src/input/InputManager.cpp", "src/parts/pintable.cpp", "src/ui/win/codeview.cpp",
               "tests/render/test-window.cpp" })
+      {
+         INFO(file);
+         const std::string text = ReadRepoFile(file);
+         CHECK(text.find("<<<<<<< ") == std::string::npos);
+         CHECK(text.find(">>>>>>> ") == std::string::npos);
+      }
+   }
+}
+
+TEST_CASE("Upstream merge 3e34d0d5: string processing cleanups (2f9aae80), Wayland window placement; fork input device page kept")
+{
+   const std::string page = ReadRepoFile("src/ui/live/ingameui/InputDevicePage.cpp");
+   SUBCASE("The only conflict (InputDevicePage.cpp): fork structure kept with the upstream literal cleanups")
+   {
+      CHECK(page.find("tooltip = \"Also triggers:\";") != std::string::npos);          // Fork: own tooltip, upstream: plain literal
+      CHECK(page.find("tooltip += \"\\nAlso triggers:\";") == std::string::npos);
+      CHECK(page.find("   if (m_layout != nullptr)\n   {\n      InGameUIPane pane;") != std::string::npos); // Fork: more header panes follow
+      CHECK(page.find("pane.id = \"deviceLayout\";") != std::string::npos);
+      CHECK(page.find("\"inputDeviceFilter\"s") != std::string::npos);                // Fork filter / live status panes kept
+      CHECK(page.find("\"inputDeviceLiveStatus\"s") != std::string::npos);
+      CHECK(page.find("label += '\\'';") != std::string::npos);
+      CHECK(page.find("chord += \" and \";") != std::string::npos);
+   }
+   SUBCASE("Reused windows left to the compositor without window positioning (3e34d0d5)")
+   {
+      const std::string window = ReadRepoFile("src/renderer/Window.cpp");
+      CHECK(window.find("(!reapplyLayout || !m_isPositioningSupported || IsLayoutCurrent(layout))") != std::string::npos);
+      CHECK(window.find("if (!m_isPositioningSupported && m_windowId != VPXWindowId::VPXWINDOW_Playfield && IsVisible())") != std::string::npos);
+   }
+   SUBCASE("No conflict markers")
+   {
+      for (const char* file : { "src/ui/live/ingameui/InputDevicePage.cpp", "src/ui/live/ingameui/StartupWizardPage.cpp", "src/ui/win/WinEditor.cpp", "src/renderer/Window.cpp" })
       {
          INFO(file);
          const std::string text = ReadRepoFile(file);
