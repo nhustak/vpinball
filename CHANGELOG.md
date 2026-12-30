@@ -5,6 +5,7 @@ Changes made in this fork (Visual Pinball X, Windows x64 BGFX builds). Upstream 
 The release workflow (`.github/workflows/fork-release.yml`) uses the section of the version being released as its release notes, so add a section here before cutting a release.
 
 ## [v10.9.0-nh.21] - 2026-12-30
+- Updated to upstream vpinball 10.9.0 RC5+ (f75db2f4).
 
 ### Added
 - **Table Browser (VPS):** an in-app browser for the [Virtual Pinball Spreadsheet](https://virtual-pinball-spreadsheet.web.app/) catalog, opened from the Home / Frontend menu (**Table Browser (VPS)**).

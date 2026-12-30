@@ -157,6 +157,7 @@ TEST_CASE("Fork changelog: every release has a section, upstream merges are one-
    const std::string nh21 = ChangelogSection(changelog, "v10.9.0-nh.21");
    CHECK(nh21.find("Table Browser (VPS)") != std::string::npos);
    CHECK(nh21.find("auto-import") != std::string::npos);
+   CHECK(nh21.find("- Updated to upstream vpinball 10.9.0 RC5+ (f75db2f4).") == 0); // One line for the upstream merge, first
    CHECK(ChangelogSection(changelog, "v10.9.0-nh.99").empty());
 
    // No upstream commit clutter: no merge commit subjects, no "Merge pull request", no upstream PR lists
@@ -172,9 +173,9 @@ TEST_CASE("Fork changelog: every release has a section, upstream merges are one-
          continue; // Only changelog entries (the intro paragraph mentions upstream too)
       upstreamLines++;
       INFO(line);
-      CHECK(std::regex_match(line, std::regex(R"(- (Updated to|Based on) upstream vpinball [0-9a-z.]+( \([0-9a-f]{7,9}\))?\.)")));
+      CHECK(std::regex_match(line, std::regex(R"(- (Updated to|Based on) upstream vpinball [0-9a-z.]+( RC[0-9]+\+?)?( \([0-9a-f]{7,9}\))?\.)")));
    }
-   CHECK(upstreamLines == 8); // nh.1 base + the nh.12, 14, 15, 16, 17, 19 and 20 syncs
+   CHECK(upstreamLines == 9); // nh.1 base + the nh.12, 14, 15, 16, 17, 19, 20 and 21 syncs
 
    // No personal names
    for (const char* name : { "Nick", "Hustak" })

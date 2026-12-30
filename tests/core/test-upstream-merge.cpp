@@ -1,6 +1,8 @@
 // license:GPLv3+
 
-// Regression tests for the merges of upstream vpinball/vpinball master (60138bc76, e1e5aeae, 095a1844, 8e216d8c, 3c0fa80d) into this fork.
+// Regression tests for the merges of upstream vpinball/vpinball master (60138bc76, e1e5aeae, 095a1844, 8e216d8c, 3c0fa80d, f75db2f4) into this fork.
+// Upstream f75db2f4 (after 10.9.0 RC5) adds the position-only plunger release fix (eb2c5eb7), BGFX sampler resource reuse and
+// mouse cursor persistence across player sessions; it merges cleanly and must keep the fork title, tray icon and shared windows.
 //
 // Upstream 60138bc76 changed WinEditor::ApplyWindowTitle() to redraw only the non-client caption, while this
 // fork builds the editor title from the table file name and the fork version. The merge has to keep both.
@@ -1724,5 +1726,65 @@ TEST_CASE("Upstream merge 3c0fa80d: other upstream changes and fork UI tweaks")
          CHECK(text.find("\n<<<<<<< ") == std::string::npos);
          CHECK(text.find("\n>>>>>>> ") == std::string::npos);
       }
+   }
+}
+
+namespace
+{
+// Mirror of PlungerSensor::GetHitVelocity's fire-situation gate after upstream eb2c5eb7: a release is only
+// considered when the position dropped 0.1 p.u. below the apex AND lost at least half of the measured pull.
+bool IsPlungerReleaseModel(float rawPosition, float releaseApexPu) { return !(rawPosition > releaseApexPu - 0.1f || rawPosition > 0.5f * releaseApexPu); }
+}
+
+TEST_CASE("Upstream merge f75db2f4: position-only plunger release fix, cursor persistence, fork features kept")
+{
+   SUBCASE("Plunger release needs half of the pull lost (eb2c5eb7), fork plunger code untouched")
+   {
+      const std::string plunger = ReadRepoFile("src/input/PlungerHandler.cpp");
+      CHECK(plunger.find("if (GetRawPosition() > releaseApexPu - 0.1f || GetRawPosition() > 0.5f * releaseApexPu)") != std::string::npos);
+      CHECK(CountOccurrences(plunger, "releaseApexPu - 0.1f") == 1);
+      // Slow hand-guided return of a potentiometer plunger: 0.9 -> 0.75 crosses 0.1 p.u. but is not a release anymore
+      CHECK_FALSE(IsPlungerReleaseModel(0.75f, 0.9f));
+      CHECK_FALSE(IsPlungerReleaseModel(0.46f, 0.9f));
+      // Free release from a full pull still fires
+      CHECK(IsPlungerReleaseModel(0.2f, 0.9f));
+      CHECK(IsPlungerReleaseModel(0.44f, 0.9f));
+      // Small pulls: the 0.1 p.u. threshold still applies
+      CHECK_FALSE(IsPlungerReleaseModel(0.05f, 0.12f));
+      CHECK(IsPlungerReleaseModel(0.01f, 0.12f));
+      const std::string tests = ReadRepoFile("make/CMakeLists_test.txt");
+      CHECK(tests.find("tests/input/test-plunger-sensor.cpp") != std::string::npos);
+      CHECK(ReadRepoFile("make/vpx-test.vcxproj").find("tests/input/test-plunger-sensor.cpp") != std::string::npos);
+   }
+
+   SUBCASE("Mouse cursor state persists across player sessions (f75db2f4) with the fork teardown kept")
+   {
+      const std::string player = ReadRepoFile("src/core/player.cpp");
+      CHECK(player.find("bool persistedPlayerCursorVisible = false;") != std::string::npos);
+      CHECK(player.find("persistedPlayerCursorVisible = SDL_CursorVisible();") != std::string::npos);
+      CHECK(player.find("m_trayIcon.Destroy();") != std::string::npos);
+      CHECK(player.find("void UpdatePlayerWindowTitle(Player *player, const bool force = false)") != std::string::npos);
+      const std::string editor = ReadRepoFile("src/ui/win/WinEditor.cpp");
+      CHECK(editor.find("   VPX::Window::ShutdownSharedWindows();\n   SDL_ShowCursor();") != std::string::npos);
+   }
+
+   SUBCASE("Tests never steal focus (0895f515) and BGFX sampler reuse (68e490e7, fe3258b2) merged")
+   {
+      CHECK(ReadRepoFile("tests/vpx-test.cpp").find("PreventFocusStealing();") != std::string::npos);
+      CHECK(ReadRepoFile("src/renderer/Sampler.h").find("<<<<<<<") == std::string::npos);
+   }
+
+   SUBCASE("No conflict markers, fork table browser wiring intact")
+   {
+      for (const char* file : { "src/core/player.cpp", "src/input/PlungerHandler.cpp", "src/renderer/Sampler.cpp", "src/renderer/Sampler.h", "src/renderer/RenderDevice.h",
+              "src/ui/win/WinEditor.cpp", "tests/vpx-test.cpp", "tests/render/test-window.cpp", "make/CMakeLists_test.txt", "make/vpx-test.vcxproj", "make/vpx-test.vcxproj.filters" })
+      {
+         INFO(file);
+         const std::string text = ReadRepoFile(file);
+         CHECK(text.find("<<<<<<< ") == std::string::npos);
+         CHECK(text.find(">>>>>>> ") == std::string::npos);
+      }
+      CHECK(ReadRepoFile("make/CMakeLists_test.txt").find("tests/core/test-tableimport.cpp") != std::string::npos);
+      CHECK(ReadRepoFile("make/vpx-test.vcxproj").find("tests/core/test-vpscatalog.cpp") != std::string::npos);
    }
 }
