@@ -8,6 +8,7 @@
 
 #include "core/Settings.h"
 #include "plugins/VPXPlugin.h"
+#include "utils/OutputPlacement.h"
 
 class RenderTarget;
 
@@ -173,6 +174,10 @@ public:
    static vector<VideoMode> GetDisplayModes(const DisplayConfig& display);
    static DisplayConfig GetDisplayConfig(const string& displayName);
    static SDL_Rect GetVirtualDesktopBounds();
+   // Displays for the cabinet aware output placement (same order as GetDisplays)
+   static vector<OutputPlacement::Display> ToPlacementDisplays(const vector<DisplayConfig>& displays);
+   // Id of the display hosting the window (empty if unknown)
+   static string GetDisplayIdOf(const Window* wnd);
 
 private:
    struct Configuration
@@ -256,7 +261,9 @@ public:
       OM_CAPTURE, // Output is an offscreen render target (media capture only, never persisted)
    };
    OutputMode GetMode() const;
-   void SetMode(const Settings& settings, OutputMode mode, bool allowOversizedWindow = false, bool forceWindowed = false, bool reapplyWindowLayout = false);
+   // overrideDisplay: place the window on this display instead of the configured one (startup safety net, see Player::SetupAncillaryOutputs)
+   void SetMode(const Settings& settings, OutputMode mode, bool allowOversizedWindow = false, bool forceWindowed = false, bool reapplyWindowLayout = false,
+      const string& overrideDisplay = string());
 
    Window* GetWindow() const;
    EmbeddedWindow* GetEmbeddedWindow() const;

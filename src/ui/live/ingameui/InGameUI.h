@@ -84,6 +84,8 @@ public:
    void OnUISaveChanges();
    void OnUISaveShortcut();
    void OnUINavigateBack();
+   // Gives a navigation input to the active page placement mode first (see InGameUIPage::OnPlacementKey)
+   bool RoutePlacementKey(VPX::OutputPlacement::Key key);
 
    enum class ModifierNavAction
    {

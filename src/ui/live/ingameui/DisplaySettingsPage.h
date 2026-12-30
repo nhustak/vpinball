@@ -9,6 +9,7 @@
 #include "InGameUIPage.h"
 
 #include "plugins/VPXPlugin.h"
+#include "utils/OutputPlacement.h"
 
 namespace VPX::InGameUI
 {
@@ -53,7 +54,30 @@ public:
    void ResetToStoredValues() override;
    void ResetToDefaults() override;
 
+   // Visual placement mode of the ancillary outputs (keyboard and cabinet buttons, see OutputPlacement.h)
+   bool OnPlacementKey(VPX::OutputPlacement::Key key, bool shift) override;
+   void SelectNextItem() override;
+   void SelectPrevItem() override;
+   void AdjustItem(float direction, bool isInitialPress) override;
+
 private:
+   void BuildPlacementSection();
+   VPX::OutputPlacement::Output GetPlacementOutput() const;
+   vector<VPX::OutputPlacement::Display> GetPlacementDisplays() const;
+   VPX::OutputPlacement::Roles GetRoles() const;
+   float GetContentAspect() const;
+   VPX::OutputPlacement::Target GetCurrentTarget();
+   void GetTargetBounds(const VPX::OutputPlacement::Target& target, int& w, int& h) const;
+   void ApplyTarget(const VPX::OutputPlacement::Target& target, bool persist);
+   void SnapToPreset(VPX::OutputPlacement::Preset preset);
+   void BeginPlacement();
+   void EndPlacement(bool save);
+   string GetPlacementScreenName() const;
+   VPX::OutputPlacement::PlacementEdit m_placement;
+   VPX::OutputPlacement::Preset m_lastPreset = VPX::OutputPlacement::Preset::Off;
+   int m_placementOriginalFullScreen = 0;
+   int m_placementOriginalMode = 0;
+
    void ResetARLock();
    bool IsSeenRotated();   // Embedded output on a quarter turned playfield: width and height are swapped as seen by the player
    int2 GetLockedAspect(); // Locked aspect ratio in output pixels (the lock is chosen as seen by the player)

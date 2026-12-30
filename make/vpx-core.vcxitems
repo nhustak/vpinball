@@ -1250,6 +1250,9 @@
     <ClCompile Include="$(SolutionDir)/../../src/utils/InputLayers.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../src/utils/OutputPlacement.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="$(SolutionDir)/../../src/utils/AutoInstallPolicy.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
@@ -2564,6 +2567,7 @@
     <ClInclude Include="$(SolutionDir)/../../src/utils/FrontendButtonActions.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/TableBrowserNav.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/InputLayers.h" />
+    <ClInclude Include="$(SolutionDir)/../../src/utils/OutputPlacement.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/AutoInstallPolicy.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/TableBrowserLayout.h" />
     <ClInclude Include="$(SolutionDir)/../../third-party/include/libarchive/archive.h" />
