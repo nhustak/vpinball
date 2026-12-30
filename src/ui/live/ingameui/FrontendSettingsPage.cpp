@@ -98,6 +98,17 @@ void FrontendSettingsPage::BuildPage()
    m_builtThemeFolders = g_settingsService.GetActiveSettings().GetFrontend_ThemeFolders();
    RefreshThemes();
 
+   AddItem(std::make_unique<InGameUIItem>(InGameUIItem::LabelType::Header, "Home screen"s));
+   // Applied live: the frontend reads the style every frame, no restart needed
+   AddItem(std::make_unique<InGameUIItem>( //
+      Settings::m_propFrontend_HomeStyle, //
+      []() { return g_settingsService.GetActiveSettings().GetFrontend_HomeStyle(); }, //
+      [](int, int v) { g_settingsService.GetActiveSettings().SetFrontend_HomeStyle(v, false); }));
+   AddItem(std::make_unique<InGameUIItem>( //
+      Settings::m_propFrontend_NewDownloadsDays, "%d days"s, //
+      []() { return g_settingsService.GetActiveSettings().GetFrontend_NewDownloadsDays(); }, //
+      [](int, int v) { g_settingsService.GetActiveSettings().SetFrontend_NewDownloadsDays(v, false); }));
+
    AddItem(std::make_unique<InGameUIItem>(InGameUIItem::LabelType::Header, "Display"s));
    {
       vector<string> displayValues { ""s, "ScoreView"s, "Backglass"s };

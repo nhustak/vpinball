@@ -69,6 +69,8 @@ private:
    void RenderDetails(const Vps::Game& game, float dpi);
    void RenderScreenshots(const Vps::Game& game, size_t tableIndex, float dpi);
    void RenderChecklist(const Vps::Game& game, size_t tableIndex);
+   // Where the installed table came from (provenance sidecar, else a VPS match) and whether VPS lists a newer version
+   void RenderSource(const Vps::Game& game);
    void RenderLetterPicker(float dpi);
    void RenderPreview(float dpi);
    void RenderConfirm(float dpi);

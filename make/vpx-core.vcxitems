@@ -1032,6 +1032,7 @@
     <ClCompile Include="$(SolutionDir)/../../src/ui/live/frontend/FrontendMedia.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/ui/live/frontend/FrontendJukeboxOrder.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/ui/live/frontend/FrontendNavView.cpp" />
+    <ClCompile Include="$(SolutionDir)/../../src/ui/live/frontend/FrontendCollections.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/ui/live/frontend/FrontendUI.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/ui/live/frontend/FrontendTheme.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/ui/live/ingameui/InGameUI.cpp" />
@@ -1245,6 +1246,18 @@
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="$(SolutionDir)/../../src/utils/TableBrowserNav.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../src/utils/CollectionsModel.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../src/utils/CollectionsNav.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../src/utils/TableOrganizer.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../src/utils/TableProvenance.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="$(SolutionDir)/../../src/utils/InputLayers.cpp">
@@ -2575,6 +2588,10 @@
     <ClInclude Include="$(SolutionDir)/../../src/utils/SevenZipTool.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/FrontendButtonActions.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/TableBrowserNav.h" />
+    <ClInclude Include="$(SolutionDir)/../../src/utils/CollectionsModel.h" />
+    <ClInclude Include="$(SolutionDir)/../../src/utils/CollectionsNav.h" />
+    <ClInclude Include="$(SolutionDir)/../../src/utils/TableOrganizer.h" />
+    <ClInclude Include="$(SolutionDir)/../../src/utils/TableProvenance.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/InputLayers.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/OutputPlacement.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/AutoInstallPolicy.h" />

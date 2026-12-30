@@ -292,6 +292,9 @@ PropBool(Frontend, JukeboxHideOverlays, "Hide Overlays In Jukebox Mode"s, "Hide 
 PropBool(Frontend, TableAudio, "Table Audio"s, "Play the (Audio) media of the selected table while browsing"s, true);
 PropInt(Frontend, TableAudioVolume, "Table Audio Volume"s, "Volume of the table audio medias, relative to the backglass volume"s, 0, 100, 100);
 PropBool(Frontend, LaunchAudio, "Launch Audio"s, "Play the (AudioLaunch) media of a table when it is launched"s, true);
+PropEnum(Frontend, HomeStyle, "Home Screen Style"s, "Frontend home screen: the classic table wheel, or Collections (favorites, recently / most played, new downloads, your table folders as groups, by manufacturer / decade / era) with table and group management"s, int, 0, "Wheel (classic)"s, "Collections"s);
+PropInt(Frontend, NewDownloadsDays, "New Downloads Window"s, "Days a table imported by the Table Browser stays in the New Downloads collection"s, 1, 365, 14);
+PropBool(Frontend, CollectionsListView, "Collections List View"s, "Show the tables of the Collections home as a list instead of a grid"s, false);
 PropEnum(Frontend, NavFilter, "Table Filter"s, "Filter applied to the tables displayed in the frontend"s, int, 0, "No filter"s, "Favorites only"s, "By tag"s, "By manufacturer"s, "By year"s);
 PropString(Frontend, NavFilterValue, "Table Filter Value"s, "Value of the frontend table filter (tag, manufacturer or decade start year depending on the filter type)"s, ""s);
 PropEnum(Frontend, NavSort, "Table Sort"s, "Sort key of the tables displayed in the frontend"s, int, 0, "Title"s, "Year"s, "Manufacturer"s, "Last played"s, "Play count"s);

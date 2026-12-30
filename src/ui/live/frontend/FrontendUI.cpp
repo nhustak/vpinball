@@ -293,7 +293,7 @@ struct CatalogScanAborted
 {
 };
 
-static vector<std::filesystem::path> GetTableFolderRoots()
+vector<std::filesystem::path> GetTableFolderRoots()
 {
    vector<std::filesystem::path> roots;
 #ifdef __EMSCRIPTEN__
@@ -897,6 +897,9 @@ bool FrontendUI::OnNavigateBack()
    if (m_tableLoad)
       return true;
 
+   if (IsCollectionsHome())
+      return OnCollectionsBack();
+
    return false;
 }
 
@@ -995,6 +998,7 @@ void FrontendUI::HandleInput()
       m_wheelNavDir = m_wheelNavSince = 0;
       m_wheelNavResync = true;
       m_buttonDispatcher.Block(); // Held buttons must be released (and pending launches are cancelled)
+      BlockCollectionsInput();
       m_bothFlippersWasPressed = true; // Require releasing the chord after closing the menu/modal
       return;
    }
@@ -1031,10 +1035,19 @@ void FrontendUI::HandleInput()
       m_wheelNavResync = true;
       EnsureSelectedDetails();
       m_buttonDispatcher.Block();
+      BlockCollectionsInput();
       m_liveUI.OpenInGameUI();
       return;
    }
    m_bothFlippersWasPressed = bothFlippersPressed;
+
+   // Collections home: its own navigation, management and launch rules (same input gate and chord as the wheel)
+   if (IsCollectionsHome())
+   {
+      m_buttonDispatcher.Block();
+      HandleCollectionsInput(leftFlipperHeld, rightFlipperHeld, [&fallbackKeyDown](ImGuiKey k, int sc) { return fallbackKeyDown(k, static_cast<SDL_Scancode>(sc)); });
+      return;
+   }
 
    // Navigation: keyboard arrows, Tab/Shift+Tab, cabinet flippers and UI nav actions. A press steps the
    // selection one entry; held past a short delay the wheel scrolls continuously, its speed
@@ -1284,6 +1297,10 @@ bool FrontendUI::SelectPathInView(const std::filesystem::path &tablePath)
 
 const TableCatalog::Entry *FrontendUI::GetSelected()
 {
+   // The Collections home drives the table pages (actions, info, media) with its focused table
+   if (IsCollectionsHome())
+      if (const TableCatalog::Entry *const focused = CollectionsFocusedEntry())
+         return focused;
    if (!HasSelection())
       return nullptr;
    return ViewEntry(m_selected);
@@ -1291,6 +1308,15 @@ const TableCatalog::Entry *FrontendUI::GetSelected()
 
 void FrontendUI::EnsureSelectedDetails()
 {
+   if (IsCollectionsHome())
+      if (const TableCatalog::Entry *const focused = CollectionsFocusedEntry())
+      {
+         // Loads in place (no reposition) so the collections' catalog indices stay valid
+         const auto &entries = m_catalog.GetEntries();
+         m_catalog.EnsureEntryDetails(static_cast<size_t>(focused - entries.data()), false);
+         m_navViewDirty = true;
+         return;
+      }
    if (HasSelection())
    {
       const int oldIndex = m_viewOrder[m_selected];
@@ -1896,7 +1922,14 @@ void FrontendUI::Update()
       m_vrMonitorLease = VPX::XR::HMDMonitor::Get().AcquireLease();
 
    UpdateNavView();
-   UpdateJukebox();
+   if (IsCollectionsHome())
+   {
+      if (m_jukeboxActive)
+         ExitJukebox();
+      UpdateCollectionsHome();
+   }
+   else
+      UpdateJukebox();
    UpdateScreenSaver();
    HandleInput();
    UpdateTableAudio();
@@ -1913,9 +1946,12 @@ void FrontendUI::Update()
 
    const TableCatalog::Entry *const selected = GetSelected();
 
-   DrawThemedLayout(selected, playfieldOutput);
+   if (IsCollectionsHome())
+      DrawCollectionsHome();
+   else
+      DrawThemedLayout(selected, playfieldOutput);
 
-   if (!IsCatalogScanning() && CountCatalogEntries() == 0)
+   if (!IsCollectionsHome() && !IsCatalogScanning() && CountCatalogEntries() == 0)
    {
       const char *const title = "No table to display";
       const char *const message = "Define the table folder in Settings > Frontend Settings > Table Folders.";
