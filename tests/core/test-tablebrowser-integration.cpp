@@ -188,7 +188,7 @@ TEST_CASE("Table browser: Get it, screenshots and the missing warning are wired"
    const std::string service = ReadRepo("src/utils/TableBrowserService.cpp");
    CHECK(service.find("c.import.pupVideosFolder = PupVideosFolderFromSettings();") != std::string::npos);
    CHECK(service.find("TableKit::ApplyImport(kit.list, piece, &m_importedIds);") != std::string::npos);
-   CHECK(service.find("TableImport::ImportDownload(path, config.import, picks, NowMs())") != std::string::npos);
+   CHECK(service.find("TableImport::ImportDownload(path, settings, picks, NowMs())") != std::string::npos);
    for (const char* plugin : { "\"PinMAME\", \"PinMAMEPath\"", "\"AltSound\", \"Folder\"", "\"Serum\", \"SerumPath\"", "\"PUP\", \"PUPFolder\"" })
    {
       INFO(plugin);
@@ -234,7 +234,7 @@ TEST_CASE("Upstream f860b25b merge keeps the fork changes and brings the upstrea
 TEST_CASE("Fork changelog: every release has a section, upstream merges are one-liners")
 {
    const std::string changelog = ReadRepo("CHANGELOG.md");
-   for (int n = 1; n <= 26; n++)
+   for (int n = 1; n <= 28; n++)
    {
       const std::string tag = "v10.9.0-nh." + std::to_string(n);
       INFO(tag);
@@ -244,6 +244,8 @@ TEST_CASE("Fork changelog: every release has a section, upstream merges are one-
          CHECK_FALSE(ChangelogSection(changelog, tag).empty());
    }
    // Newest first
+   CHECK(changelog.find("## [v10.9.0-nh.28]") < changelog.find("## [v10.9.0-nh.27]"));
+   CHECK(changelog.find("## [v10.9.0-nh.27]") < changelog.find("## [v10.9.0-nh.26]"));
    CHECK(changelog.find("## [v10.9.0-nh.26]") < changelog.find("## [v10.9.0-nh.25]"));
    CHECK(changelog.find("## [v10.9.0-nh.25]") < changelog.find("## [v10.9.0-nh.24]"));
    CHECK(changelog.find("## [v10.9.0-nh.24]") < changelog.find("## [v10.9.0-nh.23]"));
@@ -291,6 +293,15 @@ TEST_CASE("Fork changelog: every release has a section, upstream merges are one-
    CHECK(nh26.find("portrait") != std::string::npos);
    CHECK(nh26.find("opaque") != std::string::npos);
    CHECK(ChangelogSection(changelog, "v10.9.0-nh.25").find("upstream vpinball") == std::string::npos);
+   const std::string nh28 = ChangelogSection(changelog, "v10.9.0-nh.28");
+   CHECK(nh28.find("upstream vpinball") == std::string::npos); // Upstream had not moved: no merge line
+   CHECK(nh28.find("Wait") != std::string::npos);
+   CHECK(nh28.find("Quit after this file") != std::string::npos);
+   CHECK(nh28.find("Force quit") != std::string::npos);
+   CHECK(nh28.find("downloads.json") != std::string::npos);
+   CHECK(nh28.find(".crdownload") != std::string::npos);
+   CHECK(nh28.find("Downloads (n)") != std::string::npos);
+   CHECK(nh28.find("2 minutes") != std::string::npos);
    CHECK(ChangelogSection(changelog, "v10.9.0-nh.99").empty());
 
    // No upstream commit clutter: no merge commit subjects, no "Merge pull request", no upstream PR lists
@@ -502,7 +513,7 @@ TEST_CASE("Table browser view and input routing are wired (nh.24)")
    // Every control is registered in the focus order (nothing mouse-only)
    for (const char* kind : { "Kind::Search", "Kind::VpxOnly", "Kind::HideInstalled", "Kind::Refresh", "Kind::Settings", "Kind::CloseButton", "Kind::GetSevenZip",
            "Kind::DismissSevenZip", "Kind::GameList", "Kind::OpenOnVps", "Kind::Screenshot", "Kind::GetIt", "Kind::GetItExtras", "Kind::StopTracking",
-           "Kind::ChecklistOpen", "Kind::VersionGetIt", "Kind::VersionCheck", "Kind::VersionPage", "Kind::Backglass", "Kind::Rom" })
+           "Kind::ChecklistOpen", "Kind::VersionGetIt", "Kind::VersionCheck", "Kind::VersionPage", "Kind::Backglass", "Kind::Rom", "Kind::DownloadsOnly" })
    {
       INFO(kind);
       CHECK((view.find(std::string("Control(") + kind) != std::string::npos || view.find(std::string("Element { ") + kind) != std::string::npos));
@@ -549,7 +560,7 @@ TEST_CASE("Table browser: no bleed-through (nh.26): toasts, opaque clipped panes
    const std::string live = ReadRepo("src/ui/live/LiveUI.cpp");
    CHECK(live.find("m_notificationOverlay.Update(!IsTableBrowserOpen(), m_overlayFont);") != std::string::npos);
    CHECK(live.find("VPX::TableBrowserLayout::PlanKitToasts(browserOpen, s_browserWasOpen,") != std::string::npos);
-   CHECK(live.find("if (kit.complete || !kitPlan.show)") != std::string::npos);
+   CHECK(live.find("if (kit.complete || !kitPlan.show || !service.ShowKitToast(kit.list.gameId))") != std::string::npos);
    const std::string overlay = ReadRepo("src/ui/live/NotificationOverlay.cpp");
    CHECK(overlay.find("VPX::TableBrowserLayout::HeldDisappearTick(n.disappearTick, m_lastUpdateTick, tick, false)") != std::string::npos);
    CHECK(overlay.find("if (lengthMs <= 0)") != std::string::npos); // A removed toast is never held and shown later
@@ -594,8 +605,80 @@ TEST_CASE("Table browser: no bleed-through (nh.26): toasts, opaque clipped panes
    CHECK(ReadRepo("make/vpx-core.vcxitems.filters").find("src/utils/TableBrowserLayout.cpp") != std::string::npos);
    const std::string cmake = ReadRepo("make/CMakeLists_sources.txt");
    CHECK(cmake.find("   src/utils/TableBrowserLayout.cpp\n   src/utils/TableBrowserLayout.h\n") != std::string::npos);
-   CHECK(cmake.find("   src/utils/AutoInstallPolicy.cpp\n   src/utils/TableBrowserLayout.cpp\n   third-party") != std::string::npos);
+   CHECK(cmake.find("   src/utils/AutoInstallPolicy.cpp\n   src/utils/TableBrowserLayout.cpp\n") != std::string::npos);
    CHECK(ReadRepo("make/vpx-test.vcxproj").find("tests/core/test-tablebrowserlayout.cpp\">\n        <PrecompiledHeader>NotUsing</PrecompiledHeader>") != std::string::npos);
    CHECK(ReadRepo("make/vpx-test.vcxproj.filters").find("tests/core/test-tablebrowserlayout.cpp") != std::string::npos);
    CHECK(ReadRepo("make/CMakeLists_test.txt").find("tests/core/test-tablebrowserlayout.cpp") != std::string::npos);
+}
+
+TEST_CASE("Downloads: background tracking, restart resume, quit guard and atomic installs are wired (nh.28)")
+{
+   // Background: the watcher / imports live in the service thread, not in the browser page
+   const std::string service = ReadRepo("src/utils/TableBrowserService.cpp");
+   CHECK(service.find("m_watchThread = std::thread([this]() { WatchWorker(); });") != std::string::npos);
+   CHECK(service.find("LoadTrackingAndResume(config);") != std::string::npos);
+   CHECK(service.find("TableImport::ImportTransaction::Recover(JournalFolderFromSettings())") != std::string::npos);
+   CHECK(service.find("DownloadTracking::PlanResume(state, files)") != std::string::npos);
+   CHECK(service.find("DownloadTracking::PruneExpired(state, NowMs())") != std::string::npos);
+   CHECK(service.find("bad += \".corrupt\";") != std::string::npos); // Corrupt state kept aside
+   CHECK(service.find("settings.control = &m_importControl;") != std::string::npos);
+   CHECK(service.find("settings.journalFolder = JournalFolderFromSettings();") != std::string::npos);
+   CHECK(service.find("DownloadTracking::AddPendingImport(m_tracking, { name, result.gameId, NowMs() });") != std::string::npos);
+   CHECK(service.find("DownloadTracking::Cancel(m_tracking, gameId);") != std::string::npos); // Stop tracking persists
+   CHECK(service.find("std::filesystem::rename(temp, file, ec);") != std::string::npos);      // State saved atomically
+   // Importer: staged writes renamed at the end, interruptible
+   const std::string importer = ReadRepo("src/utils/TableImporter.cpp");
+   CHECK(importer.find("WriteAtomically") == std::string::npos);
+   CHECK(importer.find("ImportTransaction tx(settings.journalFolder, fileName);") != std::string::npos);
+   CHECK(importer.find("if (interrupted()) // Quit: stop between files") != std::string::npos);
+   CHECK(importer.find("if (!commit())") != std::string::npos);
+
+   // Toast: limited window, small non-interactive status, menu entries
+   const std::string live = ReadRepo("src/ui/live/LiveUI.cpp");
+   CHECK(live.find("RenderDownloadsStatus();") != std::string::npos);
+   CHECK(live.find("ImGuiWindowFlags_NoInputs") != std::string::npos);
+   CHECK(live.find("UpdateQuitGuard(); // Last") != std::string::npos);
+   CHECK(live.find("m_player->SetCloseStateUnguarded(Player::CloseState::CS_CLOSE_APP); // The installer runs") != std::string::npos);
+   for (const char* page : { "src/ui/live/ingameui/HomePage.cpp", "src/ui/live/ingameui/FrontendHomePage.cpp" })
+   {
+      INFO(page);
+      const std::string src = ReadRepo(page);
+      CHECK(src.find("GetDownloadsLabel()") != std::string::npos);
+      CHECK(src.find("m_player->m_liveUI->OpenTableBrowser(true);") != std::string::npos);
+   }
+   const std::string view = ReadRepo("src/ui/live/TableBrowserView.cpp");
+   CHECK(view.find("Control(Kind::DownloadsOnly, 0, true,") != std::string::npos);
+   CHECK(view.find("void TableBrowserView::Open(const std::string& returnPage, bool downloadsView)") != std::string::npos);
+
+   // Quit guard: every app quit goes through it, the dialog owns input (keyboard + cabinet)
+   const std::string player = ReadRepo("src/core/player.cpp");
+   CHECK(player.find("if (quitsApp && m_liveUI != nullptr && m_liveUI->GuardQuit(static_cast<int>(state)))") != std::string::npos);
+   CHECK(player.find("void Player::SetCloseStateUnguarded(const CloseState state)") != std::string::npos);
+   CHECK(player.find("|| (state == CS_STOP_PLAY && m_tableStack.empty() && m_frontendReturnTable == nullptr);") != std::string::npos);
+   CHECK(ReadRepo("src/core/main.cpp").find("g_pplayer->SetCloseStateUnguarded(Player::CloseState::CS_CLOSE_APP); // OS request") != std::string::npos);
+   const std::string input = ReadRepo("src/input/InputManager.cpp");
+   CHECK(input.find("s.quitGuardOpen = ui.IsQuitGuardOpen();") != std::string::npos);
+   CHECK(input.find("m_player->m_liveUI->OnQuitGuardInput(VPX::InputLayers::MapPromptInput(ToLayerAction(id)));") != std::string::npos);
+   CHECK(input.find("top == Layer::QuitGuard || owner == Layer::QuitGuard") != std::string::npos);
+
+   // New pure modules: no precompiled header, in every project, with their tests
+   const std::string items = ReadRepo("make/vpx-core.vcxitems");
+   const std::string filters = ReadRepo("make/vpx-core.vcxitems.filters");
+   const std::string cmake = ReadRepo("make/CMakeLists_sources.txt");
+   for (const char* file : { "DownloadTracking", "ExitGuard", "ImportTransaction" })
+   {
+      INFO(file);
+      CHECK(items.find(std::string("src/utils/") + file + ".cpp\">\n      <PrecompiledHeader>NotUsing</PrecompiledHeader>") != std::string::npos);
+      CHECK(items.find(std::string("src/utils/") + file + ".h\" />") != std::string::npos);
+      CHECK(filters.find(std::string("src/utils/") + file + ".cpp") != std::string::npos);
+      CHECK(cmake.find(std::string("   src/utils/") + file + ".cpp\n   src/utils/" + file + ".h\n") != std::string::npos);
+   }
+   CHECK(cmake.find("   src/utils/TableBrowserLayout.cpp\n   src/utils/DownloadTracking.cpp\n   src/utils/ExitGuard.cpp\n   src/utils/ImportTransaction.cpp\n") != std::string::npos);
+   for (const char* test : { "test-downloadtracking.cpp", "test-exitguard.cpp", "test-importtransaction.cpp" })
+   {
+      INFO(test);
+      CHECK(ReadRepo("make/vpx-test.vcxproj").find(std::string("tests/core/") + test + "\">\n        <PrecompiledHeader>NotUsing</PrecompiledHeader>") != std::string::npos);
+      CHECK(ReadRepo("make/vpx-test.vcxproj.filters").find(std::string("tests/core/") + test) != std::string::npos);
+      CHECK(ReadRepo("make/CMakeLists_test.txt").find(std::string("tests/core/") + test) != std::string::npos);
+   }
 }

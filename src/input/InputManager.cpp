@@ -1706,6 +1706,7 @@ VPX::InputLayers::State InputManager::GetInputLayerState() const
       return s;
    const LiveUI& ui = *m_player->m_liveUI;
    s.updateInstallBlocking = ui.IsUpdateInstallBlockingInput();
+   s.quitGuardOpen = ui.IsQuitGuardOpen();
    s.tableBrowserOpen = ui.IsTableBrowserOpen();
    s.updatePromptOpen = ui.IsUpdatePromptOpen() && !s.updateInstallBlocking;
    s.inGameUIOpen = ui.IsInGameUIOpened() || ui.IsInGameUISessionActive();
@@ -1886,7 +1887,7 @@ bool InputManager::OnInputActionStateChanged(InputAction* action)
       const bool isPressed = action->IsPressed();
       const Layer owner = m_pressOwnership.OwnerOf(id);
       const Layer target = isPressed ? m_pressOwnership.OnPress(id, top) : m_pressOwnership.OnRelease(id, top);
-      const bool captured = top == Layer::TableBrowser || owner == Layer::TableBrowser
+      const bool captured = top == Layer::QuitGuard || owner == Layer::QuitGuard || top == Layer::TableBrowser || owner == Layer::TableBrowser
          || (top == Layer::UpdatePrompt && ToLayerAction(id) != VPX::InputLayers::Action::OpenTableBrowser && ToLayerAction(id) != VPX::InputLayers::Action::Menu)
          || (!isPressed && owner == Layer::UpdatePrompt);
       if (captured)
@@ -1894,7 +1895,9 @@ bool InputManager::OnInputActionStateChanged(InputAction* action)
          if (isPressed && id < m_pressFromKeyboard.size())
             m_pressFromKeyboard[id] = IsPressedOnlyByKeyboard(*action);
          const bool fromKeyboard = id < m_pressFromKeyboard.size() && m_pressFromKeyboard[id];
-         if (target == Layer::TableBrowser)
+         if (target == Layer::QuitGuard && isPressed)
+            m_player->m_liveUI->OnQuitGuardInput(VPX::InputLayers::MapPromptInput(ToLayerAction(id)));
+         else if (target == Layer::TableBrowser)
             RouteToTableBrowser(id, isPressed, fromKeyboard);
          else if (target == Layer::UpdatePrompt && isPressed)
             m_player->m_liveUI->OnUpdatePromptInput(VPX::InputLayers::MapPromptInput(ToLayerAction(id)));

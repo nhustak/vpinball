@@ -4,6 +4,16 @@ Changes made in this fork (Visual Pinball X, Windows x64 BGFX builds). Upstream 
 
 The release workflow (`.github/workflows/fork-release.yml`) uses the section of the version being released as its release notes, so add a section here before cutting a release.
 
+## [v10.9.0-nh.28] - 2026-12-30
+### Fixed
+- **Stuck download text.** The "<table> - Missing: ..." toast came back every 10 seconds for as long as a tracked table stayed incomplete, so it could stay on screen forever. It now shows for 2 minutes after tracking starts or makes progress, then clears. A small status in the corner of the frontend (*Downloads (n) - F8*) shows what is still tracked. It takes no input and covers no list.
+- **Quitting during an install.** Exit or Esc from the frontend, closing the window, a Stream Deck Esc or the tray Exit no longer quit VPX in the middle of a table install. A dialog shows *Installing <table>... n%* with **Wait** (the default: VPX quits by itself when the install is done), **Quit after this file** and **Force quit**. Exit or Esc in the dialog cancels the quit. It works with the keyboard (arrows, Tab, Enter, Esc), the cabinet buttons (flippers and MagnaSaves choose, Start and Launch Ball confirm, Exit cancels) and the mouse. Downloads that are only being watched never block a quit; they are saved for the next start.
+- **Atomic installs.** Every file of an install is first written under a temporary name next to its final place (same folder, same drive), then all of them are renamed into place at the end, tables (.vpx) last. A journal records each install. If VPX quits or crashes mid-install, the next start either finishes the install (when all files were complete) or removes the temporary files and installs the download again. An interrupted install never leaves a half-copied table that looks installed.
+
+### Added
+- **Download tracking survives a restart.** Tracked tables (VPS ids, ROM names, missing pieces, the pages opened, start time) and interrupted installs are saved to downloads.json in the VPS cache folder. On startup VPX resumes tracking, imports the downloads that finished while it was closed (files in the Downloads folder newer than the tracking start), treats .crdownload / .part files as still downloading, and shows a one-line summary. Tracking expires after 3 days without progress. A corrupt state file is set aside (downloads.json.corrupt) and VPX starts empty.
+- **Downloads (n)** entry in the menus (Options & Settings and the frontend menu) and a *Downloads (n)* filter in the Table Browser that lists the tracked tables; *Stop tracking* cancels one, including across restarts.
+
 ## [v10.9.0-nh.27] - 2026-12-30
 ### Fixed
 - **Backglass covering the playfield.** A backglass (or DMD / topper) window set to fullscreen on the playfield screen, sized like it, or pointing at a disconnected screen (which falls back to the playfield screen) hid the game and the menu drawn over it. Esc then moved through menus you could not see and showed a black screen until enough presses quit VPX. At startup such a placement now moves to the output's own cabinet screen, or the output is turned off with a one-line message when the cabinet has no screen for it. It is never placed over the playfield.

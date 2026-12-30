@@ -9,6 +9,7 @@
 #include "plugins/MsgPluginManager.h"
 #include "renderer/Renderer.h"
 #include "ui/live/LiveUI.h"
+#include "utils/TableBrowserService.h"
 #include "ui/live/ingameui/InGameUI.h"
 #include "ui/live/ingameui/PluginSettingsPage.h"
 
@@ -27,6 +28,11 @@ void HomePage::BuildPage()
 
    // First item, above the table options: the Table Browser is also bound to the Open Table Browser input action (F8 by default)
    AddItem(std::make_unique<InGameUIItem>("Table Browser (VPS)"s, "Find and download tables from the Virtual Pinball Spreadsheet catalog, with automatic import of the downloads (F8). Opens full screen; Esc / Exit returns here"s, [this]() { m_player->m_liveUI->OpenTableBrowser(); }));
+
+   // "Downloads (n)": tracked tables still waiting for downloads / an install running; reopens the Downloads list
+   if (const string downloads = VPX::TableBrowserService::GetInstance().GetDownloadsLabel(); !downloads.empty())
+      AddItem(std::make_unique<InGameUIItem>(downloads, "Tables tracked for their downloads (kept across restarts). Opens the Table Browser on the Downloads list; Stop tracking cancels one"s,
+         [this]() { m_player->m_liveUI->OpenTableBrowser(true); }));
 
    ////////////////////////////////////////////////////////////////////////////////////////////////
    AddItem(std::make_unique<InGameUIItem>(InGameUIItem::LabelType::Header, "Table options"s));

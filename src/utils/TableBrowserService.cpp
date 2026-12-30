@@ -2,6 +2,8 @@
 
 #include "core/stdafx.h"
 #include "TableBrowserService.h"
+#include "ExitGuard.h"
+#include "ImportTransaction.h"
 
 #include "core/SettingsService.h"
 #include "core/VPApp.h"
@@ -234,6 +236,7 @@ namespace
       case TableImport::ImportStatus::Ignored: return "ignored";
       case TableImport::ImportStatus::Unsupported: return "unsupported";
       case TableImport::ImportStatus::Failed: return "failed";
+      case TableImport::ImportStatus::Interrupted: return "interrupted";
       }
       return "";
    }
@@ -669,6 +672,13 @@ void TableBrowserService::WatchWorker()
       }
       if (!config.enabled || folder.empty())
          continue;
+      bool loaded;
+      {
+         std::lock_guard lock(m_mutex);
+         loaded = m_trackingLoaded;
+      }
+      if (!loaded)
+         LoadTrackingAndResume(config);
 
       std::map<std::string, TableImport::FileStamp> snapshot;
       std::error_code ec;
@@ -689,59 +699,396 @@ void TableBrowserService::WatchWorker()
       if (ec)
          continue; // Folder missing / offline: try again later
 
+      // Downloads finished while VPX was closed / interrupted imports first, then the new ones
+      for (;;)
+      {
+         std::string name;
+         {
+            std::lock_guard lock(m_mutex);
+            if (m_resumeQueue.empty() || m_quitRequested.load())
+               break;
+            name = m_resumeQueue.front();
+            m_resumeQueue.pop_front();
+         }
+         HandleDownload(folder, name, config);
+      }
       for (const std::string& name : detector.Poll(snapshot))
       {
-         const std::filesystem::path path = folder / PathFromUTF8(name);
-         const auto kind = TableImport::ClassifyDownload(name);
-         const std::vector<TableImport::Pick> picks = GetPicks();
-         // Progress toast for the slow cases (archive extraction / big copies)
-         const bool slowKind = kind == TableImport::DownloadKind::ZipArchive || kind == TableImport::DownloadKind::SevenZipArchive
-            || kind == TableImport::DownloadKind::RarArchive || kind == TableImport::DownloadKind::Table;
-         if (slowKind)
-            PushEvent({ Event::Kind::Importing, "Checking download " + name + "...", name });
-         const TableImport::ImportResult result = TableImport::ImportDownload(path, config.import, picks, NowMs());
+         if (m_quitRequested.load())
          {
-            std::lock_guard lock(m_mutex);
-            if (result.needsSevenZip)
-               m_needsSevenZip = true;
-            else if (!config.import.sevenZipExe.empty() || result.unpackedWithSevenZip)
-               m_needsSevenZip = false;
+            // Quitting: not started now, imported on the next start
+            {
+               std::lock_guard lock(m_mutex);
+               DownloadTracking::AddPendingImport(m_tracking, { name, std::string(), NowMs() });
+            }
+            SaveTracking();
+            continue;
          }
-         PLOGI << "TableBrowser: auto-import of '" << name << "': " << ImportKindLabel(result.status) << (result.message.empty() ? "" : " - ") << result.message;
-         for (const auto& skipped : result.skipped)
-            PLOGD << "TableBrowser:   skipped " << skipped;
-         if (result.rejectedUnsafe > 0)
-            PLOGW << "TableBrowser: " << result.rejectedUnsafe << " unsafe archive entries rejected in '" << name << "'";
-         if ((result.status == TableImport::ImportStatus::Imported || result.status == TableImport::ImportStatus::UpToDate) && !result.gameId.empty())
-         {
-            // Check the Get it items off right away (the disk re-check follows on the main thread)
-            std::lock_guard lock(m_mutex);
-            for (auto& kit : m_kits)
-               if (kit.list.gameId == result.gameId)
-                  for (const auto& piece : result.pieces)
-                     TableKit::ApplyImport(kit.list, piece, &m_importedIds);
-            m_kitsDirty = true;
-            m_status.revision++;
-         }
-         switch (result.status)
-         {
-         case TableImport::ImportStatus::Imported:
-         {
-            PushEvent({ Event::Kind::Imported, result.message + " -> " + PathToUTF8(result.tableFolder), name });
-            std::lock_guard lock(m_mutex);
-            m_libraryChanged = true;
-            break;
-         }
-         case TableImport::ImportStatus::UpToDate: PushEvent({ Event::Kind::Info, result.message, name }); break;
-         case TableImport::ImportStatus::Unsupported: PushEvent({ Event::Kind::Info, result.message, name }); break;
-         case TableImport::ImportStatus::Failed: PushEvent({ Event::Kind::Error, "Import failed: " + result.message, name }); break;
-         case TableImport::ImportStatus::Ignored:
-            if (slowKind)
-               PushEvent({ Event::Kind::Info, "", name }); // Clears the progress toast
-            break;
-         }
+         HandleDownload(folder, name, config);
       }
    }
+}
+
+void TableBrowserService::HandleDownload(const std::filesystem::path& folder, const std::string& name, const WatchConfig& config)
+{
+   const std::filesystem::path path = folder / PathFromUTF8(name);
+   const auto kind = TableImport::ClassifyDownload(name);
+   const std::vector<TableImport::Pick> picks = GetPicks();
+   // Progress toast for the slow cases (archive extraction / big copies)
+   const bool slowKind = kind == TableImport::DownloadKind::ZipArchive || kind == TableImport::DownloadKind::SevenZipArchive
+      || kind == TableImport::DownloadKind::RarArchive || kind == TableImport::DownloadKind::Table;
+   if (slowKind)
+      PushEvent({ Event::Kind::Importing, "Checking download " + name + "...", name });
+   // Interruptible (quit guard), staged / journaled (crash recovery) import
+   TableImport::ImportSettings settings = config.import;
+   settings.journalFolder = JournalFolderFromSettings();
+   settings.control = &m_importControl;
+   {
+      std::lock_guard lock(m_mutex);
+      m_importName = name;
+   }
+   m_importControl.bytesDone = 0;
+   m_importControl.bytesTotal = 0;
+   m_importActive = true;
+   const TableImport::ImportResult result = TableImport::ImportDownload(path, settings, picks, NowMs());
+   m_importActive = false;
+   {
+      std::lock_guard lock(m_mutex);
+      if (result.status == TableImport::ImportStatus::Interrupted)
+         DownloadTracking::AddPendingImport(m_tracking, { name, result.gameId, NowMs() });
+      else if (result.status != TableImport::ImportStatus::Ignored)
+         DownloadTracking::MarkHandled(m_tracking, name);
+      if (!result.gameId.empty())
+         DownloadTracking::Touch(m_tracking, result.gameId, NowMs());
+   }
+   if (result.status != TableImport::ImportStatus::Ignored)
+      SaveTracking();
+   {
+      std::lock_guard lock(m_mutex);
+      if (result.needsSevenZip)
+         m_needsSevenZip = true;
+      else if (!config.import.sevenZipExe.empty() || result.unpackedWithSevenZip)
+         m_needsSevenZip = false;
+   }
+   PLOGI << "TableBrowser: auto-import of '" << name << "': " << ImportKindLabel(result.status) << (result.message.empty() ? "" : " - ") << result.message;
+   for (const auto& skipped : result.skipped)
+      PLOGD << "TableBrowser:   skipped " << skipped;
+   if (result.rejectedUnsafe > 0)
+      PLOGW << "TableBrowser: " << result.rejectedUnsafe << " unsafe archive entries rejected in '" << name << "'";
+   if ((result.status == TableImport::ImportStatus::Imported || result.status == TableImport::ImportStatus::UpToDate) && !result.gameId.empty())
+   {
+      // Check the Get it items off right away (the disk re-check follows on the main thread)
+      std::lock_guard lock(m_mutex);
+      for (auto& kit : m_kits)
+         if (kit.list.gameId == result.gameId)
+            for (const auto& piece : result.pieces)
+               TableKit::ApplyImport(kit.list, piece, &m_importedIds);
+      m_kitsDirty = true;
+      m_status.revision++;
+   }
+   switch (result.status)
+   {
+   case TableImport::ImportStatus::Imported:
+   {
+      PushEvent({ Event::Kind::Imported, result.message + " -> " + PathToUTF8(result.tableFolder), name });
+      std::lock_guard lock(m_mutex);
+      m_libraryChanged = true;
+      break;
+   }
+   case TableImport::ImportStatus::UpToDate: PushEvent({ Event::Kind::Info, result.message, name }); break;
+   case TableImport::ImportStatus::Unsupported: PushEvent({ Event::Kind::Info, result.message, name }); break;
+   case TableImport::ImportStatus::Failed: PushEvent({ Event::Kind::Error, "Import failed: " + result.message, name }); break;
+   case TableImport::ImportStatus::Interrupted: PushEvent({ Event::Kind::Info, result.message, name }); break;
+   case TableImport::ImportStatus::Ignored:
+      if (slowKind)
+         PushEvent({ Event::Kind::Info, "", name }); // Clears the progress toast
+      break;
+   }
+}
+
+// Downloads: tracking across restarts, quit guard --------------------------------------------------------
+
+std::filesystem::path TableBrowserService::JournalFolderFromSettings() { return CacheFolderFromSettings() / "imports"; }
+
+void TableBrowserService::SaveTracking()
+{
+   std::string text;
+   {
+      std::lock_guard lock(m_mutex);
+      if (!m_trackingLoaded)
+         return; // Never overwrite the saved state before it was loaded
+      text = DownloadTracking::Serialize(m_tracking);
+   }
+   std::lock_guard saveLock(m_saveMutex);
+   const std::filesystem::path folder = CacheFolderFromSettings();
+   std::error_code ec;
+   std::filesystem::create_directories(folder, ec);
+   const std::filesystem::path file = folder / DownloadTracking::kStateFileName;
+   std::filesystem::path temp = file;
+   temp += ".tmp";
+   {
+      std::ofstream out(temp, std::ios::binary | std::ios::trunc);
+      out << text;
+      out.flush();
+      if (!out.good())
+      {
+         PLOGE << "TableBrowser: cannot save " << PathToUTF8(file);
+         return;
+      }
+   }
+   std::filesystem::rename(temp, file, ec);
+   if (ec)
+      PLOGE << "TableBrowser: cannot save " << PathToUTF8(file) << ": " << ec.message();
+}
+
+void TableBrowserService::LoadTrackingAndResume(const WatchConfig& config)
+{
+   const std::filesystem::path file = CacheFolderFromSettings() / DownloadTracking::kStateFileName;
+   DownloadTracking::State state;
+   std::error_code ec;
+   if (std::filesystem::exists(file, ec))
+   {
+      std::ifstream in(file, std::ios::binary);
+      const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+      in.close();
+      DownloadTracking::LoadResult loaded = DownloadTracking::Parse(text);
+      if (loaded.corrupt)
+      {
+         // Keep the bad file for inspection, start empty
+         std::filesystem::path bad = file;
+         bad += ".corrupt";
+         std::filesystem::remove(bad, ec);
+         std::filesystem::rename(file, bad, ec);
+         PLOGW << "TableBrowser: " << PathToUTF8(file) << " is unreadable (" << loaded.error << "), saved as " << PathToUTF8(bad) << " and ignored";
+      }
+      else
+         state = std::move(loaded.state);
+   }
+   const size_t expired = DownloadTracking::PruneExpired(state, NowMs());
+
+   // Imports cut short by a quit / crash: finish (commit had started) or roll back and import again
+   const TableImport::ImportTransaction::Recovery recovery = TableImport::ImportTransaction::Recover(JournalFolderFromSettings());
+   if (recovery.rolledBack + recovery.rolledForward + recovery.corrupt > 0)
+      PLOGI << "TableBrowser: import recovery: " << recovery.rolledForward << " finished, " << recovery.rolledBack << " rolled back, " << recovery.corrupt << " unreadable journals";
+   for (const std::string& source : recovery.resumeSources)
+      DownloadTracking::AddPendingImport(state, { source, std::string(), NowMs() });
+
+   // Downloads that finished while VPX was closed
+   std::vector<DownloadTracking::DirFile> files;
+   if (!config.downloadsFolder.empty())
+      for (std::filesystem::directory_iterator it(config.downloadsFolder, ec), end; !ec && it != end; it.increment(ec))
+      {
+         std::error_code ec2;
+         if (!it->is_regular_file(ec2))
+            continue;
+         DownloadTracking::DirFile f;
+         f.name = PathToUTF8(it->path().filename());
+         f.size = it->file_size(ec2);
+         const auto sys = std::chrono::clock_cast<std::chrono::system_clock>(it->last_write_time(ec2));
+         f.modifiedMs = std::chrono::duration_cast<std::chrono::milliseconds>(sys.time_since_epoch()).count();
+         files.push_back(std::move(f));
+      }
+   const DownloadTracking::ResumePlan plan = DownloadTracking::PlanResume(state, files);
+
+   const size_t tracked = state.entries.size();
+   {
+      std::lock_guard lock(m_mutex);
+      m_tracking = state;
+      m_trackingLoaded = true;
+      m_restoreEntries = state.entries;
+      for (const std::string& name : plan.toImport)
+         m_resumeQueue.push_back(name);
+      // Picks right away (the downloads are recognized before the catalog is loaded)
+      for (const auto& e : state.entries)
+      {
+         if (std::any_of(m_picks.begin(), m_picks.end(), [&](const TableImport::Pick& p) { return p.gameId == e.gameId; }))
+            continue;
+         TableImport::Pick p;
+         p.gameId = e.gameId;
+         p.gameName = e.gameName;
+         p.folderName = e.displayName;
+         p.installedTableFolder = e.installedTableFolder;
+         p.romNames = e.romNames;
+         p.pickedAtMs = e.startedAtMs;
+         m_picks.push_back(std::move(p));
+      }
+      while (m_picks.size() > kMaxPicks)
+         m_picks.erase(m_picks.begin());
+   }
+   SaveTracking();
+   if (const std::string summary = DownloadTracking::ResumeSummary(tracked, plan.toImport.size(), plan.inProgress.size(), expired); !summary.empty())
+   {
+      PLOGI << "TableBrowser: " << summary;
+      PushEvent({ Event::Kind::Info, summary, "downloads:resume" });
+   }
+}
+
+DownloadTracking::Entry TableBrowserService::EntryFromKit(const Kit& kit, const TableImport::Pick* pick, const std::vector<size_t>& opened)
+{
+   DownloadTracking::Entry e;
+   e.gameId = kit.list.gameId;
+   e.gameName = kit.list.gameName;
+   e.displayName = kit.list.displayName;
+   e.tableFileId = kit.list.tableFileId;
+   e.startedAtMs = kit.startedAtMs;
+   e.lastActivityMs = kit.startedAtMs;
+   if (pick != nullptr)
+   {
+      e.installedTableFolder = pick->installedTableFolder;
+      e.romNames = pick->romNames;
+   }
+   for (const auto& item : kit.list.items)
+      if (item.state == TableKit::ItemState::Missing && !item.label.empty())
+         e.expectedFiles.push_back(item.label);
+   for (const size_t i : opened)
+      if (i < kit.list.items.size() && !kit.list.items[i].url.empty())
+         e.sourceUrls.push_back(kit.list.items[i].url);
+   return e;
+}
+
+void TableBrowserService::RestoreKits()
+{
+   std::vector<DownloadTracking::Entry> entries;
+   bool requestCatalog = false;
+   {
+      std::lock_guard lock(m_mutex);
+      if (m_restoreEntries.empty())
+         return;
+      if (m_catalog)
+         entries.swap(m_restoreEntries);
+      else if (m_status.state == CatalogState::Error)
+      {
+         m_restoreEntries.clear(); // No catalog: the tracking stays saved (picks restored), kits come back on a later start
+         return;
+      }
+      else if (m_status.state == CatalogState::Idle && !m_catalogBusy.load())
+         requestCatalog = true;
+      else
+         return; // Loading
+   }
+   if (requestCatalog)
+   {
+      RequestCatalog(false);
+      return;
+   }
+   const std::shared_ptr<const Vps::Catalog> catalog = GetCatalog();
+   const KitFolders folders = KitFoldersFromSettings();
+   std::set<std::string> ids;
+   {
+      std::lock_guard lock(m_mutex);
+      ids = m_importedIds;
+   }
+   for (const auto& e : entries)
+   {
+      const Vps::Game* game = nullptr;
+      for (const auto& g : catalog->games)
+         if (g.id == e.gameId)
+         {
+            game = &g;
+            break;
+         }
+      if (game == nullptr)
+         continue;
+      size_t tableIndex = 0;
+      for (size_t i = 0; i < game->tableFiles.size(); i++)
+         if (game->tableFiles[i].id == e.tableFileId)
+            tableIndex = i;
+      Kit kit;
+      kit.list = TableKit::BuildChecklist(*game, tableIndex);
+      kit.startedAtMs = e.startedAtMs;
+      const std::string tablePath = InstalledTablePath(*game);
+      EvaluateKit(kit, tablePath, folders, ids);
+      std::lock_guard lock(m_mutex);
+      if (std::any_of(m_kits.begin(), m_kits.end(), [&](const Kit& k) { return k.list.gameId == e.gameId; }))
+         continue; // Started again meanwhile
+      m_kits.push_back(kit);
+      m_kitTablePaths.push_back(tablePath);
+      m_kitsDirty = true;
+      m_status.revision++;
+   }
+}
+
+TableBrowserService::ImportProgress TableBrowserService::GetImportProgress() const
+{
+   ImportProgress p;
+   p.active = m_importActive.load();
+   if (!p.active)
+      return p;
+   {
+      std::lock_guard lock(m_mutex);
+      p.name = m_importName;
+   }
+   p.percent = ExitGuard::Percent(m_importControl.bytesDone.load(), m_importControl.bytesTotal.load());
+   return p;
+}
+
+void TableBrowserService::RequestStopAfterFile()
+{
+   m_quitRequested = true;
+   m_importControl.stopAfterFile = true;
+}
+
+void TableBrowserService::RequestAbortImport()
+{
+   m_quitRequested = true;
+   m_importControl.abort = true;
+   // VPX quits right away: save the running import as pending now (its staged files are rolled back by the
+   // journal recovery on the next start, and the download is imported again)
+   bool changed = false;
+   {
+      std::lock_guard lock(m_mutex);
+      if (m_importActive.load() && !m_importName.empty())
+      {
+         DownloadTracking::AddPendingImport(m_tracking, { m_importName, std::string(), NowMs() });
+         changed = true;
+      }
+   }
+   if (changed)
+      SaveTracking();
+}
+
+void TableBrowserService::CancelQuitRequest()
+{
+   {
+      std::lock_guard lock(m_mutex);
+      m_quitRequested = false;
+      m_importControl.stopAfterFile = false;
+      m_importControl.abort = false;
+      // Imports stopped by the cancelled quit run again now
+      for (const auto& p : m_tracking.pendingImports)
+         if (std::find(m_resumeQueue.begin(), m_resumeQueue.end(), p.sourceFile) == m_resumeQueue.end())
+            m_resumeQueue.push_back(p.sourceFile);
+   }
+   m_watchCv.notify_all();
+}
+
+size_t TableBrowserService::GetTrackedDownloadsCount() const
+{
+   std::lock_guard lock(m_mutex);
+   size_t n = static_cast<size_t>(std::count_if(m_kits.begin(), m_kits.end(), [](const Kit& k) { return !k.complete; }));
+   // Restored tracking whose kit is not rebuilt yet
+   for (const auto& e : m_restoreEntries)
+      if (std::none_of(m_kits.begin(), m_kits.end(), [&](const Kit& k) { return k.list.gameId == e.gameId; }))
+         n++;
+   return n;
+}
+
+std::string TableBrowserService::GetDownloadsLabel() const { return DownloadTracking::DownloadsLabel(GetTrackedDownloadsCount(), m_importActive.load() ? 1 : 0); }
+
+bool TableBrowserService::ShowKitToast(const std::string& gameId) const
+{
+   std::lock_guard lock(m_mutex);
+   for (const auto& e : m_tracking.entries)
+      if (e.gameId == gameId)
+         return DownloadTracking::ShowTrackingToast(e, NowMs());
+   for (const auto& k : m_kits)
+      if (k.list.gameId == gameId)
+      {
+         DownloadTracking::Entry e;
+         e.startedAtMs = k.startedAtMs;
+         return DownloadTracking::ShowTrackingToast(e, NowMs());
+      }
+   return false;
 }
 
 // Get it -----------------------------------------------------------------------------------------------
@@ -844,18 +1191,28 @@ TableBrowserService::KitStart TableBrowserService::StartKit(const Vps::Game& gam
    const std::string installedFolder = start.kit.list.Find(TableKit::ItemKind::Table) && !tablePath.empty() ? PathToUTF8(PathFromUTF8OrString(tablePath).parent_path()) : std::string();
    AddPick(game, start.kit.list.romName, installedFolder);
    start.toOpen = TableKit::ItemsToOpen(start.kit.list, includeOptional);
-   std::lock_guard lock(m_mutex);
-   for (size_t i = 0; i < m_kits.size(); i++)
-      if (m_kits[i].list.gameId == game.id)
-      {
-         m_kits.erase(m_kits.begin() + static_cast<std::ptrdiff_t>(i));
-         m_kitTablePaths.erase(m_kitTablePaths.begin() + static_cast<std::ptrdiff_t>(i));
-         break;
-      }
-   m_kits.push_back(start.kit);
-   m_kitTablePaths.push_back(tablePath);
-   m_previews.clear();
-   m_status.revision++;
+   {
+      std::lock_guard lock(m_mutex);
+      for (size_t i = 0; i < m_kits.size(); i++)
+         if (m_kits[i].list.gameId == game.id)
+         {
+            m_kits.erase(m_kits.begin() + static_cast<std::ptrdiff_t>(i));
+            m_kitTablePaths.erase(m_kitTablePaths.begin() + static_cast<std::ptrdiff_t>(i));
+            break;
+         }
+      m_kits.push_back(start.kit);
+      m_kitTablePaths.push_back(tablePath);
+      m_previews.clear();
+      m_status.revision++;
+      const auto pick = std::find_if(m_picks.begin(), m_picks.end(), [&](const TableImport::Pick& p) { return p.gameId == game.id; });
+      DownloadTracking::Entry entry = EntryFromKit(start.kit, pick != m_picks.end() ? &*pick : nullptr, start.toOpen);
+      if (!start.kit.complete)
+         DownloadTracking::Upsert(m_tracking, entry);
+      else
+         DownloadTracking::Cancel(m_tracking, game.id);
+      std::erase_if(m_restoreEntries, [&](const DownloadTracking::Entry& e) { return e.gameId == game.id; });
+   }
+   SaveTracking();
    return start;
 }
 
@@ -903,19 +1260,26 @@ std::vector<TableBrowserService::Kit> TableBrowserService::GetKits() const
 
 void TableBrowserService::DismissKit(const std::string& gameId)
 {
-   std::lock_guard lock(m_mutex);
-   for (size_t i = 0; i < m_kits.size(); i++)
-      if (m_kits[i].list.gameId == gameId)
-      {
-         m_kits.erase(m_kits.begin() + static_cast<std::ptrdiff_t>(i));
-         m_kitTablePaths.erase(m_kitTablePaths.begin() + static_cast<std::ptrdiff_t>(i));
-         m_status.revision++;
-         return;
-      }
+   // Stop tracking (Downloads list "Stop tracking" / cancel): also forgotten across restarts
+   {
+      std::lock_guard lock(m_mutex);
+      for (size_t i = 0; i < m_kits.size(); i++)
+         if (m_kits[i].list.gameId == gameId)
+         {
+            m_kits.erase(m_kits.begin() + static_cast<std::ptrdiff_t>(i));
+            m_kitTablePaths.erase(m_kitTablePaths.begin() + static_cast<std::ptrdiff_t>(i));
+            break;
+         }
+      DownloadTracking::Cancel(m_tracking, gameId);
+      std::erase_if(m_restoreEntries, [&](const DownloadTracking::Entry& e) { return e.gameId == gameId; });
+      m_status.revision++;
+   }
+   SaveTracking();
 }
 
 void TableBrowserService::UpdateKits()
 {
+   RestoreKits();
    static int64_t s_lastScan = 0;
    const int64_t now = NowMs();
    std::vector<Kit> kits;
@@ -934,6 +1298,7 @@ void TableBrowserService::UpdateKits()
    s_lastScan = now;
    const KitFolders folders = KitFoldersFromSettings();
    std::vector<std::string> completed;
+   std::vector<std::string> completedIds;
    for (size_t i = 0; i < kits.size(); i++)
    {
       if (kits[i].complete)
@@ -944,7 +1309,10 @@ void TableBrowserService::UpdateKits()
          paths[i] = found; // Freshly imported tables show up after the library rescan
       EvaluateKit(kits[i], paths[i], folders, ids);
       if (kits[i].complete)
+      {
          completed.push_back(kits[i].list.displayName);
+         completedIds.push_back(kits[i].list.gameId);
+      }
    }
    {
       std::lock_guard lock(m_mutex);
@@ -955,8 +1323,12 @@ void TableBrowserService::UpdateKits()
                m_kits[k] = kits[i];
                m_kitTablePaths[k] = paths[i];
             }
+      for (const auto& id : completedIds)
+         DownloadTracking::Cancel(m_tracking, id); // Complete: nothing left to track
       m_status.revision++;
    }
+   if (!completedIds.empty())
+      SaveTracking();
    for (const auto& name : completed)
       PushEvent({ Event::Kind::Imported, name + ": everything needed is installed, ready to play", "kit:" + name });
 }

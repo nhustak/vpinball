@@ -3,7 +3,7 @@
 #pragma once
 
 // Input layers: exactly one UI layer owns the cabinet buttons and keys at any time, the topmost one.
-// Order (top first): auto-updater install screen, Table Browser, update prompt, settings / in-game UI
+// Order (top first): auto-updater install screen, quit guard ("Installing <table>... n%"), Table Browser, update prompt, settings / in-game UI
 // (incl. editor and key-binding capture), frontend, game. Lower layers never see input while a higher
 // layer is shown, and a press is always delivered (with its release) to the layer that owned it when
 // it was pressed, so a press that opens or closes a layer is consumed by that transition and never
@@ -25,12 +25,14 @@ enum class Layer : uint8_t
    UpdatePrompt,  // "Update available" prompt
    TableBrowser,  // Dedicated full-screen Table Browser view
    UpdateInstall, // Blocking auto-updater install screen
+   QuitGuard,     // "Installing <table>... n%" quit dialog (a quit was requested during a table install)
 };
 const char* LayerName(Layer layer);
 
 struct State
 {
    bool updateInstallBlocking = false;
+   bool quitGuardOpen = false;
    bool tableBrowserOpen = false;
    bool updatePromptOpen = false;
    bool inGameUIOpen = false;      // A settings / menu page is shown (or still animating out)
@@ -73,7 +75,7 @@ Decision RoutePress(const State& state, Action action);
 // Global action policy: may F8 open the Table Browser in this state?
 bool CanOpenTableBrowser(const State& state);
 
-// "Update available" prompt driven by the cabinet: flippers / MagnaSaves / arrows move between its buttons,
+// "Update available" prompt and quit guard dialog driven by the cabinet: flippers / MagnaSaves / arrows move between its buttons,
 // Start / Launch Ball / Enter press the focused one, Exit / Esc means "Later"
 enum class PromptCommand : uint8_t
 {
