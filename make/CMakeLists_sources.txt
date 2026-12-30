@@ -645,6 +645,8 @@ set(VPX_SOURCES
    src/utils/OutputPlacement.h
    src/utils/AutoInstallPolicy.cpp
    src/utils/AutoInstallPolicy.h
+   src/utils/TableBrowserLayout.cpp
+   src/utils/TableBrowserLayout.h
    src/utils/TableBrowserService.cpp
    src/utils/TableBrowserService.h
    src/utils/PackInventory.cpp
@@ -1156,6 +1158,7 @@ set_source_files_properties(
    src/utils/InputLayers.cpp
    src/utils/OutputPlacement.cpp
    src/utils/AutoInstallPolicy.cpp
+   src/utils/TableBrowserLayout.cpp
    third-party/include/libarchive/archive_acl.c
    third-party/include/libarchive/archive_blake2s_ref.c
    third-party/include/libarchive/archive_blake2sp_ref.c

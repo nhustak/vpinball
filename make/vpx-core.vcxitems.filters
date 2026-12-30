@@ -1317,6 +1317,9 @@
     <ClCompile Include="$(SolutionDir)/../../src/utils/AutoInstallPolicy.cpp">
       <Filter>utils</Filter>
     </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../src/utils/TableBrowserLayout.cpp">
+      <Filter>utils</Filter>
+    </ClCompile>
     <ClCompile Include="$(SolutionDir)/../../src/utils/TableBrowserService.cpp">
       <Filter>utils</Filter>
     </ClCompile>
@@ -2859,6 +2862,9 @@
       <Filter>utils</Filter>
     </ClInclude>
     <ClInclude Include="$(SolutionDir)/../../src/utils/AutoInstallPolicy.h">
+      <Filter>utils</Filter>
+    </ClInclude>
+    <ClInclude Include="$(SolutionDir)/../../src/utils/TableBrowserLayout.h">
       <Filter>utils</Filter>
     </ClInclude>
     <ClInclude Include="$(SolutionDir)/../../third-party/include/libarchive/archive.h">

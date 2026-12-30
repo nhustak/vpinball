@@ -104,6 +104,9 @@
     <ClCompile Include="../../tests/core/test-autoinstall.cpp">
       <Filter>core</Filter>
     </ClCompile>
+    <ClCompile Include="../../tests/core/test-tablebrowserlayout.cpp">
+      <Filter>core</Filter>
+    </ClCompile>
     <ClCompile Include="../../tests/core/test-layeredinipropertystore.cpp">
       <Filter>core</Filter>
     </ClCompile>

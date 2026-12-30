@@ -24,6 +24,7 @@ private:
    std::mutex m_mutex; // Notifications may be pushed from any thread (e.g. worker threads reporting load errors)
    vector<Notification> m_notifications;
    unsigned int m_nextNotificationIs = 1;
+   uint64_t m_lastUpdateTick = 0;
 
    float RenderNotification(int index, float posY) const;
 };

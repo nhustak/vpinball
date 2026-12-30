@@ -5,8 +5,6 @@ Changes made in this fork (Visual Pinball X, Windows x64 BGFX builds). Upstream 
 The release workflow (`.github/workflows/fork-release.yml`) uses the section of the version being released as its release notes, so add a section here before cutting a release.
 
 ## [v10.9.0-nh.27] - 2026-12-30
-- Updated to upstream vpinball 3e34d0d5.
-
 ### Fixed
 - **Backglass covering the playfield.** A backglass (or DMD / topper) window set to fullscreen on the playfield screen, sized like it, or pointing at a disconnected screen (which falls back to the playfield screen) hid the game and the menu drawn over it. Esc then moved through menus you could not see and showed a black screen until enough presses quit VPX. At startup such a placement now moves to the output's own cabinet screen, or the output is turned off with a one-line message when the cabinet has no screen for it. It is never placed over the playfield.
 - **Output windows no longer take the keys.** A click on the backglass window (or the window manager activating it) used to take the focus away from the playfield, so the game paused and Esc and the menu keys stopped reaching VPX. Keys received by an output window are now handled as playfield keys, and the focus goes straight back to the playfield. If an output window covers most of the playfield, the playfield (and its menu) is brought back above it.
@@ -15,6 +13,18 @@ The release workflow (`.github/workflows/fork-release.yml`) uses the section of 
 - **Cabinet-aware output placement** (Display settings > Backglass / ScoreView / Topper > Placement). VPX detects the role of each screen: the playfield screen, the backglass screen (the largest other regular screen), the DMD (the smallest one, or a strip-shaped 4:1 panel) and the topper. The page lists them.
   - **Snap presets:** *Backglass screen* (fullscreen on the output's own screen, fitted to the content's aspect ratio, such as the .directb2s image), *Top of playfield* (embedded at the far end of the playfield, following its rotation, at most 20% of its length), *Fill screen* and *Off*. The playfield screen is never used.
   - **Place visually:** move and resize the output live. Flippers or arrow keys move it, the MagnaSaves switch between move and resize and the axis (Tab on the keyboard), Shift or Launch Ball give coarse steps, Credit snaps to the next preset, Start saves and Exit cancels and restores the previous placement. The mouse can still drag it.
+
+## [v10.9.0-nh.26] - 2026-12-30
+- Updated to upstream vpinball 10.9.0 RC5+ (3e34d0d5).
+
+### Fixed
+- **Table Browser** content no longer overlaps (seen on a portrait cabinet screen):
+  - The Get it tracking notification ("<table> - Missing: ...") was drawn on top of the checklist. While the browser is open, toasts are no longer drawn over it. The tracking status shows inline at the bottom of the browser instead, as do the browser's own messages. The tracking toast is back as soon as the browser closes, during gameplay and in the frontend, and other toasts keep their remaining time until then.
+  - Checklist rows ran into each other and into their Open buttons. Each row now has its own columns (state icon, wrapped text, Open button), and rows grow with their text. When the details pane is too narrow, the button goes under the text. Table versions use the same layout, with the buttons in their own column and the description wrapped beside them.
+  - The game list and the details pane are opaque, separately clipped panes, so neither shows through or draws into the other. Long game names end with "..." inside the list.
+  - On narrow (portrait) screens, the list is stacked above the details. Top bar buttons, the Get it buttons and the hint bar wrap to the next line instead of running off the screen. This works at any DPI, from rotated playfield screens up to 8K.
+  - Tooltips only show after the mouse is used, so a mouse cursor left over a button no longer covers the list while browsing with the keyboard or the cabinet buttons.
+- Unit tests for the pane split, the row columns and row heights of multi-line items on every screen size, DPI and rotation, plus the button flow, the ellipsis and the toast rules while the browser is open.
 
 ## [v10.9.0-nh.25] - 2026-12-30
 
