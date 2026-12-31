@@ -110,7 +110,7 @@ std::string KindName(TH::Kind k)
    return "other";
 }
 
-std::string StatusName(TH::Status s)
+std::string AuditStatusName(TH::Status s)
 {
    switch (s)
    {
@@ -126,7 +126,7 @@ AuditInfo FromReport(const TH::Report& r)
 {
    AuditInfo a;
    a.path = U(r.tablePath);
-   a.status = StatusName(r.status);
+   a.status = AuditStatusName(r.status);
    a.summary = r.Summary();
    a.rom = r.romName;
    a.romFoundIn = r.romFoundIn;
@@ -296,7 +296,7 @@ public:
       for (TableInfo& t : out)
       {
          const std::filesystem::path p = P(t.path);
-         t.auditStatus = StatusName(TH::SharedCache().StatusOf(p));
+         t.auditStatus = AuditStatusName(TH::SharedCache().StatusOf(p));
          if (const std::optional<TH::Report> r = TH::CachedReport(p))
             t.auditSummary = r->Summary();
       }
