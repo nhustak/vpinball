@@ -442,6 +442,19 @@ private:
    uint32_t m_endpointId = 0;
    unsigned int m_auxRendererMsgId = 0, m_auxRendererChgMsgId = 0;
    bool m_auxSubscribed = false;
+
+   // Table health audit: launch confirmation for a broken table
+   void HandleAuditPromptInput();
+   bool m_auditPromptOpen = false;
+   bool m_auditPromptArmed = false;
+   bool m_auditPromptStartFocused = false;
+   bool m_auditPromptLeftWas = false, m_auditPromptRightWas = false, m_auditPromptAcceptWas = false, m_auditPromptCancelWas = false;
+   bool m_auditLaunchBypass = false;
+   string m_auditPromptTitle;
+   std::vector<string> m_auditPromptLines;
+   std::filesystem::path m_auditPromptPath;
+   Player::PlayMode m_auditPromptMode {};
+
 };
 
 }

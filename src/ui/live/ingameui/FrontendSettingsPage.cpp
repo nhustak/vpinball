@@ -105,6 +105,10 @@ void FrontendSettingsPage::BuildPage()
       []() { return g_settingsService.GetActiveSettings().GetFrontend_HomeStyle(); }, //
       [](int, int v) { g_settingsService.GetActiveSettings().SetFrontend_HomeStyle(v, false); }));
    AddItem(std::make_unique<InGameUIItem>( //
+      Settings::m_propFrontend_AuditBeforeLaunch, //
+      []() { return g_settingsService.GetActiveSettings().GetFrontend_AuditBeforeLaunch(); }, //
+      [](bool, bool v) { g_settingsService.GetActiveSettings().SetFrontend_AuditBeforeLaunch(v, false); }));
+   AddItem(std::make_unique<InGameUIItem>( //
       Settings::m_propFrontend_NewDownloadsDays, "%d days"s, //
       []() { return g_settingsService.GetActiveSettings().GetFrontend_NewDownloadsDays(); }, //
       [](int, int v) { g_settingsService.GetActiveSettings().SetFrontend_NewDownloadsDays(v, false); }));

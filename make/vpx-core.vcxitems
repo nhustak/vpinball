@@ -1048,6 +1048,7 @@
     <ClCompile Include="$(SolutionDir)/../../src/ui/live/ingameui/FrontendNavigationPage.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/ui/live/ingameui/FrontendSettingsPage.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/ui/live/ingameui/FrontendTableInfoPage.cpp" />
+    <ClCompile Include="$(SolutionDir)/../../src/ui/live/ingameui/FrontendTableAuditPage.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/ui/live/ingameui/FrontendTablePage.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/ui/live/ingameui/GraphicSettingsPage.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/ui/live/ingameui/HomePage.cpp" />
@@ -1287,6 +1288,10 @@
     <ClCompile Include="$(SolutionDir)/../../src/utils/ImportTransaction.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../src/utils/TableHealthAudit.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../src/utils/TableHealthAuditRuntime.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/utils/TableBrowserService.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/utils/TableHash.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/utils/TableTelemetry.cpp">
@@ -2416,6 +2421,7 @@
     <ClInclude Include="$(SolutionDir)/../../src/ui/live/ingameui/FrontendNavigationPage.h" />
     <ClInclude Include="$(SolutionDir)/../../src/ui/live/ingameui/FrontendSettingsPage.h" />
     <ClInclude Include="$(SolutionDir)/../../src/ui/live/ingameui/FrontendTableInfoPage.h" />
+    <ClInclude Include="$(SolutionDir)/../../src/ui/live/ingameui/FrontendTableAuditPage.h" />
     <ClInclude Include="$(SolutionDir)/../../src/ui/live/ingameui/FrontendTablePage.h" />
     <ClInclude Include="$(SolutionDir)/../../src/ui/live/ingameui/GraphicSettingsPage.h" />
     <ClInclude Include="$(SolutionDir)/../../src/ui/live/ingameui/HomePage.h" />
@@ -2607,6 +2613,8 @@
     <ClInclude Include="$(SolutionDir)/../../src/utils/DownloadTracking.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/ExitGuard.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/ImportTransaction.h" />
+    <ClInclude Include="$(SolutionDir)/../../src/utils/TableHealthAudit.h" />
+    <ClInclude Include="$(SolutionDir)/../../src/utils/TableHealthAuditRuntime.h" />
     <ClInclude Include="$(SolutionDir)/../../third-party/include/libarchive/archive.h" />
     <ClInclude Include="$(SolutionDir)/../../third-party/include/libarchive/archive_acl_private.h" />
     <ClInclude Include="$(SolutionDir)/../../third-party/include/libarchive/archive_blake2.h" />

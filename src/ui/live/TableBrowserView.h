@@ -41,6 +41,7 @@ public:
    // downloadsView: opens on the "Downloads (n)" list (tracked tables still waiting for downloads)
    void Open(const std::string& returnPage, bool downloadsView = false);
    void Close();
+   void ShowQuery(const std::string& query); // Sets the search (table health audit: "Find in Table Browser")
    bool IsOpen() const { return m_open; }
 
    // Cabinet buttons / input actions routed by the input manager while the browser owns input.
@@ -72,6 +73,7 @@ private:
    void RenderChecklist(const Vps::Game& game, size_t tableIndex);
    // Where the installed table came from (provenance sidecar, else a VPS match) and whether VPS lists a newer version
    void RenderSource(const Vps::Game& game);
+   void RenderAudit(const Vps::Game& game);
    void RenderLetterPicker(float dpi);
    void RenderPreview(float dpi);
    void RenderConfirm(float dpi);

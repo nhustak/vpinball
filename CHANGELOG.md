@@ -16,6 +16,19 @@ The release workflow (`.github/workflows/fork-release.yml`) uses the section of 
 - Group and collection tiles show a mosaic of up to four of their tables' art (2x2 for four tables).
 - New settings under Settings > Frontend Settings > Home screen: **Collections Artwork** (Auto / Wheel / Backglass / Playfield) picks which kind of art the tiles prefer, and **Download Missing VPS Artwork** (off by default) downloads VPS screenshots in the background for tables that have no artwork yet.
 - Art is looked up and extracted on a background thread, decoded asynchronously at tile size and kept in the frontend's bounded least-recently-used texture cache, so browsing never waits on the disk. While art loads, the generated tile is shown. Cached extractions are keyed by the table's VPS id (or a content fingerprint), so they survive moving or renaming a table.
+- **Table health audit.** A table is checked when the selection rests on it (in the background, cached), and problems are visible before it is launched.
+  - Checks: the ROM the script asks for (`cGameName` / `GameName`, e.g. Babylon 5 needs `genie`) in the table's `pinmame\roms`, the configured ROMs folder and the VPinMAME folders; scripts the table loads (missing core scripts such as `core.vbs` / `controller.vbs` = broken, optional ones = warning); the `.directb2s` backglass when the table drives B2S (warning); alt sound / alt color / PUP packs mentioned by the script (note); the table file itself (missing, empty, truncated or a partial download = broken).
+  - Collections home: a badge on table tiles and rows (OK / ! / BROKEN), an Audit section in the detail panel, and an **Audit Table** button that lists each finding with its fix and the actions Find in Table Browser, Open folder / Open ROMs folder, Get table file, Re-check and Close.
+  - Classic wheel: an audit badge and the findings of the selected table; Table Actions > **Table Audit** lists the findings and actions.
+  - Table Browser: a badge on installed tables and an Audit section in their details.
+  - When a missing ROM is not offered with a download link anywhere in the VPS catalog: "ROM genie isn't hosted on the table sites; copy genie.zip into <roms folder>" with an **Open ROMs folder** button.
+  - New setting Settings > Frontend Settings > **Warn Before Starting a Broken Table** (on by default): launching a broken table asks first, with Cancel focused.
+  - **Incomplete table folders**: a table folder that holds a backglass and/or a ROM but no `.vpx` (e.g. `Black Knight 2000 (Williams 1989)` with only the `.directb2s` and `pinmame\roms\bk2k_l4.zip`) is now listed in the Collections home and the Table Browser as a broken table, with the finding "Table file (.vpx) missing: only the backglass/ROM were downloaded" and a **Get table file** action that opens the table's downloads in the Table Browser. Launching it explains what is missing instead of doing nothing.
+  - **Check Downloads / Import now** on such a folder says "Already imported: ROM, backglass. Missing: table file (.vpx)" instead of just "already imported".
+  - **Audit of all tables at startup**: when VPX starts, every table (including incomplete folders) is audited in the background, cached and without blocking, so the badges show on every tile and row as soon as the results come in. The top of the Collections home shows "3 tables need attention", and the first entry of the Collections home, "3 tables need attention", opens the list of those tables (keyboard and cabinet navigable).
+  - **Backglass-only downloads**: when an import for a tracked table brings in no `.vpx` (e.g. a zip holding only the `.directb2s`, plus ROMs), the message says "Imported backglass; table file (.vpx) still needed" instead of "Imported X: 1 file". The tracked table stays open as "waiting for table file", and the Table Browser checklist highlights the Table row and its download link.
+  - The Table Audit page of the classic wheel refreshes itself when the background audit finishes or after Re-check.
+  - Everything works with the keyboard and the cabinet controls (flippers and MagnaSaves move, Start / Launch Ball selects, Exit / Esc closes).
 
 ## [v10.9.0-nh.30] - 2026-12-30
 
@@ -132,7 +145,7 @@ The release workflow (`.github/workflows/fork-release.yml`) uses the section of 
   - RAR 1.5-4.x and RAR5 archives are read by a built-in subset of libarchive (BSD-2-Clause, clean-room RAR readers; no unrar code).
   - Archives the built-in reader can't unpack (solid RAR4, multi-volume sets) are handed to an installed 7-Zip: the new **7-Zip Path** setting (`[TableBrowser] SevenZipPath`, an exe or its folder), else the 7-Zip registry entry, Program Files, then the PATH. 7-Zip unpacks into a temporary folder, its output is validated (links and special files skipped) and routed like any archive, then the temporary folder is removed.
   - Without 7-Zip the browser shows "Install 7-Zip to unpack .rar files" with a **Get 7-Zip** button opening https://www.7-zip.org/ (also on the Table Browser Settings page, with the 7-Zip found).
-  - Password protected and damaged archives fail with a clear message (password protected archives are never handed to 7-Zip), and archive entries above 8 GiB are left for manual extraction.
+  - Password protected and damaged archives fail with a clear message (password protected archives are never handed to 7-Zip), and archive entries above 8 Gi` are left for manual extraction.
 - **Open Table Browser** input action, **F8** by default (free in the default mappings), mappable to a cabinet button in Input Settings: opens the in-game UI straight on the Table Browser, during play and on the frontend.
 - **Frontend Button Actions** (Frontend Settings): Start, Launch Ball, Left / Right MagnaSave and Staged Left / Right Flipper each get their own action on the frontend table select screen: Launch table, Open table actions, Open menu, Jump by letter (previous letter for Start and the left buttons, next for the right ones and Launch Ball), Open Table Browser or Nothing.
   - Defaults: Start, Launch Ball and the staged flippers launch the table, the MagnaSaves jump by letter. An existing MagnaSave Table Action setting carries over to both MagnaSaves.
@@ -188,7 +201,7 @@ The release workflow (`.github/workflows/fork-release.yml`) uses the section of 
 
 ## [v10.9.0-nh.18] - 2026-12-27
 ### Added
-- Auto-updater: a blocking full-screen install screen appears as soon as **Install** is chosen (stage text, spinner, download progress in MB and percent, checksum verification, installer launch), rotation-aware for cabinet screens.
+- Auto-updater: a blocking full-screen install screen appears as soon as **Install** is chosen (stage text, spinner, download progress in M` and percent, checksum verification, installer launch), rotation-aware for cabinet screens.
 - All buttons are locked while the update downloads, verifies and launches, duplicate install requests are ignored, and failures show a **Retry / Close** screen.
 
 ## [v10.9.0-nh.17] - 2026-12-27

@@ -378,7 +378,7 @@ TEST_CASE("CollectionsNav: letter jumps")
 TEST_CASE("CollectionsNav: details panel buttons per item kind")
 {
    CHECK(DetailButtonsFor(ItemKind::Table, true)
-      == std::vector<DetailButton> { DetailButton::Launch, DetailButton::Favorite, DetailButton::TableActions, DetailButton::OpenSource, DetailButton::CheckNewer, DetailButton::CheckDownloads,
+      == std::vector<DetailButton> { DetailButton::Launch, DetailButton::Favorite, DetailButton::TableActions, DetailButton::OpenSource, DetailButton::CheckNewer, DetailButton::Audit, DetailButton::CheckDownloads,
          DetailButton::MoveTable, DetailButton::DeleteTable, DetailButton::OpenFolder, DetailButton::NewGroup, DetailButton::Refresh, DetailButton::TableBrowser, DetailButton::ToggleView });
    CHECK(DetailButtonsFor(ItemKind::Group, false)
       == std::vector<DetailButton> { DetailButton::OpenGroup, DetailButton::RenameGroup, DetailButton::DeleteGroup, DetailButton::OpenFolder, DetailButton::Refresh,

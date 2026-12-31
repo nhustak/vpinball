@@ -110,6 +110,9 @@
     <ClCompile Include="../../tests/core/test-tableprovenance.cpp">
       <Filter>core</Filter>
     </ClCompile>
+    <ClCompile Include="../../tests/core/test-tablehealthaudit.cpp">
+      <Filter>core</Filter>
+    </ClCompile>
     <ClCompile Include="../../tests/core/test-inputlayers.cpp">
       <Filter>core</Filter>
     </ClCompile>
