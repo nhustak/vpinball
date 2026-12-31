@@ -417,3 +417,21 @@ TEST_CASE("TableHealth: ROM hosting lookup")
    CHECK(IsRomHosted(h, "BK2K") == true);
    CHECK(IsRomHosted(h, "genie") == false);
 }
+
+TEST_CASE("TableHealth: audit page refreshes when the background audit finishes or is re-checked")
+{
+   // Built while checking, result arrives: refresh
+   CHECK(AuditViewNeedsRefresh(false, 4, true, 5));
+   // Still checking: nothing to refresh
+   CHECK_FALSE(AuditViewNeedsRefresh(false, 4, false, 4));
+   // Another table finished while this one is still checking: still nothing to show
+   CHECK_FALSE(AuditViewNeedsRefresh(false, 4, false, 5));
+   // Showing a result that is still current
+   CHECK_FALSE(AuditViewNeedsRefresh(true, 5, true, 5));
+   // Re-check dropped the result: go back to "checking"
+   CHECK(AuditViewNeedsRefresh(true, 5, false, 5));
+   // Re-check finished between two frames with a new result
+   CHECK(AuditViewNeedsRefresh(true, 5, true, 6));
+   // The table file changed and its cached result went stale
+   CHECK(AuditViewNeedsRefresh(true, 5, false, 6));
+}

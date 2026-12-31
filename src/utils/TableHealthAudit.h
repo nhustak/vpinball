@@ -105,6 +105,13 @@ struct Report
 
 // Short badge text for tiles and rows: "" (unknown / checking), "OK", "!", "BROKEN"
 const char* BadgeText(Status status);
+
+// A view built from an audit result (the Table Audit page) must be rebuilt when the background audit
+// finishes, is dropped by a re-check, or finishes again with a new result.
+constexpr bool AuditViewNeedsRefresh(bool shownHasReport, uint64_t shownCompleted, bool nowHasReport, uint64_t nowCompleted)
+{
+   return nowHasReport != shownHasReport || (nowHasReport && nowCompleted != shownCompleted);
+}
 const char* StatusName(Status status);
 
 // Script reading -------------------------------------------------------------------------------------

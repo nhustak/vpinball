@@ -1083,8 +1083,8 @@ struct CollectionsState
       const int n = static_cast<int>(auditActions.size());
       switch (in)
       {
-      case In::Up: case In::LeftFlipper: case In::Left: auditIndex = (auditIndex + n - 1) % n; return;
-      case In::Down: case In::RightFlipper: case In::Right: auditIndex = (auditIndex + 1) % n; return;
+      case In::Up: case In::LeftFlipper: case In::LeftMagna: case In::Left: auditIndex = (auditIndex + n - 1) % n; return;
+      case In::Down: case In::RightFlipper: case In::RightMagna: case In::Right: auditIndex = (auditIndex + 1) % n; return;
       case In::Escape: case In::Backspace: case In::Exit: modal = Modal::None; return;
       case In::Enter: case In::Space: case In::StartTap: case In::LaunchBallTap: break;
       default: return;
