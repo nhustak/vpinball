@@ -24,6 +24,7 @@
 #include "ui/live/ImGuiHelpers.h"
 #include "utils/GitHubUpdater.h"
 #include "utils/TableBrowserService.h"
+#include "ui/live/McpRuntime.h"
 
 #include <algorithm>
 #include <array>
@@ -1534,6 +1535,9 @@ void LiveUI::RenderUpdateInstallOverlay()
 
 void LiveUI::UpdateTableBrowserService()
 {
+   // Built-in MCP server: queued remote control work runs here, on the main thread, within a small budget
+   VPX::Mcp::Runtime::Frame();
+
    auto& service = VPX::TableBrowserService::GetInstance();
 
    // Settings are applied at most once per second (the watcher thread only receives copies)

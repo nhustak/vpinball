@@ -24,6 +24,7 @@
 #include "InputSettingsPage.h"
 #include "LoadingPage.h"
 #include "LoggingSettingsPage.h"
+#include "RemoteControlSettingsPage.h"
 #include "MiscSettingsPage.h"
 #include "NudgeSettingsPage.h"
 #include "PluginSettingsPage.h"
@@ -89,6 +90,7 @@ InGameUI::InGameUI(LiveUI &liveUI)
    AddPage("settings/graphics"s, []() { return std::make_unique<GraphicSettingsPage>(); });
    AddPage("settings/input"s, []() { return std::make_unique<InputSettingsPage>(); });
    AddPage("settings/logging"s, []() { return std::make_unique<LoggingSettingsPage>(); });
+   AddPage("settings/remote_control"s, []() { return std::make_unique<RemoteControlSettingsPage>(); });
    AddPage("settings/updates"s, []() { return std::make_unique<UpdateSettingsPage>(); });
    AddPage("settings/misc"s, []() { return std::make_unique<MiscSettingsPage>(); });
    AddPage("settings/nudge"s, []() { return std::make_unique<NudgeSettingsPage>(); });
