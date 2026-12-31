@@ -24,6 +24,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <optional>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -153,9 +154,20 @@ struct TableHit
    bool checked = true; // Pre-selected for import (strong matches)
 };
 
-// "Check Downloads / Import now": the files of the Downloads folder that belong to the table, strong first.
+// "Check Downloads / Import now": every table, backglass, ROM or pack archive of the Downloads folder. The files that
+// belong to the table come first (strong, then possible matches, title start / initials allowed since the user chose
+// the table), then every other download (Strength::None, never pre-selected) so a file whose name says nothing about
+// the table can still be imported for it by hand. Partial downloads, other file types and empty files are left out.
 // handled: file names already imported (still listed, but not pre-selected).
 std::vector<TableHit> FindForTable(const std::vector<DownloadFile>& files, const Target& table, const std::vector<std::string>& handled);
+
+// Reason shown for a download that does not match the table by name
+inline constexpr const char* kOtherDownloadReason = "other download - tick it to import it for this table";
+
+// Target of a manual import ("Assign to table", "Check Downloads"): when the caller did not know where the table
+// is installed, its folder is looked up by VPS game id (installedTablePathOf returns the installed table file, or
+// an empty string), so the files go into the existing folder of that game and year instead of a new folder.
+Target ResolveAssignTarget(Target table, const std::function<std::string(const std::string& gameId)>& installedTablePathOf);
 
 // An unrecognized download
 struct Unrecognized

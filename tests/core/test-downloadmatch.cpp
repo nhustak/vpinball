@@ -214,7 +214,15 @@ TEST_CASE("DownloadMatch: manual check lists the files of one table")
    CHECK(std::find(names.begin(), names.end(), "bk2k_l4 (1).zip") != names.end());
    CHECK(std::find(names.begin(), names.end(), "Black Knight 2000 FullDMD.zip") != names.end());
    CHECK(std::find(names.begin(), names.end(), "archive.zip") != names.end());
-   CHECK(std::find(names.begin(), names.end(), "Babylon 5.zip") == names.end());
+   // Another table's download is still listed (last, never ticked) so it can be imported for this table by hand
+   REQUIRE(std::find(names.begin(), names.end(), "Babylon 5.zip") != names.end());
+   CHECK(hits.back().strength == Strength::None);
+   for (const auto& h : hits)
+      if (h.file == "Babylon 5.zip")
+      {
+         CHECK(h.strength == Strength::None);
+         CHECK_FALSE(h.checked);
+      }
    CHECK(std::find(names.begin(), names.end(), "notes.txt") == names.end());
    for (const auto& h : hits)
    {

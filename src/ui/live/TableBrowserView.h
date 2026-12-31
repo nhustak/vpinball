@@ -156,6 +156,7 @@ private:
    std::vector<VPX::DownloadMatch::TableHit> m_dlHits;       // Check: files found for the table
    std::vector<char> m_dlChecked;
    int m_dlCursor = 0;                                       // Row: files, then the action buttons
+   bool m_dlScrollToCursor = false;                          // Keyboard / cabinet moved the cursor: scroll it into view
    std::string m_dlQuery;                                    // Assign: search text
    std::vector<size_t> m_dlResults;                          // Assign: catalog indexes
    std::vector<VPX::DownloadMatch::Target> m_dlCatalog;

@@ -182,7 +182,8 @@ public:
    // "Unrecognized downloads": recent files not matched to a tracked table
    std::vector<DownloadMatch::Unrecognized> UnrecognizedDownloads() const;
    // Imports the given Downloads files for a table (assigned by hand), on the import thread. Returns false when busy.
-   bool ImportAssigned(const std::vector<std::string>& files, const DownloadMatch::Target& table);
+   // destination (optional): the folder the files go into (the table's existing folder, or the new folder's name)
+   bool ImportAssigned(const std::vector<std::string>& files, const DownloadMatch::Target& table, std::string* destination = nullptr);
    // "Rescan Downloads now": re-checks every file of the Downloads folder, including older ones
    void RescanDownloads();
    std::filesystem::path DownloadsFolder() const;
