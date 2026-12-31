@@ -15,6 +15,7 @@
 
 #include "ui/live/IconsLucide.h"
 #include "ui/live/LiveUI.h"
+#include "utils/CollectionsArt.h"
 #include "utils/CollectionsModel.h"
 #include "utils/CollectionsNav.h"
 #include "utils/TableBrowserService.h"
@@ -32,6 +33,7 @@
 #include <functional>
 #include <limits>
 #include <map>
+#include <set>
 #include <sstream>
 #include <thread>
 
@@ -47,6 +49,7 @@ namespace Health = VPX::TableHealth;
 namespace Col = VPX::Collections;
 namespace Org = VPX::Organizer;
 namespace Prov = VPX::Provenance;
+namespace Art = VPX::CollectionsArt;
 
 namespace
 {
@@ -224,6 +227,10 @@ struct CollectionsState
    std::map<string, Prov::Record> provenance, vpsMatch;
    std::map<string, string> newerMessages;
    vector<Health::IncompleteFolder> incomplete;
+   std::set<size_t> incompleteTables; // Indices in tables of the incomplete folders
+   bool attentionOnly = false;       // Showing only the tables that need attention (broken / warning)
+   int attentionCount = 0;
+   uint64_t attentionCompleted = ~0ull;
 
 
    std::map<string, bool> favoriteOverrides;
@@ -252,6 +259,35 @@ struct CollectionsState
    std::vector<Health::Finding> auditActions; // One action per finding, then Re-check and Close
    std::string auditFocusKey;
    uint64_t auditFocusSince = 0;
+
+   // Artwork ------------------------------------------------------------------------------------------
+   struct ArtEntry
+   {
+      Art::TableArt art;
+      Art::ArtPreference preference = Art::ArtPreference::Auto;
+      bool resolved = false;
+      size_t failedUpTo = 0; // Candidates that failed to decode are skipped
+   };
+   struct ArtJobResult
+   {
+      string key;
+      Art::TableArt art;
+      Art::ArtPreference preference = Art::ArtPreference::Auto;
+   };
+   struct ArtJob
+   {
+      std::atomic<bool> done { false };
+      vector<ArtJobResult> results;
+      vector<std::pair<string, Art::ArtKind>> externalFolders;
+   };
+   std::map<string, ArtEntry> artEntries;
+   std::shared_ptr<ArtJob> artJob;
+   vector<string> artQueue; // Table keys waiting for a lookup (visible ones first)
+   vector<std::pair<string, Art::ArtKind>> externalMediaFolders;
+   bool externalFoldersKnown = false;
+   int artPreference = -1;
+   bool artDownload = false;
+   std::map<string, uint64_t> artDownloadsRequested;
    // Check Downloads / Import now
    VPX::DownloadMatch::Target dlTarget;
    vector<VPX::DownloadMatch::TableHit> dlHits;
@@ -326,6 +362,8 @@ struct CollectionsState
          scan.reset();
          scanned = true;
          dirty = true;
+         artEntries.clear(); // VPS matches / provenance may have changed
+         artQueue.clear();
       }
    }
 
@@ -419,6 +457,286 @@ struct CollectionsState
       dirty = true;
    }
 
+
+   // Artwork ------------------------------------------------------------------------------------------
+   void CheckArtSettings()
+   {
+      const Settings& settings = g_settingsService.GetActiveSettings();
+      const int pref = settings.GetFrontend_CollectionsArt();
+      artDownload = settings.GetFrontend_CollectionsDownloadArt();
+      if (pref != artPreference)
+      {
+         artPreference = pref;
+         // Re-rank on the next lookup: drop resolved entries so they are looked up again (cache hits are cheap)
+         artEntries.clear();
+         artQueue.clear();
+      }
+   }
+
+   static std::vector<std::pair<string, Art::ArtKind>> FindExternalFolders()
+   {
+      vector<string> roots;
+      const string configured = g_settingsService.GetAppSettings().GetFrontend_CollectionsMediaFolders();
+      size_t start = 0;
+      while (start <= configured.size())
+      {
+         const size_t end = configured.find(';', start);
+         const string folder = configured.substr(start, end == string::npos ? string::npos : end - start);
+         if (!folder.empty())
+            roots.push_back(folder);
+         if (end == string::npos)
+            break;
+         start = end + 1;
+      }
+#ifdef _WIN32
+      roots.push_back("C:\\vPinball\\PinUPSystem\\POPMedia");
+      roots.push_back("C:\\PinUPSystem\\POPMedia");
+#endif
+      vector<std::pair<string, Art::ArtKind>> out;
+      for (const string& root : roots)
+         for (auto& f : Art::FindExternalMediaFolders(root))
+            if (std::ranges::find(out, f) == out.end())
+               out.push_back(std::move(f));
+      return out;
+   }
+
+   // Queues a table for an art lookup (visible tables are pushed to the front by the caller order)
+   void RequestArt(int table)
+   {
+      if (table < 0 || table >= static_cast<int>(tableKeys.size()))
+         return;
+      const string& key = tableKeys[table];
+      if (artEntries.contains(key))
+         return;
+      if (std::ranges::find(artQueue, key) == artQueue.end())
+         artQueue.push_back(key);
+   }
+   void RequestArtFront(int table)
+   {
+      if (table < 0 || table >= static_cast<int>(tableKeys.size()))
+         return;
+      const string& key = tableKeys[table];
+      if (artEntries.contains(key))
+         return;
+      if (const auto it = std::ranges::find(artQueue, key); it != artQueue.end())
+         artQueue.erase(it);
+      artQueue.insert(artQueue.begin(), key);
+   }
+
+   void PollArt()
+   {
+      CheckArtSettings();
+      if (artJob && artJob->done.load(std::memory_order_acquire))
+      {
+         for (ArtJobResult& r : artJob->results)
+         {
+            ArtEntry e;
+            e.art = std::move(r.art);
+            e.preference = r.preference;
+            e.resolved = true;
+            artEntries[r.key] = std::move(e);
+         }
+         if (!externalFoldersKnown)
+         {
+            externalMediaFolders = std::move(artJob->externalFolders);
+            externalFoldersKnown = true;
+         }
+         artJob.reset();
+      }
+      if (artJob || artQueue.empty())
+      {
+         MaybeDownloadArt();
+         return;
+      }
+      auto job = std::make_shared<ArtJob>();
+      struct Input
+      {
+         string key;
+         Art::TableArtRequest req;
+      };
+      vector<Input> inputs;
+      const auto catalog = TableBrowserService::GetInstance().GetCatalog();
+      std::map<string, const Vps::Game*> games;
+      if (catalog)
+         for (const Vps::Game& g : catalog->games)
+            games[g.id] = &g;
+      const size_t batch = std::min<size_t>(artQueue.size(), 12);
+      for (size_t i = 0; i < batch; i++)
+      {
+         const string& key = artQueue[i];
+         const auto it = std::ranges::find(tableKeys, key);
+         if (it == tableKeys.end())
+            continue;
+         const size_t t = static_cast<size_t>(it - tableKeys.begin());
+         Input in;
+         in.key = key;
+         in.req.tablePath = tables[t].path;
+         in.req.title = tables[t].title;
+         if (const TableCatalog::Entry* e = EntryOf(static_cast<int>(t)))
+         {
+            in.req.isPack = e->isPack;
+            for (const TableCatalog::Media& m : e->medias)
+            {
+               Art::ArtKind kind = Art::ArtKind::Other;
+               if (StrCompareNoCase(m.type, TableCatalog::MediaType::Wheel))
+                  kind = Art::ArtKind::Wheel;
+               else if (StrCompareNoCase(m.type, TableCatalog::MediaType::Backglass))
+                  kind = Art::ArtKind::Backglass;
+               else if (StrCompareNoCase(m.type, TableCatalog::MediaType::Playfield))
+                  kind = Art::ArtKind::Playfield;
+               else
+                  continue;
+               in.req.catalogMedia.emplace_back(PathToUTF8(m.file), kind);
+            }
+         }
+         if (const auto p = provenance.find(key); p != provenance.end())
+            in.req.provenanceGameId = p->second.vpsGameId;
+         if (const auto v = vps.find(key); v != vps.end())
+            in.req.vpsMatchGameId = v->second.gameId;
+         const string gameId = !in.req.provenanceGameId.empty() ? in.req.provenanceGameId : in.req.vpsMatchGameId;
+         if (const auto g = games.find(gameId); !gameId.empty() && g != games.end())
+         {
+            const Vps::Game& game = *g->second;
+            for (const Vps::FileEntry& w : game.wheelArtFiles)
+               if (!w.imgUrl.empty())
+                  in.req.vpsImages.emplace_back(w.imgUrl, Art::ArtKind::Wheel);
+            if (!game.imgUrl.empty())
+               in.req.vpsImages.emplace_back(game.imgUrl, Art::ArtKind::Backglass);
+            for (const Vps::FileEntry& b : game.b2sFiles)
+               if (!b.imgUrl.empty())
+                  in.req.vpsImages.emplace_back(b.imgUrl, Art::ArtKind::Backglass);
+            // The table file of this table first, then the other VPX tables of the game
+            const size_t chosen = Prov::MatchTableFile(game, PathToUTF8(tablePaths[t].stem()), tables[t].version);
+            if (chosen < game.tableFiles.size() && !game.tableFiles[chosen].imgUrl.empty())
+               in.req.vpsImages.emplace_back(game.tableFiles[chosen].imgUrl, Art::ArtKind::Playfield);
+            for (const Vps::FileEntry& tf : game.tableFiles)
+               if (!tf.imgUrl.empty())
+                  in.req.vpsImages.emplace_back(tf.imgUrl, Art::ArtKind::Playfield);
+         }
+         in.req.vpsCacheFolder = TableBrowserService::CacheFolderFromSettings();
+         in.req.externalMediaFolders = externalMediaFolders;
+         inputs.push_back(std::move(in));
+      }
+      artQueue.erase(artQueue.begin(), artQueue.begin() + static_cast<std::ptrdiff_t>(batch));
+      const bool needFolders = !externalFoldersKnown;
+      const Art::ArtPreference pref = Art::PreferenceFromSetting(artPreference);
+      artJob = job;
+      std::thread(
+         [job, inputs = std::move(inputs), needFolders, pref]()
+         {
+            try
+            {
+               if (needFolders)
+                  job->externalFolders = FindExternalFolders();
+               for (const Input& in : inputs)
+               {
+                  Art::TableArtRequest req = in.req;
+                  if (needFolders)
+                     req.externalMediaFolders = job->externalFolders;
+                  ArtJobResult r;
+                  r.key = in.key;
+                  r.preference = pref;
+                  r.art = Art::ResolveTableArt(req, pref);
+                  job->results.push_back(std::move(r));
+               }
+            }
+            catch (...)
+            {
+            }
+            job->done.store(true, std::memory_order_release);
+         })
+         .detach();
+      MaybeDownloadArt();
+   }
+
+   void MaybeDownloadArt()
+   {
+      if (!artDownload)
+         return;
+      int requested = 0;
+      vector<string> artRetry;
+      for (auto& [key, e] : artEntries)
+      {
+         if (!e.art.candidates.empty())
+            continue;
+         for (const Art::Candidate& c : e.art.missingVps)
+         {
+            if (requested >= 4)
+               return;
+            if (artDownloadsRequested.contains(c.url))
+               continue;
+            std::filesystem::path path;
+            const auto state = TableBrowserService::GetInstance().RequestImage(c.url, path);
+            artDownloadsRequested[c.url] = 1;
+            requested++;
+            if (state == TableBrowserService::ImageState::Ready)
+               artRetry.push_back(key); // Cached meanwhile: look the table up again
+         }
+      }
+      for (const string& key : artRetry)
+         artEntries.erase(key);
+   }
+
+   // The image to show for a table, nullptr while loading or when only the generated tile applies.
+   // Reports the state.
+   std::shared_ptr<Sampler> ArtImage(int table, float w, float h, Art::ArtState& state)
+   {
+      state = Art::ArtState::Pending;
+      if (table < 0 || table >= static_cast<int>(tableKeys.size()))
+         return nullptr;
+      const string& key = tableKeys[table];
+      auto it = artEntries.find(key);
+      if (it == artEntries.end())
+      {
+         RequestArtFront(table);
+         state = Art::ArtState::Loading;
+         return nullptr;
+      }
+      ArtEntry& e = it->second;
+      // A downloaded VPS image may have arrived: retry when nothing was found
+      if (e.art.candidates.size() <= e.failedUpTo)
+      {
+         if (!e.art.missingVps.empty() && artDownload)
+         {
+            for (const Art::Candidate& c : e.art.missingVps)
+            {
+               std::filesystem::path p;
+               // Only checks the cache: RequestImage queues a download, which MaybeDownloadArt already did
+               if (std::filesystem::exists(p = TableKitImagePath(c.url)))
+               {
+                  artEntries.erase(it);
+                  state = Art::ArtState::Loading;
+                  return nullptr;
+               }
+            }
+         }
+         state = Art::ArtState::Generated;
+         return nullptr;
+      }
+      for (size_t i = e.failedUpTo; i < e.art.candidates.size(); i++)
+      {
+         const std::filesystem::path path = PathFromUTF8(e.art.candidates[i].path);
+         if (!ui.m_media)
+            break;
+         const unsigned int dw = static_cast<unsigned int>(std::max(64.f, w * 1.5f));
+         const unsigned int dh = static_cast<unsigned int>(std::max(64.f, h * 1.5f));
+         if (const auto img = ui.m_media->Get(path, dw, dh))
+         {
+            state = Art::ArtState::Ready;
+            return img;
+         }
+         state = Art::ArtState::Loading;
+         return nullptr;
+      }
+      state = Art::ArtState::Generated;
+      return nullptr;
+   }
+
+   std::filesystem::path TableKitImagePath(const string& url) const
+   {
+      return Art::VpsImageCachePath(TableBrowserService::CacheFolderFromSettings(), url);
+   }
+
    // Catalog -> collections -----------------------------------------------------------------------------
    void CheckSignature()
    {
@@ -502,8 +820,10 @@ struct CollectionsState
          tables.push_back(std::move(t));
       }
       // Incomplete table folders (backglass / ROM but no .vpx): listed as broken tables
+      incompleteTables.clear();
       for (const Health::IncompleteFolder &inc : incomplete)
       {
+         incompleteTables.insert(tables.size());
          Col::Table t;
          t.path = PathToUTF8(inc.tablePath);
          t.title = PathToUTF8(inc.folder.filename());
@@ -525,7 +845,29 @@ struct CollectionsState
       Col::Options options;
       options.nowDays = TodayDays();
       options.newDownloadsDays = std::max(1, newDownloadsDays);
-      nav.SetCollections(Col::BuildCollections(tables, rootsNow, options, folders), tableKeys, titles);
+      vector<Col::Collection> built = Col::BuildCollections(tables, rootsNow, options, folders);
+      // Tables that need attention: broken or warning audits (including incomplete folders)
+      vector<int> attention;
+      for (size_t i = 0; i < tablePaths.size(); i++)
+      {
+         const Health::Status hs = Health::SharedCache().StatusOf(tablePaths[i]);
+         if (hs == Health::Status::Broken || hs == Health::Status::Warning)
+            attention.push_back(static_cast<int>(i));
+      }
+      attentionCount = static_cast<int>(attention.size());
+      attentionCompleted = Health::SharedCache().Completed();
+      if (!attention.empty())
+      {
+         Col::Collection c;
+         c.kind = Col::Kind::AllTables;
+         c.id = "attention";
+         c.title = std::to_string(attention.size()) + (attention.size() == 1 ? " table needs attention" : " tables need attention");
+         c.subtitle = "Broken or incomplete tables (missing ROM, table file, ...)";
+         c.tables = std::move(attention);
+         c.totalCount = static_cast<int>(c.tables.size());
+         built.insert(built.begin(), std::move(c));
+      }
+      nav.SetCollections(std::move(built), tableKeys, titles);
       nav.SetSearchText(std::move(search));
       if (!filterText.empty() && nav.Filter() != filterText)
          nav.SetFilter(filterText);
@@ -1322,6 +1664,7 @@ void FrontendUI::UpdateCollectionsHome()
       st.catalogRequested = true;
    }
    st.PollJobs();
+   st.PollArt();
    const uint64_t now = NowTicks();
    if (now - st.lastCheck >= 500)
    {
@@ -1330,6 +1673,12 @@ void FrontendUI::UpdateCollectionsHome()
    }
    if (st.scanRequested && !st.scan)
       st.StartScan();
+   // Startup audit of every table, including the incomplete folders (background, cached)
+   for (const std::filesystem::path &tp : st.tablePaths)
+      Health::RequestAudit(tp);
+   // Audit results arrived: refresh the badges and the "needs attention" list
+   if (!st.dirty && st.attentionCompleted != Health::SharedCache().Completed())
+      st.dirty = true;
    if (st.dirty)
       st.Rebuild();
 
@@ -1517,22 +1866,79 @@ void FrontendUI::DrawCollectionsHome()
    const auto panel = [&](const Col::Rect &r) { dl->AddRectFilled(V(r.x, r.y), V(r.Right(), r.Bottom()), kPanel, corner); };
    const auto clip = [&](const Col::Rect &r) { dl->PushClipRect(V(r.x, r.y), V(r.Right(), r.Bottom()), true); };
 
-   const auto decodedImage = [&](const std::filesystem::path &path, float w, float h) -> std::shared_ptr<Sampler>
+   // Generated tile: era colored panel with the table name, manufacturer and year
+   const auto generatedTile = [&](const Col::Rect &box, const string &title, const string &sub, int era, bool compact)
    {
-      if (path.empty() || !m_media)
-         return nullptr;
-      const unsigned int dw = static_cast<unsigned int>(std::max(64.f, w * io.DisplayFramebufferScale.x));
-      const unsigned int dh = static_cast<unsigned int>(std::max(64.f, h * io.DisplayFramebufferScale.y));
-      return m_media->Get(path, dw, dh);
+      const uint32_t rgb = Art::EraColor(era);
+      const ImU32 base = IM_COL32((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF, 255);
+      const ImU32 dark = IM_COL32(((rgb >> 16) & 0xFF) / 2, ((rgb >> 8) & 0xFF) / 2, (rgb & 0xFF) / 2, 255);
+      dl->AddRectFilledMultiColor(V(box.x, box.y), V(box.x + box.w, box.y + box.h), base, base, dark, dark);
+      dl->PushClipRect(V(box.x, box.y), V(box.x + box.w, box.y + box.h), true);
+      const float tSize = compact ? std::max(9.f, fs * 0.7f) : fs * 1.05f;
+      const float inset = std::max(2.f, pad * 0.5f);
+      const float used = DrawWrapped(dl, bold, tSize, box.x + inset, box.y + inset, IM_COL32(255, 255, 255, 235), title, box.w - 2.f * inset, box.y + box.h - inset);
+      if (!compact && !sub.empty() && box.y + inset + used + fsSmall < box.y + box.h)
+         DrawLabel(dl, font, fsSmall, box.x + inset, box.y + box.h - fsSmall - inset, IM_COL32(255, 255, 255, 190), sub, box.w - 2.f * inset);
+      dl->PopClipRect();
    };
-   const auto artOf = [](const TableCatalog::Entry *e) -> std::filesystem::path
+   const auto tableSub = [&](const Col::Table &t)
    {
-      if (e == nullptr)
-         return {};
-      for (const string *type : { &TableCatalog::MediaType::Wheel, &TableCatalog::MediaType::Backglass, &TableCatalog::MediaType::Playfield })
-         if (e->HasMedia(*type))
-            return e->GetMedia(*type);
-      return {};
+      const string mfr = Col::EffectiveManufacturer(t);
+      const int year = Col::EffectiveYear(t);
+      return mfr + (year > 0 ? (mfr.empty() ? "" : " ") + std::to_string(year) : string());
+   };
+   // Draws a table's art into a box, or its generated tile while loading / when it has none
+   const auto drawTableArt = [&](int t, const Col::Rect &box, bool compact)
+   {
+      if (t < 0 || t >= static_cast<int>(st.tables.size()))
+         return;
+      const Col::Table &tb = st.tables[t];
+      Art::ArtState state = Art::ArtState::Pending;
+      const auto img = st.ArtImage(t, box.w, box.h, state);
+      if (img && !Art::ShowsPlaceholder(state))
+      {
+         dl->AddRectFilled(V(box.x, box.y), V(box.x + box.w, box.y + box.h), IM_COL32(8, 9, 13, 255));
+         DrawImage(img, V(box.x, box.y), V(box.w, box.h));
+      }
+      else
+         generatedTile(box, tb.title, tableSub(tb), static_cast<int>(Col::EraOf(tb)), compact);
+   };
+   const std::function<void(const Col::Collection &, vector<int> &)> collectTables = [&](const Col::Collection &c, vector<int> &out)
+   {
+      for (const int t : c.tables)
+         if (std::ranges::find(out, t) == out.end())
+            out.push_back(t);
+      for (const Col::Collection &child : c.children)
+         collectTables(child, out);
+   };
+   const auto drawGroupArt = [&](const Col::Collection &coll, const Col::Rect &box, bool compact)
+   {
+      vector<int> all;
+      collectTables(coll, all);
+      vector<bool> hasArt(st.tables.size(), false);
+      for (const int t : all)
+      {
+         st.RequestArt(t);
+         if (t >= 0 && t < static_cast<int>(st.tableKeys.size()))
+            if (const auto it = st.artEntries.find(st.tableKeys[t]); it != st.artEntries.end() && !it->second.art.candidates.empty())
+               hasArt[static_cast<size_t>(t)] = true;
+      }
+      const vector<int> pick = Art::MosaicTables(all, hasArt, 4);
+      if (pick.empty())
+      {
+         const float iconSize = std::min(box.h * 0.6f, fs * 4.f);
+         const char *icon = KindIcon(coll.kind);
+         const float iw = font->CalcTextSizeA(iconSize, FLT_MAX, 0.f, icon).x;
+         dl->AddText(font, iconSize, V(box.x + (box.w - iw) * 0.5f, box.y + (box.h - iconSize) * 0.5f), !coll.available ? kTextDim : kAccent, icon);
+         return;
+      }
+      vector<Art::Rect> cells = Art::MosaicCells({ box.x, box.y, box.w, box.h }, pick.size(), std::max(1.f, std::floor(fs * 0.12f)));
+      for (size_t i = 0; i < cells.size() && i < pick.size(); i++)
+      {
+         dl->PushClipRect(V(cells[i].x, cells[i].y), V(cells[i].x + cells[i].w, cells[i].y + cells[i].h), true);
+         drawTableArt(pick[i], { cells[i].x, cells[i].y, cells[i].w, cells[i].h }, compact);
+         dl->PopClipRect();
+      }
    };
 
    // Header: breadcrumb, filter / status
@@ -1554,6 +1960,11 @@ void FrontendUI::DrawCollectionsHome()
          status = "Scanning folders...";
       else
          status = std::to_string(st.nav.Items().size()) + " items";
+      if (st.attentionCount > 0 && st.nav.Filter().empty())
+      {
+         status = std::to_string(st.attentionCount) + (st.attentionCount == 1 ? " table needs attention" : " tables need attention") + "   " + status;
+         statusColor = kWarning;
+      }
       const float statusW = std::min(r.w * 0.45f, font->CalcTextSizeA(fs, FLT_MAX, 0.f, status.c_str()).x);
       const float y = r.y + (r.h - fs * 1.15f) * 0.5f;
       DrawLabel(dl, bold, fs * 1.15f, r.x + pad, y, kText, crumbs, r.w - statusW - 3.f * pad);
@@ -1605,13 +2016,11 @@ void FrontendUI::DrawCollectionsHome()
             if (st.nav.ListView())
             {
                const float th = c.h - 4.f;
+               const Col::Rect thumb { c.x + 2.f, c.y + 2.f, th * 1.6f, th };
                if (table)
-               {
-                  if (const auto img = decodedImage(artOf(st.EntryOf(item.index)), th * 1.6f, th))
-                     DrawImage(img, V(c.x + 2.f, c.y + 2.f), V(th * 1.6f, th));
-               }
+                  drawTableArt(item.index, thumb, true);
                else if (coll)
-                  DrawLabel(dl, font, fs, c.x + pad, c.y + (c.h - fs) * 0.5f, dim ? kTextDim : kAccent, KindIcon(coll->kind), th * 1.6f);
+                  drawGroupArt(*coll, thumb, true);
                const float tx = c.x + th * 1.6f + pad * 1.5f;
                const float subW = std::min(c.w * 0.35f, font->CalcTextSizeA(fsSmall, FLT_MAX, 0.f, sub.c_str()).x);
                DrawLabel(dl, font, fs, tx, c.y + (c.h - fs) * 0.5f, dim ? kTextDim : kText, title, c.Right() - tx - subW - 2.f * pad);
@@ -1622,19 +2031,9 @@ void FrontendUI::DrawCollectionsHome()
                const float textH = fs * 2.3f;
                const Col::Rect art { c.x + pad * 0.5f, c.y + pad * 0.5f, c.w - pad, std::max(1.f, c.h - textH - pad) };
                if (table)
-               {
-                  if (const auto img = decodedImage(artOf(st.EntryOf(item.index)), art.w, art.h))
-                     DrawImage(img, V(art.x, art.y), V(art.w, art.h));
-                  else
-                     DrawWrapped(dl, bold, fs * 1.1f, art.x + pad, art.y + pad, kTextDim, title, art.w - 2.f * pad, art.Bottom());
-               }
+                  drawTableArt(item.index, art, false);
                else if (coll)
-               {
-                  const float iconSize = std::min(art.h * 0.6f, fs * 4.f);
-                  const char *icon = KindIcon(coll->kind);
-                  const float iw = font->CalcTextSizeA(iconSize, FLT_MAX, 0.f, icon).x;
-                  dl->AddText(font, iconSize, V(art.x + (art.w - iw) * 0.5f, art.y + (art.h - iconSize) * 0.5f), dim ? kTextDim : kAccent, icon);
-               }
+                  drawGroupArt(*coll, art, false);
                DrawLabel(dl, bold, fs, c.x + pad, c.Bottom() - textH, dim ? kTextDim : kText, title, c.w - 2.f * pad);
                DrawLabel(dl, font, fsSmall, c.x + pad, c.Bottom() - textH + fs * 1.15f, kTextDim, sub, c.w - 2.f * pad);
             }
@@ -1682,18 +2081,20 @@ void FrontendUI::DrawCollectionsHome()
       {
          const Col::Table &t = st.tables[*focusedTable];
          favorite = t.favorite;
-         const TableCatalog::Entry *const e = st.EntryOf(*focusedTable);
          y += DrawWrapped(dl, bold, fs * 1.3f, x, y, kText, (t.favorite ? ICON_LC_STAR " " : "") + t.title, w, infoBottom) + pad * 0.5f;
          // Backglass and playfield
-         const float imgH = std::min((infoBottom - y) * 0.42f, w * 0.38f);
-         if (e && imgH > fs * 2.f)
+         const float imgH = std::min((infoBottom - y) * 0.5f, w * 0.62f);
+         if (imgH > fs * 2.f)
          {
-            const float half = (w - pad) * 0.5f;
-            if (const auto bg = decodedImage(e->HasMedia(TableCatalog::MediaType::Backglass) ? e->GetMedia(TableCatalog::MediaType::Backglass) : std::filesystem::path(), half, imgH))
-               DrawImage(bg, V(x, y), V(half, imgH));
-            if (const auto pf = decodedImage(e->HasMedia(TableCatalog::MediaType::Playfield) ? e->GetMedia(TableCatalog::MediaType::Playfield) : std::filesystem::path(), half, imgH))
-               DrawImage(pf, V(x + half + pad, y), V(half, imgH));
-            y += imgH + pad * 0.5f;
+            drawTableArt(*focusedTable, { x, y, w, imgH }, false);
+            y += imgH + pad * 0.3f;
+            if (const auto it = st.artEntries.find(st.tableKeys[*focusedTable]); it != st.artEntries.end() && !it->second.art.candidates.empty())
+            {
+               const Art::Candidate &best = it->second.art.candidates.front();
+               DrawLabel(dl, font, fsSmall * 0.9f, x, y, kTextDim, string("Art: ") + Art::ArtSourceName(best.source), w);
+               y += fsSmall + pad * 0.2f;
+            }
+            y += pad * 0.2f;
          }
          const auto line = [&](const string &text, ImU32 color)
          {
@@ -1742,6 +2143,14 @@ void FrontendUI::DrawCollectionsHome()
       else if (focusedColl)
       {
          y += DrawWrapped(dl, bold, fs * 1.3f, x, y, kText, string(KindIcon(focusedColl->kind)) + " " + focusedColl->title, w, infoBottom) + pad * 0.5f;
+         {
+            const float mh = std::min((infoBottom - y) * 0.5f, w * 0.5f);
+            if (mh > fs * 2.f)
+            {
+               drawGroupArt(*focusedColl, { x, y, w, mh }, false);
+               y += mh + pad * 0.5f;
+            }
+         }
          if (!focusedColl->subtitle.empty())
             y += DrawWrapped(dl, font, fsSmall, x, y, kTextDim, focusedColl->subtitle, w, infoBottom) + fsSmall * 0.2f;
          if (!focusedColl->folderPath.empty() && focusedColl->folderPath != focusedColl->subtitle)

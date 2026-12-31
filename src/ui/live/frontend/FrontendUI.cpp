@@ -2081,6 +2081,21 @@ void FrontendUI::Update()
       g_settingsService.GetAppSettings().Save();
    }
 
+   // Startup audit: every table of the library is audited in the background (cached, non-blocking), so the
+   // badges of all tiles / rows are ready without focusing each table. Re-queued when the library changes.
+   {
+      static const void* s_auditedCatalog = nullptr;
+      static size_t s_auditedCount = 0;
+      const vector<TableCatalog::Entry>& entries = m_catalog.GetEntries();
+      if (s_auditedCatalog != static_cast<const void*>(&m_catalog) || s_auditedCount != entries.size())
+      {
+         s_auditedCatalog = &m_catalog;
+         s_auditedCount = entries.size();
+         for (const TableCatalog::Entry& e : entries)
+            VPX::TableHealth::RequestAudit(e.tablePath);
+      }
+   }
+
    // Classic wheel: health badge and audit summary of the selected table (the Collections home draws its own)
    if (!IsCollectionsHome() && selected != nullptr && !m_liveUI.IsInGameUIOpened() && !m_liveUI.IsTableBrowserOpen() && m_tableLoad == nullptr)
    {

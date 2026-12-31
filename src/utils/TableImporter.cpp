@@ -242,6 +242,13 @@ namespace
          r.message += " - " + packNotes;
       if (identical > 0)
          r.message += ", " + std::to_string(identical) + " already present";
+      // Backglass-only (and / or ROM) downloads: the table file itself is still missing
+      if (tables == 0)
+      {
+         const std::string missing = VPX::TableHealth::MissingTableFileImportMessage(r.tableFolder);
+         if (!missing.empty())
+            r.message = missing;
+      }
    }
 
    // Uniform view over .zip (miniz), .7z (LZMA SDK), .rar (libarchive) archives and 7-Zip output folders

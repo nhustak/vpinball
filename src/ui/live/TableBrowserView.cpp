@@ -1358,10 +1358,20 @@ void TableBrowserView::RenderChecklist(const Vps::Game& game, size_t tableIndex)
          : item.state == TableKit::ItemState::Included                  ? kIncludedText
          : item.state == TableKit::ItemState::Missing && item.required  ? kErrorText
                                                                          : style.Colors[ImGuiCol_TextDisabled];
+      // The table file is missing but other pieces are there (backglass-only download): point at the Table row and its link first
+      const bool highlightTable = item.kind == TableKit::ItemKind::Table && item.state == TableKit::ItemState::Missing
+         && std::ranges::any_of(list.items, [](const TableKit::ChecklistItem& o) { return o.kind != TableKit::ItemKind::Table && o.state == TableKit::ItemState::Installed; });
+      if (highlightTable)
+         ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, IM_COL32(120, 30, 28, 160));
       ImGui::TableSetColumnIndex(0);
-      ImGui::TextColored(color, "%s", StateIcon(item.state));
+      ImGui::TextColored(highlightTable ? ImVec4(1.f, 0.85f, 0.3f, 1.f) : color, "%s", StateIcon(item.state));
       ImGui::TableSetColumnIndex(1);
       ImGui::TextWrapped("%s", item.label.c_str());
+      if (highlightTable)
+      {
+         ImGui::SameLine();
+         ImGui::TextColored(ImVec4(1.f, 0.85f, 0.3f, 1.f), "  <- table file (.vpx) still needed");
+      }
       string sub = std::format("{} - {}", item.required ? "required" : "optional", StateText(item.state));
       if (!item.detail.empty())
          sub += "  " + item.detail;
@@ -1660,7 +1670,10 @@ std::vector<TableBrowserView::StatusLine> TableBrowserView::BuildStatusLines() c
       if (kit.complete)
          continue;
       if (tracked++ < 2)
-         lines.push_back({ 2, std::format(ICON_LC_TRIANGLE_ALERT " {} - {}", kit.list.displayName, TableKit::MissingSummary(kit.list)) });
+      {
+         const bool tableMissing = std::ranges::any_of(TableKit::MissingRequired(kit.list), [](const TableKit::ChecklistItem* i) { return i->kind == TableKit::ItemKind::Table; });
+         lines.push_back({ 2, std::format(ICON_LC_TRIANGLE_ALERT " {} - {}", kit.list.displayName, tableMissing ? "waiting for table file"s : TableKit::MissingSummary(kit.list)) });
+      }
       else
          more++;
    }

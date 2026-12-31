@@ -642,6 +642,8 @@ set(VPX_SOURCES
    src/utils/FrontendButtonActions.h
    src/utils/TableBrowserNav.cpp
    src/utils/TableBrowserNav.h
+   src/utils/CollectionsArt.cpp
+   src/utils/CollectionsArt.h
    src/utils/CollectionsModel.cpp
    src/utils/CollectionsModel.h
    src/utils/CollectionsNav.cpp
@@ -1179,6 +1181,7 @@ set_source_files_properties(
    src/utils/FrontendButtonActions.cpp
    src/utils/TableBrowserNav.cpp
    src/utils/InputLayers.cpp
+   src/utils/CollectionsArt.cpp
    src/utils/CollectionsModel.cpp
    src/utils/CollectionsNav.cpp
    src/utils/TableOrganizer.cpp

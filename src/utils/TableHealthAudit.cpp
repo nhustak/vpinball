@@ -1057,6 +1057,27 @@ std::string IncompleteImportSummary(const fs::path& tableFolder)
    return "Already imported: " + have + ". Missing: table file (.vpx)";
 }
 
+bool FolderLacksTableFile(const fs::path& tableFolder)
+{
+   if (tableFolder.empty())
+      return false;
+   std::error_code ec;
+   if (!fs::is_directory(tableFolder, ec))
+      return false;
+   return !ContentsOf(tableFolder).hasTable;
+}
+
+std::string MissingTableFileImportMessage(const fs::path& tableFolder)
+{
+   if (!FolderLacksTableFile(tableFolder))
+      return {};
+   const FolderContents c = ContentsOf(tableFolder);
+   if (!c.hasBackglass && !c.hasRom)
+      return {};
+   const std::string what = c.hasBackglass && c.hasRom ? "backglass and ROM" : c.hasBackglass ? "backglass" : "ROM";
+   return "Imported " + what + "; table file (.vpx) still needed";
+}
+
 Report Audit(const Folders& folders, const AuditOptions& options)
 {
    Report r;

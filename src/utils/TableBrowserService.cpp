@@ -1356,8 +1356,18 @@ void TableBrowserService::EvaluateKit(Kit& kit, const std::string& installedTabl
          CollectNames(tableFolder, false, ".directb2s", backglasses);
          s.backglassBesideTable = backglasses.contains(lowerCase(PathToUTF8(table.stem())));
       }
+      else if (std::filesystem::is_directory(table.parent_path(), ec))
+      {
+         // Incomplete table folder (backglass / ROM imported, no .vpx yet): the table itself is still missing
+         tableFolder = table.parent_path();
+         std::set<std::string> tables, backglasses;
+         CollectNames(tableFolder, false, ".vpx", tables);
+         CollectNames(tableFolder, false, ".directb2s", backglasses);
+         s.tableInstalled = !tables.empty();
+         s.backglassBesideTable = !backglasses.empty();
+      }
    }
-   if (!s.tableInstalled && !folders.importRoot.empty())
+   if (!s.tableInstalled && tableFolder.empty() && !folders.importRoot.empty())
    {
       // Not in the library (yet): the folder an import of this table goes to
       tableFolder = folders.importRoot / PathFromUTF8OrString(TableImport::MakeSafeFolderName(kit.list.displayName));

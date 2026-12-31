@@ -202,6 +202,13 @@ std::filesystem::path IncompleteTablePath(const std::filesystem::path& folder);
 // "Already imported: ROM, backglass. Missing: table file (.vpx)" when the folder of the table has no table
 // file but holds a ROM / backglass; empty otherwise.
 std::string IncompleteImportSummary(const std::filesystem::path& tableFolder);
+// True when the folder holds no .vpx / .vpz (and is not a folder pack)
+bool FolderLacksTableFile(const std::filesystem::path& tableFolder);
+// After an import that wrote files but no .vpx into a folder that still has no table file:
+// "Imported backglass; table file (.vpx) still needed" ("Imported ROM; ...", "Imported backglass and ROM; ...").
+// Empty when the folder has a table file or nothing relevant was written.
+std::string MissingTableFileImportMessage(const std::filesystem::path& tableFolder);
+
 
 // Splits a ';'-separated registry path list
 std::vector<std::filesystem::path> SplitPathList(std::string_view list);

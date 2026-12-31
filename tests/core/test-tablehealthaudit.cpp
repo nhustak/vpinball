@@ -517,3 +517,43 @@ TEST_CASE("TableHealth: folders with a backglass / ROM but no table file are inc
    CHECK_FALSE(cache.Get(found[1].tablePath).has_value());
    fs::remove_all(root);
 }
+
+TEST_CASE("TableHealth: backglass-only / ROM-only imports report that the table file is still needed")
+{
+   const fs::path root = TempRoot("b2sonly");
+   // The four cabinet folders: backglass-only zips plus ROMs, no .vpx
+   const char* names[] = { "GoldenEye", "Big Trouble in Little China", "Black Knight", "Black Knight 2000 (Williams 1989)" };
+   for (const char* n : names)
+   {
+      const fs::path f = root / n;
+      Write(f / (std::string(n) + ".directb2s"), "b2s");
+      Write(f / "pinmame" / "roms" / "rom.zip", "rom");
+   }
+   const std::vector<IncompleteFolder> found = FindIncompleteTableFolders({ root });
+   REQUIRE(found.size() == 4);
+   for (const IncompleteFolder& f : found)
+   {
+      FolderInputs in;
+      in.tablePath = f.tablePath;
+      const Report r = Audit(ResolveFolders(in));
+      CHECK(r.status == Status::Broken);
+      REQUIRE(!r.findings.empty());
+      CHECK(r.findings[0].summary == "Table file (.vpx) missing: only the backglass/ROM were downloaded");
+      CHECK(r.findings[0].action == Action::GetTableFile);
+      CHECK(MissingTableFileImportMessage(f.folder) == "Imported backglass and ROM; table file (.vpx) still needed");
+   }
+   const fs::path b2s = root / "OnlyB2S";
+   Write(b2s / "x.directb2s", "b2s");
+   CHECK(MissingTableFileImportMessage(b2s) == "Imported backglass; table file (.vpx) still needed");
+   const fs::path rom = root / "OnlyRom";
+   Write(rom / "pinmame" / "roms" / "x.zip", "rom");
+   CHECK(MissingTableFileImportMessage(rom) == "Imported ROM; table file (.vpx) still needed");
+   // A folder with its table file: the normal import message stays
+   const fs::path ok = root / "Complete";
+   Write(ok / "Complete.vpx", "x");
+   Write(ok / "Complete.directb2s", "b2s");
+   CHECK(MissingTableFileImportMessage(ok).empty());
+   CHECK_FALSE(FolderLacksTableFile(ok));
+   CHECK(FolderLacksTableFile(b2s));
+   fs::remove_all(root);
+}
