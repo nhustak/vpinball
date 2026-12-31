@@ -201,10 +201,11 @@ public:
 
    Result Apply(Command command, uint64_t nowMs = 0, char letter = 0);
 
-   // Mouse (the same focus as the keyboard / cabinet controls). FocusItem / FocusButton move the focus (Moved, or
-   // None when nothing changed); ClickItem focuses an item and opens it when it is a collection (a table is only
-   // selected); DoubleClickItem activates it (launches a table); PressButton focuses and presses a details button;
-   // PointerBack is Back, except at the top level where it never quits (quitting takes Exit / Esc).
+   // Mouse (the same focus as the keyboard / cabinet controls; hovering never moves it). FocusItem / FocusButton
+   // move the focus (Moved, or None when nothing changed); ClickItem selects any tile (collection, group, folder,
+   // smart group, utility, search result or table) without opening it; DoubleClickItem activates it exactly like
+   // Enter (opens a collection, launches a table); PressButton focuses and presses a details button; PointerBack is
+   // Back, except at the top level where it never quits (quitting takes Exit / Esc).
    Result FocusItem(int index);
    Result FocusButton(int index);
    Result ClickItem(int index, uint64_t nowMs = 0);

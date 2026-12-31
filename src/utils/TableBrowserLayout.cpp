@@ -137,4 +137,55 @@ uint64_t HeldDisappearTick(uint64_t disappearTick, uint64_t lastTick, uint64_t n
    return disappearTick + (nowTick - lastTick);
 }
 
+
+LibraryState LibraryStateOf(bool inLibrary, bool hasInstalledPath, bool tableFileExists, bool tableFolderExists)
+{
+   if (!inLibrary)
+      return LibraryState::NotInstalled;
+   if (!hasInstalledPath || tableFileExists)
+      return LibraryState::Installed; // In the library index (its path not known yet): trust the index
+   return tableFolderExists ? LibraryState::Incomplete : LibraryState::NotInstalled;
+}
+
+bool PassesInstallFilter(InstallFilter filter, LibraryState state)
+{
+   switch (filter)
+   {
+   case InstallFilter::All: return true;
+   case InstallFilter::Installed: return state == LibraryState::Installed;
+   case InstallFilter::Incomplete: return state == LibraryState::Incomplete;
+   case InstallFilter::NotInstalled: return state == LibraryState::NotInstalled;
+   }
+   return true;
+}
+
+InstallFilter ToggleInstallFilter(InstallFilter current, InstallFilter pressed)
+{
+   return pressed == current ? InstallFilter::All : pressed;
+}
+
+const char* InstallFilterLabel(InstallFilter filter)
+{
+   switch (filter)
+   {
+   case InstallFilter::All: return "All";
+   case InstallFilter::Installed: return "Installed";
+   case InstallFilter::Incomplete: return "Incomplete";
+   case InstallFilter::NotInstalled: return "Not installed";
+   }
+   return "All";
+}
+
+LibraryBadge BadgeOf(LibraryState state)
+{
+   constexpr auto rgba = [](uint32_t r, uint32_t g, uint32_t b, uint32_t a) { return (a << 24) | (b << 16) | (g << 8) | r; };
+   switch (state)
+   {
+   case LibraryState::Installed: return { "INSTALLED", rgba(24, 120, 48, 255), rgba(255, 255, 255, 255), rgba(46, 160, 67, 40) };
+   case LibraryState::Incomplete: return { "INCOMPLETE", rgba(245, 166, 35, 255), rgba(20, 20, 20, 255), rgba(245, 166, 35, 40) };
+   case LibraryState::NotInstalled: break;
+   }
+   return {};
+}
+
 }

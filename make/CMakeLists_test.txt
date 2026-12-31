@@ -38,6 +38,7 @@ set(VPX_TEST_SOURCES
    tests/core/test-collectionsmodel.cpp
    tests/core/test-collectionsnav.cpp
    tests/core/test-collectionsmouse.cpp
+   tests/core/test-frontendnotices.cpp
    tests/core/test-exitfeedback.cpp
    tests/core/test-tableorganizer.cpp
    tests/core/test-tableprovenance.cpp

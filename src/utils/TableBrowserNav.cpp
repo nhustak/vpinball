@@ -17,6 +17,7 @@ Zone ZoneOf(Kind kind)
    case Kind::VpxOnly:
    case Kind::HideInstalled:
    case Kind::DownloadsOnly:
+   case Kind::InstallFilter:
    case Kind::Refresh:
    case Kind::GetSevenZip:
    case Kind::DismissSevenZip:
@@ -50,6 +51,7 @@ const char* KindName(Kind kind)
    case Kind::VpxOnly: return "VPX only";
    case Kind::HideInstalled: return "Hide installed";
    case Kind::DownloadsOnly: return "Downloads";
+   case Kind::InstallFilter: return "Installed filter";
    case Kind::Refresh: return "Refresh";
    case Kind::GetSevenZip: return "Get 7-Zip";
    case Kind::DismissSevenZip: return "Dismiss 7-Zip hint";
