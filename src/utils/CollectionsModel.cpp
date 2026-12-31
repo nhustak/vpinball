@@ -91,6 +91,25 @@ int EffectiveYear(const Table& table)
    return table.year > 0 ? table.year : 0;
 }
 
+const char* EmptyCollectionText(Kind kind)
+{
+   switch (kind)
+   {
+   case Kind::Favorites: return "No favorites yet";
+   case Kind::RecentlyPlayed: return "Nothing played yet";
+   case Kind::MostPlayed: return "Nothing played yet";
+   case Kind::NewDownloads: return "No new downloads";
+   case Kind::Utility: return "No utility tables";
+   case Kind::Folder: return "No tables in this folder";
+   case Kind::AllTables:
+   case Kind::ByManufacturer:
+   case Kind::ByDecade:
+   case Kind::ByEra:
+   case Kind::Group: return "No tables yet";
+   }
+   return "No tables yet";
+}
+
 const char* EraName(Era era)
 {
    switch (era)

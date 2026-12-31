@@ -610,6 +610,22 @@ vector<uint8_t> read_file(const std::filesystem::path& filename, const bool bina
    return data;
 }
 
+std::optional<vector<uint8_t>> try_read_file(const std::filesystem::path& filename)
+{
+   std::ifstream file(filename, std::ios::binary | std::ios::ate);
+   if (!file)
+      return std::nullopt;
+   const std::streamoff size = file.tellg();
+   if (size < 0)
+      return std::nullopt;
+   vector<uint8_t> data(static_cast<size_t>(size));
+   file.seekg(0, std::ios::beg);
+   file.read(reinterpret_cast<char*>(data.data()), static_cast<std::streamsize>(data.size()));
+   if (!file && !file.eof())
+      return std::nullopt;
+   return data;
+}
+
 void write_file(const std::filesystem::path& filename, const vector<uint8_t>& data, const bool binary)
 {
    std::ofstream file(filename, binary ? (std::ios::binary | std::ios::trunc) : std::ios::trunc);

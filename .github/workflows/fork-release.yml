@@ -20,6 +20,19 @@ on:
         required: false
         default: true
         type: boolean
+      runner:
+        description: 'Build machine: pinball (self-hosted, fast, incremental) or hosted (GitHub windows-2025-vs2026, use if Pinball is offline)'
+        required: false
+        default: pinball
+        type: choice
+        options:
+          - pinball
+          - hosted
+      publish_run_id:
+        description: 'Build once: publish the artifacts of this earlier successful dry-run (same commit and version) instead of rebuilding'
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: write
@@ -34,13 +47,23 @@ env:
 jobs:
   release-windows-bgfx:
     name: Build & Release Windows x64 (BGFX)
-    runs-on: windows-2025-vs2026
+    # Default: Nick's "Pinball" PC as a self-hosted runner (24 threads, build dirs kept between runs).
+    # Fallback: dispatch with runner=hosted to build on a GitHub-hosted image instead.
+    runs-on: ${{ (github.event_name == 'workflow_dispatch' && inputs.runner == 'hosted') && 'windows-2025-vs2026' || fromJSON('["self-hosted","windows","pinball"]') }}
+    env:
+      PREBUILT_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_run_id || '' }}
+      # Better MSVC parallelism inside MSBuild (/MP across projects, scheduler shared by all cl.exe)
+      UseMultiToolTask: 'true'
+      EnforceProcessCountAcrossBuilds: 'true'
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
         with:
           fetch-depth: 0
+          # Keep untracked build outputs (.build, external, third-party) on the self-hosted runner so
+          # builds are incremental. Hosted runners start from a fresh VM, so this changes nothing there.
+          clean: false
 
       - name: Resolve release metadata
         id: meta
@@ -82,21 +105,72 @@ jobs:
           Write-Host "Create release:  $createRelease"
           Write-Host "Pre-release:     $prerelease"
 
+      - name: Download prebuilt artifacts (build once)
+        if: env.PREBUILT_RUN != ''
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $runId = "$env:PREBUILT_RUN".Trim()
+          $run = gh run view $runId -R "${{ github.repository }}" --json headSha,conclusion,workflowName | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { throw "Could not read run $runId" }
+          if ($run.workflowName -ne '${{ github.workflow }}') { throw "Run $runId is '$($run.workflowName)', not '${{ github.workflow }}'" }
+          if ($run.conclusion -ne 'success') { throw "Run $runId did not succeed ($($run.conclusion))" }
+          if ($run.headSha -ne '${{ github.sha }}') { throw "Run $runId built $($run.headSha), but this run is for ${{ github.sha }}. Dispatch the release on the same commit." }
+          if (Test-Path dist) { Remove-Item dist -Recurse -Force }
+          $name = "VPinballX-BGFX-${{ steps.meta.outputs.version }}-win-x64"
+          gh run download $runId -R "${{ github.repository }}" -n $name -D dist
+          if ($LASTEXITCODE -ne 0) { throw "Run $runId has no artifact named $name (was the dry run made with the same version?)" }
+          $expected = @("dist/VPinballX-BGFX-${{ steps.meta.outputs.version }}-win-x64-Setup.exe", "dist/VPinballX-BGFX-${{ steps.meta.outputs.version }}-win-x64-portable.zip", 'dist/SHA256SUMS.txt')
+          foreach ($p in $expected) { if (-not (Test-Path -LiteralPath $p)) { throw "Missing $p in run $runId artifacts" } }
+          Push-Location dist
+          foreach ($line in Get-Content SHA256SUMS.txt) {
+            if ($line -match '^([0-9a-fA-F]{64})\s+\*?(.+)$') {
+              $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $Matches[2].Trim()).Hash
+              if ($actual -ne $Matches[1].ToUpper()) { throw "Checksum mismatch for $($Matches[2])" }
+            }
+          }
+          Pop-Location
+          Write-Host "Publishing the artifacts built by run $runId (no rebuild)."
+
       - name: Setup MSBuild
+        if: env.PREBUILT_RUN == ''
         uses: microsoft/setup-msbuild@v3
 
       - name: Install MSYS2 build tools
+        if: env.PREBUILT_RUN == ''
         shell: bash
         run: |
-          /c/msys64/usr/bin/bash.exe -l -c "pacman -S --noconfirm make diffutils nasm bison git autoconf automake libtool"
-          /c/msys64/usr/bin/bash.exe -l -c "pacman -S --noconfirm mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-zlib mingw-w64-ucrt-x86_64-libwinpthread mingw-w64-ucrt-x86_64-libiconv mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-tools"
+          PKGS1="make diffutils nasm bison git autoconf automake libtool"
+          PKGS2="mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-zlib mingw-w64-ucrt-x86_64-libwinpthread mingw-w64-ucrt-x86_64-libiconv mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-tools"
+          if [ "${{ runner.environment }}" = "self-hosted" ]; then
+            # The self-hosted runner keeps its MSYS2 install; never let pacman prompt or hang a release.
+            if [ -x /c/msys64/usr/bin/bash.exe ] && /c/msys64/usr/bin/bash.exe -l -c "pacman -Q $PKGS1 $PKGS2" >/dev/null 2>&1; then
+              echo "MSYS2 build tools already installed"
+            else
+              echo "::warning::MSYS2 build tools are not installed on this runner. Cached third-party libraries still work, but if any must be rebuilt, re-run with runner=hosted."
+            fi
+            exit 0
+          fi
+          /c/msys64/usr/bin/bash.exe -l -c "pacman -S --needed --noconfirm $PKGS1"
+          /c/msys64/usr/bin/bash.exe -l -c "pacman -S --needed --noconfirm $PKGS2"
 
       - name: Calculate external cache hash
+        if: env.PREBUILT_RUN == ''
         shell: bash
         run: |
-          echo "EXT_HASH=$(cat platforms/config.sh platforms/windows-x64/external.sh | sha256sum | cut -c1-12)" >> "$GITHUB_ENV"
+          EXT_HASH=$(cat platforms/config.sh platforms/windows-x64/external.sh | sha256sum | cut -c1-12)
+          echo "EXT_HASH=$EXT_HASH" >> "$GITHUB_ENV"
+          # Self-hosted: external/ is kept between runs, so only pull the GitHub cache when it is missing or stale
+          if [ -f external/.ext-hash ] && [ "$(cat external/.ext-hash)" = "$EXT_HASH" ]; then
+            echo "EXT_LOCAL=true" >> "$GITHUB_ENV"
+          else
+            echo "EXT_LOCAL=false" >> "$GITHUB_ENV"
+          fi
 
       - name: Restore external third-party cache
+        # Self-hosted keeps external/ between runs and only restores when it is missing or stale
+        if: env.PREBUILT_RUN == '' && env.EXT_LOCAL != 'true'
         id: cache
         uses: actions/cache/restore@v5
         with:
@@ -106,14 +180,16 @@ jobs:
             windows-x64-Release-external-
 
       - name: Build and stage external third-party libraries
+        if: env.PREBUILT_RUN == ''
         shell: bash
         run: |
           # The guard retries and checks the downloads, including those of the dependencies' own build scripts
           ./platforms/download-guard/test.sh
           PATH="$PWD/platforms/download-guard:$PATH" BUILD_TYPE=Release ./platforms/windows-x64/external.sh
+          echo "$EXT_HASH" > external/.ext-hash
 
       - name: Clean external cache
-        if: steps.cache.outputs.cache-hit != 'true'
+        if: env.PREBUILT_RUN == '' && runner.environment == 'github-hosted' && steps.cache.outputs.cache-hit != 'true'
         shell: bash
         run: |
           find external -type d -name ".git" -exec rm -rf {} + 2>/dev/null || true
@@ -121,13 +197,14 @@ jobs:
           find external \( -name "*.o" -o -name "*.obj" \) -delete 2>/dev/null || true
 
       - name: Save external third-party cache
-        if: steps.cache.outputs.cache-hit != 'true'
+        if: env.PREBUILT_RUN == '' && runner.environment == 'github-hosted' && steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v5
         with:
           path: external
           key: windows-x64-Release-external-${{ env.EXT_HASH }}
 
       - name: Stamp git_version.h
+        if: env.PREBUILT_RUN == ''
         shell: bash
         run: |
           perl -i -pe "s/9999/${{ steps.meta.outputs.revision }}/g" src/core/git_version.h
@@ -135,29 +212,45 @@ jobs:
           perl -i -pe 's/#define VP_FORK_RELEASE_TAG "dev"/#define VP_FORK_RELEASE_TAG "${{ steps.meta.outputs.tag }}"/' src/core/git_version.h
 
       - name: Build Release_BGFX x64
+        if: env.PREBUILT_RUN == ''
         shell: pwsh
         run: |
           .\make\build_win_bgfx.ps1 -Configuration Release_BGFX -Platform x64 -VsVersion 2026 -RegenerateSolution
 
       - name: Ensure Inno Setup is available
+        if: env.PREBUILT_RUN == ''
         shell: pwsh
         run: |
           $iscc = Get-Command ISCC.exe -ErrorAction SilentlyContinue
-          $defaultPath = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
-          if (-not $iscc -and -not (Test-Path -LiteralPath $defaultPath)) {
-            Write-Host "ISCC.exe not preinstalled; installing Inno Setup via Chocolatey..."
-            choco install innosetup --no-progress -y
+          $candidates = @(
+            (Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'),
+            (Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe')
+          )
+          $found = $candidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+          if (-not $iscc -and -not $found) {
+            if ("${{ runner.environment }}" -eq 'self-hosted') {
+              Write-Host "ISCC.exe not installed; installing Inno Setup per-user via winget..."
+              winget install --id JRSoftware.InnoSetup -e --scope user --silent --accept-package-agreements --accept-source-agreements --disable-interactivity
+            }
+            else {
+              Write-Host "ISCC.exe not preinstalled; installing Inno Setup via Chocolatey..."
+              choco install innosetup --no-progress -y
+            }
           }
           else {
-            Write-Host "Inno Setup found: $(if ($iscc) { $iscc.Source } else { $defaultPath })"
+            Write-Host "Inno Setup found: $(if ($iscc) { $iscc.Source } else { $found })"
           }
 
       - name: Package installer, portable zip, and SHA256SUMS
+        if: env.PREBUILT_RUN == ''
         shell: pwsh
         run: |
+          # dist/ survives between runs on the self-hosted runner; never ship a previous version's files
+          if (Test-Path dist) { Remove-Item dist -Recurse -Force }
           .\make\package_win_bgfx.ps1 -Version "${{ steps.meta.outputs.version }}" -OutputDir dist
 
       - name: Upload workflow artifacts
+        if: env.PREBUILT_RUN == ''
         uses: actions/upload-artifact@v7
         with:
           name: VPinballX-BGFX-${{ steps.meta.outputs.version }}-win-x64

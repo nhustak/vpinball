@@ -6,6 +6,7 @@
 
 #include "utils/CollectionsModel.h"
 #include "utils/VpsCatalog.h"
+#include "ui/live/IconsLucide.h"
 
 #include "doctest.h"
 
@@ -586,4 +587,38 @@ TEST_CASE("Utility tables: startup audit needs-attention count leaves hidden uti
    }
    CHECK(shown == 5);
    CHECK(hidden == 2);
+}
+
+TEST_CASE("Collections model: empty collections have a readable empty state caption")
+{
+   for (const Kind k : { Kind::Favorites, Kind::RecentlyPlayed, Kind::MostPlayed, Kind::NewDownloads, Kind::AllTables, Kind::Folder, Kind::ByManufacturer,
+           Kind::ByDecade, Kind::ByEra, Kind::Group, Kind::Utility })
+   {
+      const std::string text = EmptyCollectionText(k);
+      CHECK_FALSE(text.empty());
+      CHECK(text.size() <= 26); // Fits under the icon of a home tile
+      CHECK(text.find('?') == std::string::npos);
+   }
+   CHECK(std::string(EmptyCollectionText(Kind::RecentlyPlayed)) == "Nothing played yet");
+   CHECK(std::string(EmptyCollectionText(Kind::MostPlayed)) == "Nothing played yet");
+   CHECK(std::string(EmptyCollectionText(Kind::Favorites)) == "No favorites yet");
+   CHECK(std::string(EmptyCollectionText(Kind::Utility)) == "No utility tables");
+}
+
+TEST_CASE("Collections model: home tile icons are in the merged icon font range")
+{
+   // The home screen draws these with the overlay font, which merges the Lucide subset: a glyph outside
+   // [ICON_MIN_LC, ICON_MAX_LC] would show as '?'
+   const auto codepoint = [](const char* s)
+   {
+      const auto* u = reinterpret_cast<const unsigned char*>(s);
+      REQUIRE((u[0] & 0xF0) == 0xE0); // 3 byte UTF-8 sequence (private use area)
+      return static_cast<unsigned int>(((u[0] & 0x0F) << 12) | ((u[1] & 0x3F) << 6) | (u[2] & 0x3F));
+   };
+   for (const char* icon : { ICON_LC_STAR, ICON_LC_TIMER, ICON_LC_CROWN, ICON_LC_DOWNLOAD, ICON_LC_FOLDER, ICON_LC_GAMEPAD_2, ICON_LC_SETTINGS, ICON_LC_LAYERS })
+   {
+      const unsigned int cp = codepoint(icon);
+      CHECK(cp >= ICON_MIN_LC);
+      CHECK(cp <= ICON_MAX_LC);
+   }
 }

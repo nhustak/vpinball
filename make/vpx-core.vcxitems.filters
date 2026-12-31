@@ -1311,6 +1311,9 @@
     <ClCompile Include="$(SolutionDir)/../../src/utils/CollectionsArt.cpp">
       <Filter>utils</Filter>
     </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../src/utils/UserMessageText.cpp">
+      <Filter>utils</Filter>
+    </ClCompile>
     <ClCompile Include="$(SolutionDir)/../../src/utils/CollectionsModel.cpp">
       <Filter>utils</Filter>
     </ClCompile>
@@ -2916,6 +2919,9 @@
       <Filter>utils</Filter>
     </ClInclude>
     <ClInclude Include="$(SolutionDir)/../../src/utils/CollectionsArt.h">
+      <Filter>utils</Filter>
+    </ClInclude>
+    <ClInclude Include="$(SolutionDir)/../../src/utils/UserMessageText.h">
       <Filter>utils</Filter>
     </ClInclude>
     <ClInclude Include="$(SolutionDir)/../../src/utils/CollectionsModel.h">

@@ -5,9 +5,12 @@
 #include "pole/pole.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cstring>
 #include <functional>
+#include <mutex>
+#include <set>
 #include <fstream>
 #include <system_error>
 
@@ -573,6 +576,9 @@ std::optional<ExtractedImage> ExtractVpxScreenshot(const fs::path& vpx)
 
 std::string FileFingerprint(const fs::path& file)
 {
+   std::error_code rec;
+   if (!fs::is_regular_file(file, rec))
+      return {}; // A folder (pack), a missing or unreachable file: no content to fingerprint
    std::ifstream in(file, std::ios::binary);
    if (!in)
       return {};
@@ -593,13 +599,26 @@ std::string FileFingerprint(const fs::path& file)
    return Hex(h);
 }
 
-std::string StableTableId(std::string_view provenanceGameId, std::string_view vpsMatchGameId, std::string_view fingerprint)
+std::string StableTableId(std::string_view provenanceGameId, std::string_view vpsMatchGameId, std::string_view fingerprint, std::string_view tablePath)
 {
    if (!provenanceGameId.empty())
       return "vps:" + std::string(provenanceGameId);
    if (!vpsMatchGameId.empty())
       return "vps:" + std::string(vpsMatchGameId);
-   return "file:" + std::string(fingerprint.empty() ? std::string_view("unknown") : fingerprint);
+   if (!fingerprint.empty())
+      return "file:" + std::string(fingerprint);
+   if (!tablePath.empty())
+   {
+      // Case and separator insensitive, so the same table reached as C:\x or c:/X keeps its id
+      std::string key;
+      key.reserve(tablePath.size());
+      for (const char c : tablePath)
+         key += c == '\\' ? '/' : static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+      while (key.size() > 1 && key.back() == '/')
+         key.pop_back();
+      return "path:" + Hex(Fnv(14695981039346656037ull, key.data(), key.size()));
+   }
+   return "file:unknown";
 }
 
 std::string FileStamp(const fs::path& file)
@@ -623,6 +642,8 @@ std::filesystem::path ExtractCachePath(const fs::path& cacheFolder, std::string_
 void DropStaleExtractions(const fs::path& keep)
 {
    const std::string name = FromPath(keep.filename());
+   if (name.starts_with("file_unknown_"))
+      return; // Shared id: the other files may belong to other tables
    const size_t last = name.rfind('_');
    if (last == std::string::npos)
       return;
@@ -631,7 +652,7 @@ void DropStaleExtractions(const fs::path& keep)
    for (fs::directory_iterator it(keep.parent_path(), ec), end; !ec && it != end; it.increment(ec))
    {
       const std::string other = FromPath(it->path().filename());
-      if (other != name && other.starts_with(prefix))
+      if (other != name && other.starts_with(prefix) && !other.ends_with(".tmp"))
       {
          std::error_code rec;
          fs::remove(it->path(), rec);
@@ -639,12 +660,29 @@ void DropStaleExtractions(const fs::path& keep)
    }
 }
 
+size_t PurgeSharedUnknownExtractions(const fs::path& cacheFolder)
+{
+   size_t removed = 0;
+   std::error_code ec;
+   for (fs::directory_iterator it(cacheFolder / "art", ec), end; !ec && it != end; it.increment(ec))
+   {
+      if (!FromPath(it->path().filename()).starts_with("file_unknown_"))
+         continue;
+      std::error_code rec;
+      if (fs::remove(it->path(), rec))
+         removed++;
+   }
+   return removed;
+}
+
 bool WriteFileAtomic(const fs::path& path, const std::vector<uint8_t>& bytes)
 {
    std::error_code ec;
    fs::create_directories(path.parent_path(), ec);
+   // Unique temporary name: two workers may extract the same image at once
+   static std::atomic<uint64_t> s_tmpCounter { 0 };
    fs::path tmp = path;
-   tmp += ".tmp";
+   tmp += "." + std::to_string(++s_tmpCounter) + ".tmp";
    {
       std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
       if (!out)
@@ -659,6 +697,11 @@ bool WriteFileAtomic(const fs::path& path, const std::vector<uint8_t>& bytes)
       fs::remove(path, ec);
       ec.clear();
       fs::rename(tmp, path, ec);
+   }
+   if (ec)
+   {
+      std::error_code rec;
+      fs::remove(tmp, rec);
    }
    return !ec;
 }
@@ -802,7 +845,16 @@ TableArt ResolveTableArt(const TableArtRequest& req, ArtPreference preference)
    const std::string stem = pack ? FromPath(table.filename()) : FromPath(table.stem());
    const std::string folderName = FromPath(dir.filename());
 
-   out.stableId = StableTableId(req.provenanceGameId, req.vpsMatchGameId, FileFingerprint(table));
+   out.stableId = StableTableId(req.provenanceGameId, req.vpsMatchGameId, FileFingerprint(table), req.tablePath);
+
+   // Once per cache folder: drop the extractions older versions cached under the shared "file:unknown" id
+   {
+      static std::mutex s_purgeMutex;
+      static std::set<std::string> s_purged;
+      const std::lock_guard lock(s_purgeMutex);
+      if (!req.vpsCacheFolder.empty() && s_purged.insert(FromPath(req.vpsCacheFolder)).second)
+         PurgeSharedUnknownExtractions(req.vpsCacheFolder);
+   }
 
    std::vector<Candidate> found;
    const auto addLocal = [&](const std::string& path, ArtKind kind)

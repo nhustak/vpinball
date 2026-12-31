@@ -1254,6 +1254,9 @@
     <ClCompile Include="$(SolutionDir)/../../src/utils/CollectionsArt.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../src/utils/UserMessageText.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="$(SolutionDir)/../../src/utils/CollectionsModel.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
@@ -2623,6 +2626,7 @@
     <ClInclude Include="$(SolutionDir)/../../src/utils/FrontendButtonActions.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/TableBrowserNav.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/CollectionsArt.h" />
+    <ClInclude Include="$(SolutionDir)/../../src/utils/UserMessageText.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/CollectionsModel.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/CollectionsNav.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/TableOrganizer.h" />

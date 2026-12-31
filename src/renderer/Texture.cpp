@@ -110,9 +110,15 @@ std::shared_ptr<BaseTexture> BaseTexture::CreateFromFile(const std::filesystem::
 {
    if (filename.empty())
       return nullptr;
-   PinBinary ppb;
-   ppb.ReadFromFile(filename);
-   return CreateFromData(ppb.m_buffer.data(), ppb.m_buffer.size(), true, maxTexDimension, resizeOnLowMem);
+   // Quiet read: an image that cannot be opened (missing cached art, offline share) returns nullptr and the
+   // caller logs / falls back; it is never reported to the user as an error popup from a worker thread
+   const std::optional<vector<uint8_t>> data = try_read_file(filename);
+   if (!data)
+   {
+      PLOGW << "Image file could not be opened: " << PathToUTF8(filename);
+      return nullptr;
+   }
+   return CreateFromData(data->data(), data->size(), true, maxTexDimension, resizeOnLowMem);
 }
 
 std::shared_ptr<BaseTexture> BaseTexture::CreateFromData(const void* data, const size_t size, const bool isImageData, unsigned int maxTexDimension, bool resizeOnLowMem) noexcept

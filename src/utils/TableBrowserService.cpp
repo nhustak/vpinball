@@ -279,7 +279,7 @@ std::filesystem::path TableBrowserService::DefaultImportFolder()
 {
    const VPX::TableFoldersList list = VPX::TableFoldersList::Parse(g_settingsService.GetAppSettings().GetFrontend_TableFolders());
    if (!list.GetFolders().empty())
-      return PathFromUTF8OrString(list.GetFolders().front());
+      return g_app->m_fileLocator.GetSettingPath(list.GetFolders().front());
    return g_app->m_fileLocator.GetAppPath(FileLocator::AppSubFolder::Tables);
 }
 
@@ -599,7 +599,7 @@ void TableBrowserService::RequestLibraryScan()
    vector<std::filesystem::path> roots;
    const VPX::TableFoldersList list = VPX::TableFoldersList::Parse(g_settingsService.GetAppSettings().GetFrontend_TableFolders());
    for (const string& folder : list.GetFolders())
-      roots.emplace_back(PathFromUTF8OrString(folder));
+      roots.emplace_back(g_app->m_fileLocator.GetSettingPath(folder));
    std::filesystem::path importRoot = GetConfig().import.tableRoot;
    if (importRoot.empty())
       importRoot = ConfigFromSettings().import.tableRoot;

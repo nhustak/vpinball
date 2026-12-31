@@ -5,6 +5,7 @@
 
 #include "core/VPApp.h"
 #include "parts/pintable.h"
+#include "utils/TableFoldersList.h"
 
 #include "doctest.h"
 
@@ -30,6 +31,41 @@ TEST_CASE("FileLocator")
       CHECK(folders.size() == (DirExists(user) ? 2u : 1u));
       if (folders.size() == 2)
          CHECK(folders.back() == user);
+   }
+
+   SUBCASE("setting paths are relative to the application folder")
+   {
+      const std::filesystem::path root = locator.GetAppPath(FileLocator::AppSubFolder::Root);
+      CHECK(locator.ResolveSettingPath(std::filesystem::path()).empty());
+      CHECK(locator.ResolveSettingPath("tables") == (root / "tables").lexically_normal());
+      CHECK(locator.ResolveSettingPath(std::filesystem::path("..") / "tables") == (root / ".." / "tables").lexically_normal());
+      CHECK(locator.ResolveSettingPath(root / "tables") == root / "tables"); // Absolute: unchanged
+      CHECK(locator.ResolveSettingPath("tables").is_absolute());
+
+      const std::vector<std::filesystem::path> list = locator.GetSettingPaths("tables;;" + PathToUTF8(root / "other") + ';');
+      REQUIRE(list.size() == 2);
+      CHECK(list[0] == (root / "tables").lexically_normal());
+      CHECK(list[1] == root / "other");
+      // The stored text is kept while it designates the path in use
+      CHECK(locator.GetSettingPathText("tables", root / "tables") == "tables");
+      CHECK(locator.GetSettingPathText("tables", root / "other") == PathToUTF8(root / "other"));
+   }
+
+   SUBCASE("fork table folder lists keep absolute and UNC folders, resolve relative ones")
+   {
+      const std::filesystem::path root = locator.GetAppPath(FileLocator::AppSubFolder::Root);
+#ifdef _WIN32
+      const VPX::TableFoldersList list = VPX::TableFoldersList::Parse("\\\\stormnas\\Backup\\VPinball_Tables;D:\\Tables;tables");
+      REQUIRE(list.GetFolders().size() == 3);
+      CHECK(locator.GetSettingPath(list.GetFolders()[0]) == std::filesystem::path(L"\\\\stormnas\\Backup\\VPinball_Tables"));
+      CHECK(locator.GetSettingPath(list.GetFolders()[1]) == std::filesystem::path(L"D:\\Tables"));
+      CHECK(locator.GetSettingPath(list.GetFolders()[2]) == (root / "tables").lexically_normal());
+#else
+      const VPX::TableFoldersList list = VPX::TableFoldersList::Parse("/mnt/tables;tables");
+      REQUIRE(list.GetFolders().size() == 2);
+      CHECK(locator.GetSettingPath(list.GetFolders()[0]) == std::filesystem::path("/mnt/tables"));
+      CHECK(locator.GetSettingPath(list.GetFolders()[1]) == (root / "tables").lexically_normal());
+#endif
    }
 
    SUBCASE("script search")

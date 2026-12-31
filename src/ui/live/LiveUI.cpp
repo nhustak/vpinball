@@ -4,6 +4,7 @@
 #include "LiveUI.h"
 #include "utils/AutoInstallPolicy.h"
 #include "utils/TableBrowserLayout.h"
+#include "utils/UserMessageText.h"
 
 #include "core/VPApp.h"
 #include "core/VPXPluginAPIImpl.h"
@@ -122,6 +123,15 @@ LiveUI::LiveUI(RenderDevice *const rd)
 
    const float overlaySize = 13.0f * m_uiScale;
    m_overlayFont = io.Fonts->AddFontFromMemoryCompressedTTF(droidsans_compressed_data, droidsans_compressed_size, overlaySize);
+   // The frontend (Collections home, Table Browser) draws its icons with the overlay font: merge the Lucide
+   // icons into it too, else every icon renders as '?'
+   ImFontConfig lucide_overlay_config;
+   lucide_overlay_config.MergeMode = true;
+   lucide_overlay_config.PixelSnapH = true;
+   lucide_overlay_config.FontDataOwnedByAtlas = false;
+   lucide_overlay_config.GlyphMinAdvanceX = overlaySize * 15.f / 13.f;
+   lucide_overlay_config.GlyphOffset = ImVec2(0.f, overlaySize * 1.5f / 13.f);
+   io.Fonts->AddFontFromMemoryTTF(const_cast<unsigned char *>(lucide_subset_ttf), static_cast<int>(sizeof(lucide_subset_ttf)), overlaySize * 15.f / 13.f, &lucide_overlay_config, lucide_ranges);
    m_overlayBoldFont = io.Fonts->AddFontFromMemoryCompressedTTF(droidsansbold_compressed_data, droidsansbold_compressed_size, overlaySize);
    ImFont *H1 = io.Fonts->AddFontFromMemoryCompressedTTF(droidsansbold_compressed_data, droidsansbold_compressed_size, overlaySize * 20.0f / 13.f);
    ImFont *H2 = io.Fonts->AddFontFromMemoryCompressedTTF(droidsansbold_compressed_data, droidsansbold_compressed_size, overlaySize * 18.0f / 13.f);
@@ -219,8 +229,31 @@ void LiveUI::Notify(const MsgSeverity severity, const string &title, const strin
       SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, title.c_str(), message.c_str(), wnd);
       return;
    }
+   // ShowMessage already logged the full message. A background problem with a file of the art / image caches
+   // (a missing or unreadable cached image) is not actionable: it stays in the log
+   if (VPX::UserMessageText::ShouldStayInLog(message, QuietMessageFolders()))
+      return;
+   // What the user sees: no raw paths (file names only), bounded, and not repeated
+   const string shown = VPX::UserMessageText::ForDisplay(message);
+   if (shown.empty())
+      return;
+   {
+      const std::lock_guard lock(m_recentMessagesMutex);
+      if (!m_recentMessages.Admit(shown, SDL_GetTicks()))
+         return;
+   }
    const int durationMs = severity == MsgSeverity::Error ? 10000 : severity == MsgSeverity::Warning ? 8000 : 5000;
-   PushNotification(message, durationMs, 0, false); // ShowMessage already logged this message
+   PushNotification(shown, durationMs, 0, false);
+}
+
+vector<string> LiveUI::QuietMessageFolders()
+{
+   vector<string> folders;
+   const std::filesystem::path prefs = g_app->m_fileLocator.GetAppPath(FileLocator::AppSubFolder::Preferences);
+   folders.push_back(PathToUTF8(prefs / "vps"));
+   folders.push_back(PathToUTF8(prefs / "Cache"));
+   folders.push_back(PathToUTF8(VPX::TableBrowserService::CacheFolderFromSettings()));
+   return folders;
 }
 
 void LiveUI::LogNotificationIfError(const string &message)
@@ -1567,7 +1600,9 @@ void LiveUI::UpdateTableBrowserService()
       const auto it = s_importToasts.find(e.file);
       const unsigned int reuse = it != s_importToasts.end() ? it->second : 0;
       const bool progress = e.kind == VPX::TableBrowserService::Event::Kind::Importing;
-      const unsigned int id = PushNotification(e.message, progress ? 30000 : (e.kind == VPX::TableBrowserService::Event::Kind::Error ? 10000 : 7000), reuse, !progress);
+      if (!progress)
+         LogNotificationIfError(e.message); // The full message (paths included) goes to the log
+      const unsigned int id = PushNotification(progress ? e.message : VPX::UserMessageText::ForDisplay(e.message), progress ? 30000 : (e.kind == VPX::TableBrowserService::Event::Kind::Error ? 10000 : 7000), reuse, false);
       if (progress)
          s_importToasts[e.file] = id;
       else

@@ -122,6 +122,9 @@ enum class Kind : uint8_t
    Utility,        // The utility tables (calibration, physics tests, demos), listed last
 };
 
+// Short caption of the empty state tile of a collection with no table ("Nothing played yet", ...)
+const char* EmptyCollectionText(Kind kind);
+
 struct Collection
 {
    Kind kind = Kind::AllTables;
