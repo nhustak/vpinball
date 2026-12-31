@@ -110,6 +110,9 @@
     <ClCompile Include="../../tests/core/test-collectionsnav.cpp">
       <Filter>core</Filter>
     </ClCompile>
+    <ClCompile Include="../../tests/core/test-collectionsmouse.cpp">
+      <Filter>core</Filter>
+    </ClCompile>
     <ClCompile Include="../../tests/core/test-exitfeedback.cpp">
       <Filter>core</Filter>
     </ClCompile>

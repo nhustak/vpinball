@@ -3,6 +3,7 @@
 #include "core/stdafx.h"
 #include "LiveUI.h"
 #include "utils/AutoInstallPolicy.h"
+#include "utils/CollectionsMouse.h"
 #include "utils/TableBrowserLayout.h"
 #include "utils/UserMessageText.h"
 
@@ -494,14 +495,10 @@ void LiveUI::AddMousePosEvent(bool isTouch, float x, float y) const
 {
    ImGuiIO &io = ImGui::GetIO();
    io.AddMouseSourceEvent(isTouch ? ImGuiMouseSource_TouchScreen : ImGuiMouseSource_Mouse);
-   switch (m_rotate)
-   {
-   case 0: io.AddMousePosEvent(x, y); break;
-   case 1: io.AddMousePosEvent(y, io.DisplaySize.y - x); break;
-   case 2: io.AddMousePosEvent(io.DisplaySize.x - x, io.DisplaySize.y - y); break;
-   case 3: io.AddMousePosEvent(io.DisplaySize.x - y, x); break;
-   default: assert(false); return;
-   }
+   assert(m_rotate >= 0 && m_rotate <= 3);
+   // Window coordinates (logical points, the unit of DisplaySize: DPI scaling cancels out) to the rotated UI space
+   const VPX::Collections::PointF p = VPX::Collections::WindowToUI(x, y, m_rotate, io.DisplaySize.x, io.DisplaySize.y);
+   io.AddMousePosEvent(p.x, p.y);
 }
 
 void LiveUI::HandleTrackpadFingers(const SDL_TouchFingerEvent &e)
@@ -717,7 +714,8 @@ void LiveUI::NewFrame()
       SDL_GetGlobalMouseState(&globalMouse.x, &globalMouse.y);
       if (SDL_Window* const sdlWnd = m_player->m_playfieldWnd->GetCore())
          SDL_GetWindowPosition(sdlWnd, &windowPos.x, &windowPos.y);
-      AddMousePosEvent(false, globalMouse.x - static_cast<float>(windowPos.x), globalMouse.y - static_cast<float>(windowPos.y));
+      const VPX::Collections::PointF local = VPX::Collections::GlobalToWindow(globalMouse.x, globalMouse.y, windowPos.x, windowPos.y);
+      AddMousePosEvent(false, local.x, local.y);
    }
 
 // VR controller pointer: the aim pose raycast against the UI quad

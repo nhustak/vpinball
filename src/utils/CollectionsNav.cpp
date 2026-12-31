@@ -573,6 +573,61 @@ Result Navigator::Back()
    return { Outcome::Quit };
 }
 
+Result Navigator::FocusItem(int index)
+{
+   const int n = static_cast<int>(m_items.size());
+   if (index < 0 || index >= n)
+      return {};
+   const bool pane = m_pane != Pane::Items;
+   m_pane = Pane::Items;
+   const bool moved = SetFocus(index);
+   return pane || moved ? Result { Outcome::Moved } : Result {};
+}
+
+Result Navigator::FocusButton(int index)
+{
+   if (m_items.empty() || index < 0 || index >= static_cast<int>(Buttons().size()))
+      return {};
+   if (m_pane == Pane::Details && m_button == index)
+      return {};
+   m_pane = Pane::Details;
+   m_button = index;
+   return { Outcome::Moved };
+}
+
+Result Navigator::ClickItem(int index, uint64_t nowMs)
+{
+   if (index < 0 || index >= static_cast<int>(m_items.size()))
+      return {};
+   const Result focus = FocusItem(index);
+   if (m_items[m_focus].isCollection)
+      return Activate(nowMs);
+   return focus;
+}
+
+Result Navigator::DoubleClickItem(int index, uint64_t nowMs)
+{
+   if (index < 0 || index >= static_cast<int>(m_items.size()))
+      return {};
+   FocusItem(index);
+   return Activate(nowMs);
+}
+
+Result Navigator::PressButton(int index, uint64_t nowMs)
+{
+   if (m_items.empty() || index < 0 || index >= static_cast<int>(Buttons().size()))
+      return {};
+   FocusButton(index);
+   return RunButton(FocusedButton(), nowMs);
+}
+
+Result Navigator::PointerBack()
+{
+   if (BackWouldQuit())
+      return {};
+   return Back();
+}
+
 Result Navigator::Apply(Command command, uint64_t nowMs, char letter)
 {
    const int n = static_cast<int>(m_items.size());
