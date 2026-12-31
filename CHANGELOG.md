@@ -4,6 +4,19 @@ Changes made in this fork (Visual Pinball X, Windows x64 BGFX builds). Upstream 
 
 The release workflow (`.github/workflows/fork-release.yml`) uses the section of the version being released as its release notes, so add a section here before cutting a release.
 
+## [v10.9.0-nh.31] - 2026-12-30
+
+### Added
+- **Artwork on the Collections home.** Table tiles (grid and list), group / collection tiles and the detail panel now show artwork whenever some is available. Sources, best first:
+  - Local frontend media: the VPX frontend's own `medias` folder (`(Wheel) name.png`, `(Backglass) ...`, `(Playfield) ...`), images next to the table (`<table>.png` / `.jpg`, `<table>-wheel.png`, `roidwheel.png`, ...), and PinUP Popper / PinballY media folders (POPMedia `<emulator>`/Wheel, BackGlass, PlayField, "Wheel Images", "Backglass Images", "Table Images"). Extra folders can be listed in the `Frontend/CollectionsMediaFolders` setting.
+  - The backglass image embedded in the table's `.directb2s` file, extracted once into the cache.
+  - VPS screenshots already in the Table Browser's image cache (`vps/img`), matched through the table's source record or the VPS name match.
+  - The screenshot stored inside the `.vpx` (`TableInfo/Screenshot`), when the table has one.
+  - Otherwise a generated tile with the table name, manufacturer and year in a color for its era.
+- Group and collection tiles show a mosaic of up to four of their tables' art (2x2 for four tables).
+- New settings under Settings > Frontend Settings > Home screen: **Collections Artwork** (Auto / Wheel / Backglass / Playfield) picks which kind of art the tiles prefer, and **Download Missing VPS Artwork** (off by default) downloads VPS screenshots in the background for tables that have no artwork yet.
+- Art is looked up and extracted on a background thread, decoded asynchronously at tile size and kept in the frontend's bounded least-recently-used texture cache, so browsing never waits on the disk. While art loads, the generated tile is shown. Cached extractions are keyed by the table's VPS id (or a content fingerprint), so they survive moving or renaming a table.
+
 ## [v10.9.0-nh.29] - 2026-12-30
 
 ### Added

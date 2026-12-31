@@ -87,6 +87,9 @@
     <ClCompile Include="../../tests/core/test-tablebrowsernav.cpp">
         <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="../../tests/core/test-collectionsart.cpp">
+        <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="../../tests/core/test-collectionsmodel.cpp">
         <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>

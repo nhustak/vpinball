@@ -108,6 +108,14 @@ void FrontendSettingsPage::BuildPage()
       Settings::m_propFrontend_NewDownloadsDays, "%d days"s, //
       []() { return g_settingsService.GetActiveSettings().GetFrontend_NewDownloadsDays(); }, //
       [](int, int v) { g_settingsService.GetActiveSettings().SetFrontend_NewDownloadsDays(v, false); }));
+   AddItem(std::make_unique<InGameUIItem>( //
+      Settings::m_propFrontend_CollectionsArt, //
+      []() { return g_settingsService.GetActiveSettings().GetFrontend_CollectionsArt(); }, //
+      [](int, int v) { g_settingsService.GetActiveSettings().SetFrontend_CollectionsArt(v, false); }));
+   AddItem(std::make_unique<InGameUIItem>( //
+      Settings::m_propFrontend_CollectionsDownloadArt, //
+      []() { return g_settingsService.GetActiveSettings().GetFrontend_CollectionsDownloadArt(); }, //
+      [](bool v) { g_settingsService.GetActiveSettings().SetFrontend_CollectionsDownloadArt(v, false); }));
 
    AddItem(std::make_unique<InGameUIItem>(InGameUIItem::LabelType::Header, "Display"s));
    {
