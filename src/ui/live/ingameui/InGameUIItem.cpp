@@ -13,6 +13,76 @@ using namespace VPX::Properties;
 namespace VPX::InGameUI
 {
 
+namespace
+{
+   // A menu item built from a property id must find a property of the type its constructor expects. When it does not (a getter/setter pair
+   // that picked the wrong overload, or an id that was never registered), dereferencing the failed lookup crashed the whole frontend
+   // (nh.32, Settings > Frontend Settings). Such items now become an inactive placeholder and the mistake is logged.
+   template <class Def> bool IsPropertyOfType(const PropertyRegistry::PropId propId)
+   {
+      return dynamic_cast<const Def*>(Settings::GetRegistry().GetProperty(propId)) != nullptr;
+   }
+
+   template <class Def> const Def* LookupPropertyDef(const PropertyRegistry::PropId propId, const char* expected)
+   {
+      const PropertyDef* def = Settings::GetRegistry().GetProperty(propId);
+      const Def* typed = dynamic_cast<const Def*>(def);
+      if (typed == nullptr)
+      {
+         PLOGE << "Settings menu item for " << (def ? def->m_groupId + '.' + def->m_propId : "an unregistered property"s) << " expects " << expected
+               << " property; showing an inactive placeholder instead";
+      }
+      return typed;
+   }
+
+   string PlaceholderLabel(const PropertyRegistry::PropId propId)
+   {
+      const PropertyDef* def = Settings::GetRegistry().GetProperty(propId);
+      return (def ? def->m_label : "Unknown setting"s) + " (unavailable)"s;
+   }
+
+   const string& PlaceholderTooltip()
+   {
+      static const string tooltip = "This setting could not be shown because of an internal error. It has been written to vpinball.log."s;
+      return tooltip;
+   }
+
+   FloatPropertyDef FloatDefOrPlaceholder(const PropertyRegistry::PropId propId)
+   {
+      if (const FloatPropertyDef* def = LookupPropertyDef<FloatPropertyDef>(propId, "a number"))
+         return *def;
+      return FloatPropertyDef(""s, ""s, PlaceholderLabel(propId), PlaceholderTooltip(), false, 0.f, 0.f, 1.f, 0.f);
+   }
+
+   IntPropertyDef IntDefOrPlaceholder(const PropertyRegistry::PropId propId)
+   {
+      if (const IntPropertyDef* def = LookupPropertyDef<IntPropertyDef>(propId, "an integer"))
+         return *def;
+      return IntPropertyDef(""s, ""s, PlaceholderLabel(propId), PlaceholderTooltip(), false, 0, 0, 0);
+   }
+
+   EnumPropertyDef EnumDefOrPlaceholder(const PropertyRegistry::PropId propId)
+   {
+      if (const EnumPropertyDef* def = LookupPropertyDef<EnumPropertyDef>(propId, "a choice"))
+         return *def;
+      return EnumPropertyDef(""s, ""s, PlaceholderLabel(propId), PlaceholderTooltip(), false, 0, 0, vector<string> { "Unavailable"s });
+   }
+
+   BoolPropertyDef BoolDefOrPlaceholder(const PropertyRegistry::PropId propId)
+   {
+      if (const BoolPropertyDef* def = LookupPropertyDef<BoolPropertyDef>(propId, "an on/off"))
+         return BoolPropertyDef(*def, def->m_def);
+      return BoolPropertyDef(""s, ""s, PlaceholderLabel(propId), PlaceholderTooltip(), false, false);
+   }
+
+   StringPropertyDef StringDefOrPlaceholder(const PropertyRegistry::PropId propId)
+   {
+      if (const StringPropertyDef* def = LookupPropertyDef<StringPropertyDef>(propId, "a text"))
+         return StringPropertyDef(*def, def->m_def);
+      return StringPropertyDef(""s, ""s, PlaceholderLabel(propId), PlaceholderTooltip(), false, ""s);
+   }
+}
+
 
 InGameUIItem::InGameUIItem(LabelType type, string label, string tooltip)
    : m_type(Type::Label) // Common
@@ -68,11 +138,11 @@ InGameUIItem::InGameUIItem(const FloatPropertyDef& prop, float displayScale, con
 InGameUIItem::InGameUIItem(
    const PropertyRegistry::PropId propId, float displayScale, const string& format, const std::function<float()>& getValue, const std::function<void(float, float)>& onChange)
    : InGameUIItem(
-        *Settings::GetRegistry().GetFloatProperty(propId), displayScale, format, getValue, //
-        [propId](const Settings& settings) { return settings.GetFloat(propId); }, // Get persisted value (to evaluate modified state and implement undo)
-        onChange, //
-        [propId](Settings& settings) { settings.Reset(propId); }, //
-        [propId](float v, Settings& settings, bool isTableOverride) { settings.Set(propId, v, isTableOverride); })
+        FloatDefOrPlaceholder(propId), displayScale, format, getValue, //
+        [propId, valid = IsPropertyOfType<FloatPropertyDef>(propId)](const Settings& settings) { return valid ? settings.GetFloat(propId) : 0.f; }, // Get persisted value (to evaluate modified state and implement undo)
+        IsPropertyOfType<FloatPropertyDef>(propId) ? onChange : std::function<void(float, float)>([](float, float) { }), //
+        [propId, valid = IsPropertyOfType<FloatPropertyDef>(propId)](Settings& settings) { if (valid) settings.Reset(propId); }, //
+        [propId, valid = IsPropertyOfType<FloatPropertyDef>(propId)](float v, Settings& settings, bool isTableOverride) { if (valid) settings.Set(propId, v, isTableOverride); })
 {
 }
 
@@ -93,11 +163,11 @@ InGameUIItem::InGameUIItem(const IntPropertyDef& prop, const string& format, con
 
 InGameUIItem::InGameUIItem(const PropertyRegistry::PropId propId, const string& format, const std::function<int()>& getValue, const std::function<void(int, int)>& onChange)
    : InGameUIItem(
-        *Settings::GetRegistry().GetIntProperty(propId), format, getValue, //
-        [propId](const Settings& settings) { return settings.GetInt(propId); }, // Get persisted value (to evaluate modified state and implement undo)
-        onChange, //
-        [propId](Settings& settings) { settings.Reset(propId); }, //
-        [propId](int v, Settings& settings, bool isTableOverride) { settings.Set(propId, v, isTableOverride); })
+        IntDefOrPlaceholder(propId), format, getValue, //
+        [propId, valid = IsPropertyOfType<IntPropertyDef>(propId)](const Settings& settings) { return valid ? settings.GetInt(propId) : 0; }, // Get persisted value (to evaluate modified state and implement undo)
+        IsPropertyOfType<IntPropertyDef>(propId) ? onChange : std::function<void(int, int)>([](int, int) { }), //
+        [propId, valid = IsPropertyOfType<IntPropertyDef>(propId)](Settings& settings) { if (valid) settings.Reset(propId); }, //
+        [propId, valid = IsPropertyOfType<IntPropertyDef>(propId)](int v, Settings& settings, bool isTableOverride) { if (valid) settings.Set(propId, v, isTableOverride); })
 {
 }
 
@@ -117,11 +187,11 @@ InGameUIItem::InGameUIItem(const EnumPropertyDef& prop, const std::function<int(
 
 InGameUIItem::InGameUIItem(const PropertyRegistry::PropId propId, const std::function<int()>& getValue, const std::function<void(int, int)>& onChange)
    : InGameUIItem(
-        *Settings::GetRegistry().GetEnumProperty(propId), getValue, //
-        [propId](const Settings& settings) { return settings.GetInt(propId); }, // Get persisted value (to evaluate modified state and implement undo)
-        onChange, //
-        [propId](Settings& settings) { settings.Reset(propId); }, //
-        [propId](int v, Settings& settings, bool isTableOverride) { settings.Set(propId, v, isTableOverride); })
+        EnumDefOrPlaceholder(propId), getValue, //
+        [propId, valid = IsPropertyOfType<EnumPropertyDef>(propId)](const Settings& settings) { return valid ? settings.GetInt(propId) : 0; }, // Get persisted value (to evaluate modified state and implement undo)
+        IsPropertyOfType<EnumPropertyDef>(propId) ? onChange : std::function<void(int, int)>([](int, int) { }), //
+        [propId, valid = IsPropertyOfType<EnumPropertyDef>(propId)](Settings& settings) { if (valid) settings.Reset(propId); }, //
+        [propId, valid = IsPropertyOfType<EnumPropertyDef>(propId)](int v, Settings& settings, bool isTableOverride) { if (valid) settings.Set(propId, v, isTableOverride); })
 {
 }
 
@@ -141,11 +211,11 @@ InGameUIItem::InGameUIItem(const BoolPropertyDef& prop, const std::function<bool
 
 InGameUIItem::InGameUIItem(const PropertyRegistry::PropId propId, const std::function<bool()>& getValue, const std::function<void(bool)>& onChange)
    : InGameUIItem(
-        *Settings::GetRegistry().GetBoolProperty(propId), getValue, //
-        [propId](const Settings& settings) { return settings.GetBool(propId); }, // Get persisted value (to evaluate modified state and implement undo)
-        onChange, //
-        [propId](Settings& settings) { settings.Reset(propId); }, //
-        [propId](bool v, Settings& settings, bool isTableOverride) { settings.Set(propId, v, isTableOverride); })
+        BoolDefOrPlaceholder(propId), getValue, //
+        [propId, valid = IsPropertyOfType<BoolPropertyDef>(propId)](const Settings& settings) { return valid && settings.GetBool(propId); }, // Get persisted value (to evaluate modified state and implement undo)
+        IsPropertyOfType<BoolPropertyDef>(propId) ? onChange : std::function<void(bool)>([](bool) { }), //
+        [propId, valid = IsPropertyOfType<BoolPropertyDef>(propId)](Settings& settings) { if (valid) settings.Reset(propId); }, //
+        [propId, valid = IsPropertyOfType<BoolPropertyDef>(propId)](bool v, Settings& settings, bool isTableOverride) { if (valid) settings.Set(propId, v, isTableOverride); })
 {
 }
 
@@ -165,11 +235,11 @@ InGameUIItem::InGameUIItem(const StringPropertyDef& prop, const std::function<st
 
 InGameUIItem::InGameUIItem(const PropertyRegistry::PropId propId, const std::function<string()>& getValue, const std::function<void(const string&, const string&)>& onChange)
    : InGameUIItem(
-        *Settings::GetRegistry().GetStringProperty(propId), getValue, //
-        [propId](const Settings& settings) { return settings.GetString(propId); }, // Get persisted value (to evaluate modified state and implement undo)
-        onChange, //
-        [propId](Settings& settings) { settings.Reset(propId); }, //
-        [propId](const string& v, Settings& settings, bool isTableOverride) { settings.Set(propId, v, isTableOverride); })
+        StringDefOrPlaceholder(propId), getValue, //
+        [propId, valid = IsPropertyOfType<StringPropertyDef>(propId)](const Settings& settings) { return valid ? settings.GetString(propId) : string(); }, // Get persisted value (to evaluate modified state and implement undo)
+        IsPropertyOfType<StringPropertyDef>(propId) ? onChange : std::function<void(const string&, const string&)>([](const string&, const string&) { }), //
+        [propId, valid = IsPropertyOfType<StringPropertyDef>(propId)](Settings& settings) { if (valid) settings.Reset(propId); }, //
+        [propId, valid = IsPropertyOfType<StringPropertyDef>(propId)](const string& v, Settings& settings, bool isTableOverride) { if (valid) settings.Set(propId, v, isTableOverride); })
 {
 }
 

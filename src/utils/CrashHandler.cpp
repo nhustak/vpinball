@@ -294,8 +294,8 @@ namespace
       {
          OutputDebugString("*** FATAL ERROR: EXCEPTION_STACK_OVERFLOW detected!");
       }
-      const bool miniDumpOK = WriteMiniDump(exceptionPtrs, s_miniDumpFileName);
-
+      // Write the text report first: the dump holds the process memory and can take a long time on a large session (the app looks hung
+      // meanwhile), and the report must exist even if the dump never completes.
       FILE* f;
       if ((fopen_s(&f, s_reportFileName.c_str(), "wt") == 0) && f)
 	  {
@@ -309,9 +309,16 @@ namespace
 		  WriteRegisters(f, exceptionPtrs);
 		  WriteBlackBoxMessages(f);
 
-		  fprintf(f, (miniDumpOK ? "\nMini dump saved successfully.\n" : "\nFailed to save minidump.\n"));
+		  fputs("\nWriting mini dump...\n", f);
 		  ::fclose(f);
 	  }
+
+      const bool miniDumpOK = WriteMiniDump(exceptionPtrs, s_miniDumpFileName);
+      if ((fopen_s(&f, s_reportFileName.c_str(), "at") == 0) && f)
+      {
+         fputs(miniDumpOK ? "Mini dump saved successfully.\n" : "Failed to save minidump.\n", f);
+         ::fclose(f);
+      }
 
       return returnCode;
    }
