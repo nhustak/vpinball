@@ -745,7 +745,8 @@ TEST_CASE("TableHealth: EM and original tables audit OK with no ROM anywhere")
    CHECK(why[0] == "Broken: missing ROM scrpn_l1");
    // The hint points at the table's own pinmame/roms, not the old Visual PinMAME install
    CHECK(why[1].find("Copy scrpn_l1.zip into " + (table.parent_path() / "pinmame" / "roms").string()) == 0);
-   CHECK(why[1].find("Looked in:") != std::string::npos);
+   CHECK(why[1].find("Looked in:") == std::string::npos); // The long folder list stays on the Audit Table page
+   CHECK(r.findings.front().hint.find("Looked in:") != std::string::npos);
    // ROM in the old install's folder: found (still searched)
    Write(root / "old 10.8 install" / "VPinMAME" / "roms" / "scrpn_l1.zip", "rom");
    r = Audit(ResolveFolders(in));

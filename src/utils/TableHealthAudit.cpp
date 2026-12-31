@@ -1051,7 +1051,13 @@ std::vector<std::string> Report::AttentionLines(size_t maxReasons) const
    if (reasons.size() > maxReasons)
       lines.push_back("and " + std::to_string(reasons.size() - maxReasons) + " more (Audit Table lists them)");
    if (!reasons.empty() && !reasons.front()->hint.empty())
-      lines.push_back(reasons.front()->hint);
+   {
+      // The folder list searched is long: the Audit Table page has it
+      std::string hint = reasons.front()->hint;
+      if (const size_t looked = hint.find(" Looked in: "); looked != std::string::npos)
+         hint.resize(looked);
+      lines.push_back(hint);
+   }
    return lines;
 }
 

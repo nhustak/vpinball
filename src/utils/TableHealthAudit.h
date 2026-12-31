@@ -104,7 +104,7 @@ struct Report
    std::vector<std::string> Lines() const;
    // Why a broken / warning table needs attention, for the top of a detail panel: the summary ("Broken: missing
    // ROM bk_l4"), the other broken / warning reasons ("Also: missing script core.vbs", at most maxReasons in all)
-   // and the fix hint of the first reason. Empty for OK / unchecked tables.
+   // and the fix hint of the first reason (without the list of folders searched). Empty for OK / unchecked tables.
    std::vector<std::string> AttentionLines(size_t maxReasons = 3) const;
 };
 
