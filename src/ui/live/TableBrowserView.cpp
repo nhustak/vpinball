@@ -621,16 +621,11 @@ bool TableBrowserView::Control(Kind kind, int index, bool enabled, bool clicked,
 
 bool TableBrowserView::OpenLink(const std::string& url, const std::string& what)
 {
-#ifdef _WIN32
-   AllowSetForegroundWindow(ASFW_ANY); // The browser may come to the front over VPX
-#endif
-   if (!SDL_OpenURL(url.c_str()))
+   if (!TableBrowserService::OpenInBrowser(url))
    {
-      PLOGE << "Table Browser: could not open " << url << ": " << SDL_GetError();
       Notify(std::format("Could not open {} - your web browser did not start ({})", what, SDL_GetError()), 7000, 2);
       return false;
    }
-   PLOGI << "Table Browser: opened " << url;
    Notify(std::format("Opened {} in your browser", what), 5000, 1);
    return true;
 }
@@ -812,58 +807,8 @@ size_t TableBrowserView::ChecklistTable(const Vps::Game& game) const
 
 void TableBrowserView::GetIt(const Vps::Game& game, size_t tableIndex, bool includeOptional)
 {
-   PLOGI << "Table Browser: " << (includeOptional ? "Get it + extras" : "Get it") << " pressed for " << game.name;
-   if (tableIndex >= game.tableFiles.size())
-   {
-      Notify(std::format("Get it - {}: VPS lists no table version to get", game.name), 7000, 2);
-      return;
-   }
-   auto& service = TableBrowserService::GetInstance();
-   GetItFeedback::Outcome o;
-   o.gameName = game.name;
-   o.extras = includeOptional;
-   o.alreadyTracked = service.GetKit(game.id).has_value();
-   const auto start = service.StartKit(game, tableIndex, includeOptional);
-   const auto& list = start.kit.list;
-#ifdef _WIN32
-   AllowSetForegroundWindow(ASFW_ANY); // The browser may come to the front over VPX
-#endif
-   for (const size_t i : start.toOpen)
-   {
-      if (SDL_OpenURL(list.items[i].url.c_str()))
-      {
-         PLOGI << "Table Browser: Get it opened " << list.items[i].url;
-         o.opened.push_back(list.items[i].label);
-      }
-      else
-      {
-         PLOGE << "Table Browser: Get it could not open " << list.items[i].url << ": " << SDL_GetError();
-         o.openFailed = true;
-      }
-   }
-   o.autoImport = service.GetConfig().enabled;
-   o.complete = start.kit.complete;
-   o.missingSummary = TableKit::MissingSummary(list);
-   o.noLink = GetItFeedback::MissingWithoutLink(list, includeOptional);
-   bool optionalNoLink = false, optionalWithLink = false;
-   for (const auto& item : list.items)
-      if (!item.required && item.state == TableKit::ItemState::Missing)
-         (item.url.empty() ? optionalNoLink : optionalWithLink) = true;
-   o.optionalWithoutLinkOnly = optionalNoLink && !optionalWithLink;
-   if (o.opened.empty() && !o.openFailed && GetItFeedback::RequiredMissingWithoutLink(list))
-   {
-      // No link for a required piece (VPS lists none for this version): its VPS page lists the other versions
-      const string page = string(Vps::kWebsiteUrl) + "game/" + game.id + "/";
-      o.openedVpsPage = SDL_OpenURL(page.c_str());
-      if (o.openedVpsPage)
-         PLOGI << "Table Browser: Get it opened " << page << " (no download link)";
-      else
-         PLOGE << "Table Browser: Get it could not open " << page << ": " << SDL_GetError();
-   }
-   if (const auto alt = GetItFeedback::DownloadableAlternative(game, tableIndex, m_vpxOnly))
-      o.alternative = GetItFeedback::VersionLabel(game.tableFiles[*alt]);
-   const GetItFeedback::Message message = GetItFeedback::Describe(o);
-   LiveUI::LogNotificationIfError(message.text);
+   // Same code path as the Collections Table Information screen
+   const GetItFeedback::Message message = TableBrowserService::GetInstance().GetIt(game, tableIndex, includeOptional, m_vpxOnly);
    Notify(message.text, 8000, message.tone);
 }
 

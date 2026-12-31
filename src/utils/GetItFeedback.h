@@ -9,6 +9,8 @@
 #include "VpsCatalog.h"
 
 #include <cstddef>
+#include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -56,6 +58,32 @@ std::string VersionLabel(const Vps::FileEntry& file);
 
 // Why Get it + extras is greyed (empty when it can be pressed)
 std::string ExtrasDisabledReason(const TableKit::Checklist& list);
+
+// The table version Get it works on: the tracked one, else the best ranked one (RankTableFiles: a version with a
+// download link first). TableKit::kNone when the game lists no table.
+size_t ChooseTableFile(const Vps::Game& game, const std::string& trackedTableFileId, bool vpxOnly);
+
+// The Get it buttons a table's details show (Collections Table Information, Table Browser)
+struct Buttons
+{
+   bool getIt = false;        // A required piece is missing, or the table is tracked (Get it reopens its pages)
+   bool extras = false;       // A missing optional pack has a download link
+   bool stopTracking = false; // The table is tracked
+   bool operator==(const Buttons&) const = default;
+};
+Buttons ButtonsFor(bool tracked, const TableKit::Checklist& preview);
+
+// One Get it / Get it + extras press, shared by the Table Browser and the Collections Table Information screen.
+// kit: the tracking just started (StartKit). open: opens a link in the web browser, returns false when it failed.
+struct KitResult
+{
+   TableKit::Checklist list;
+   std::vector<size_t> toOpen; // Items whose download page is to be opened
+   bool complete = false;
+};
+using UrlOpener = std::function<bool(const std::string& url)>;
+Message Execute(const Vps::Game& game, size_t tableIndex, bool includeOptional, bool vpxOnly, bool alreadyTracked, bool autoImport, const KitResult& kit,
+   const UrlOpener& open);
 
 // Pressed flash: a button pressed at pressedMs is drawn highlighted until pressedMs + kFlashMs
 inline constexpr int64_t kFlashMs = 300;

@@ -79,6 +79,63 @@ std::string ExtrasDisabledReason(const TableKit::Checklist& list)
    return "Get it + extras: no optional pack (PUP pack, alt sound, alt color) is missing";
 }
 
+size_t ChooseTableFile(const Vps::Game& game, const std::string& trackedTableFileId, bool vpxOnly)
+{
+   if (!trackedTableFileId.empty())
+      for (size_t i = 0; i < game.tableFiles.size(); i++)
+         if (game.tableFiles[i].id == trackedTableFileId)
+            return i;
+   const std::vector<size_t> ranked = Vps::RankTableFiles(game, vpxOnly);
+   if (!ranked.empty())
+      return ranked.front();
+   return game.tableFiles.empty() ? TableKit::kNone : 0;
+}
+
+Buttons ButtonsFor(bool tracked, const TableKit::Checklist& preview)
+{
+   Buttons b;
+   b.stopTracking = tracked;
+   b.getIt = tracked || std::any_of(preview.items.begin(), preview.items.end(), [](const TableKit::ChecklistItem& i) { return i.required && i.state == TableKit::ItemState::Missing; });
+   b.extras = ExtrasDisabledReason(preview).empty();
+   return b;
+}
+
+Message Execute(const Vps::Game& game, size_t tableIndex, bool includeOptional, bool vpxOnly, bool alreadyTracked, bool autoImport, const KitResult& kit,
+   const UrlOpener& open)
+{
+   Outcome o;
+   o.gameName = game.name;
+   o.extras = includeOptional;
+   o.alreadyTracked = alreadyTracked;
+   o.autoImport = autoImport;
+   o.complete = kit.complete;
+   o.missingSummary = TableKit::MissingSummary(kit.list);
+   o.noLink = MissingWithoutLink(kit.list, includeOptional);
+   for (const size_t i : kit.toOpen)
+   {
+      if (i >= kit.list.items.size() || kit.list.items[i].url.empty())
+         continue;
+      if (open && open(kit.list.items[i].url))
+         o.opened.push_back(kit.list.items[i].label);
+      else
+         o.openFailed = true;
+   }
+   bool optionalNoLink = false, optionalWithLink = false;
+   for (const auto& item : kit.list.items)
+      if (!item.required && item.state == TableKit::ItemState::Missing)
+         (item.url.empty() ? optionalNoLink : optionalWithLink) = true;
+   o.optionalWithoutLinkOnly = optionalNoLink && !optionalWithLink;
+   if (o.opened.empty() && !o.openFailed && RequiredMissingWithoutLink(kit.list))
+   {
+      // No link for a required piece (VPS lists none for this version): its VPS page lists the other versions
+      o.openedVpsPage = open && open(std::string(Vps::kWebsiteUrl) + "game/" + game.id + "/");
+      o.openFailed = !o.openedVpsPage;
+   }
+   if (const auto alt = DownloadableAlternative(game, tableIndex, vpxOnly))
+      o.alternative = VersionLabel(game.tableFiles[*alt]);
+   return Describe(o);
+}
+
 Message Describe(const Outcome& o)
 {
    Message m;

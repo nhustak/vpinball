@@ -224,3 +224,107 @@ TEST_CASE("Get it feedback: the pressed flash")
    CHECK_FALSE(FlashActive(0, 10));     // Never pressed
    CHECK_FALSE(FlashActive(1000, 999)); // Clock before the press
 }
+
+
+TEST_CASE("Get it feedback: the version Get it works on")
+{
+   const Vps::Game g = Comet();
+   CHECK(ChooseTableFile(g, "8uvJuuZ1", true) == 3);  // The tracked one, even without a link
+   CHECK(ChooseTableFile(g, "", true) == 2);          // Else the best ranked one: v2.3 has a link
+   CHECK(ChooseTableFile(g, "gone", true) == 2);      // A tracked version VPS no longer lists
+   Vps::Game empty;
+   CHECK(ChooseTableFile(empty, "", true) == TableKit::kNone);
+}
+
+TEST_CASE("Get it feedback: which Get it buttons the Table Information screen shows")
+{
+   const TableKit::Checklist comet = CometChecklist();
+   Buttons b = ButtonsFor(true, comet);
+   CHECK(b.getIt);
+   CHECK(b.stopTracking);
+   CHECK_FALSE(b.extras); // Sound / wheel art have no link
+   b = ButtonsFor(false, comet);
+   CHECK(b.getIt); // Incomplete, not tracked
+   CHECK_FALSE(b.stopTracking);
+   TableKit::Checklist complete = comet;
+   complete.items[0].state = TableKit::ItemState::Installed;
+   CHECK(ButtonsFor(false, complete) == Buttons {});
+   CHECK(ButtonsFor(true, complete).getIt); // Tracked: Get it reopens its pages
+   complete.items[3].url = "https://x/sound";
+   CHECK(ButtonsFor(false, complete).extras);
+   CHECK_FALSE(ButtonsFor(false, complete).getIt);
+}
+
+TEST_CASE("Get it feedback: a press opens every missing page through the shared code path")
+{
+   const Vps::Game g = Comet();
+   KitResult kit;
+   kit.list = CometChecklist();
+   kit.list.items[0].url = "https://x/table";
+   kit.list.items[1].state = TableKit::ItemState::Missing;
+   kit.toOpen = { 0, 1 };
+   std::vector<std::string> opened;
+   const Message m = Execute(g, 2, false, true, true, true, kit, [&](const std::string& url) { opened.push_back(url); return true; });
+   CHECK(opened == std::vector<std::string> { "https://x/table", "https://x/rom" });
+   CHECK(m.tone == 1);
+   CHECK(Contains(m.text, "opened the download page of Table and ROM comet_l5"));
+   CHECK(Contains(m.text, "already tracking it, page reopened"));
+}
+
+TEST_CASE("Get it feedback: Nick's Comet press opens the VPS page and names v2.3")
+{
+   const Vps::Game g = Comet();
+   KitResult kit;
+   kit.list = CometChecklist();
+   std::vector<std::string> opened;
+   const Message m = Execute(g, 3, false, true, true, true, kit, [&](const std::string& url) { opened.push_back(url); return true; });
+   REQUIRE(opened.size() == 1);
+   CHECK(opened[0] == std::string(Vps::kWebsiteUrl) + "game/sfiWmEeN/");
+   CHECK(m.tone == 2);
+   CHECK(Contains(m.text, "VPS has no download link for Table (Bord, Rothbauerw v1.2a)"));
+   CHECK(Contains(m.text, "opened its VPS page"));
+   CHECK(Contains(m.text, "v2.3 by UnclePaulie, Bord, Rothbauerw has one"));
+}
+
+TEST_CASE("Get it feedback: a browser that does not start is reported, nothing is hidden")
+{
+   const Vps::Game g = Comet();
+   KitResult kit;
+   kit.list = CometChecklist();
+   kit.list.items[0].url = "https://x/table";
+   kit.toOpen = { 0 };
+   const Message failed = Execute(g, 2, false, true, false, true, kit, [](const std::string&) { return false; });
+   CHECK(failed.tone == 2);
+   CHECK(Contains(failed.text, "could not start your web browser"));
+   KitResult noLink;
+   noLink.list = CometChecklist();
+   const Message noOpener = Execute(g, 3, false, true, false, true, noLink, nullptr);
+   CHECK(noOpener.tone == 2);
+   // Out of range / link-less items in toOpen are skipped
+   KitResult bad;
+   bad.list = CometChecklist();
+   bad.list.items[0].state = TableKit::ItemState::Installed;
+   bad.toOpen = { 42, 3 };
+   bad.complete = true;
+   int calls = 0;
+   const Message done = Execute(g, 2, false, true, false, true, bad, [&](const std::string&) { calls++; return true; });
+   CHECK(calls == 0);
+   CHECK(Contains(done.text, "already installed"));
+}
+
+TEST_CASE("Get it feedback: Get it + extras through the shared code path")
+{
+   const Vps::Game g = Comet();
+   KitResult kit;
+   kit.list = CometChecklist();
+   kit.list.items[0].state = TableKit::ItemState::Installed;
+   kit.list.items[4].url = "https://x/wheel";
+   kit.toOpen = { 4 };
+   kit.complete = true;
+   std::vector<std::string> opened;
+   const Message m = Execute(g, 2, true, true, true, true, kit, [&](const std::string& url) { opened.push_back(url); return true; });
+   CHECK(opened == std::vector<std::string> { "https://x/wheel" });
+   CHECK(Contains(m.text, "Get it + extras - Comet: opened the download page of Wheel art"));
+   CHECK(Contains(m.text, "No download link for Sound"));
+}
+

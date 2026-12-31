@@ -16,6 +16,7 @@
 #include "ui/live/IconsLucide.h"
 #include "ui/live/LiveUI.h"
 #include "utils/CollectionsArt.h"
+#include "utils/GetItFeedback.h"
 #include "utils/UserMessageText.h"
 #include "utils/CollectionsModel.h"
 #include "utils/CollectionsNav.h"
@@ -312,6 +313,12 @@ struct CollectionsState
    int dlCursor = 0;
    int dlTable = -1;
    string dlFolder; // The Downloads folder that was searched (shown in the dialog)
+   // Get it buttons of the focused table (refreshed when the focus changes, and every second for the tracking)
+   int getItTable = -2;
+   uint64_t getItRefreshMs = 0;
+   // Pressed flash of the details buttons (keyboard, cabinet and mouse presses)
+   int flashButton = -1;
+   uint64_t flashMs = 0;
 
    // Drawing
    int firstRow = 0;
@@ -355,8 +362,84 @@ struct CollectionsState
          .detach();
    }
 
+   // VPS game of a table: its catalog entry, the VPS match / source file, else (incomplete folders) the tracked table
+   // installed in its folder or a strong match of the folder name
+   string GameIdOfTable(int table) const
+   {
+      if (table < 0 || table >= static_cast<int>(tables.size()))
+         return {};
+      const Col::Table &t = tables[table];
+      if (t.vps && !t.vps->gameId.empty())
+         return t.vps->gameId;
+      if (const auto m = vpsMatch.find(tableKeys[table]); m != vpsMatch.end() && !m->second.vpsGameId.empty())
+         return m->second.vpsGameId;
+      if (const auto m = provenance.find(tableKeys[table]); m != provenance.end() && !m->second.vpsGameId.empty())
+         return m->second.vpsGameId;
+      return TableBrowserService::GetInstance().GameIdForFolder(PathToUTF8(tablePaths[table].parent_path()));
+   }
+
+   // Get it / Get it + extras / Stop tracking in the Table Information buttons for incomplete or tracked tables
+   void RefreshGetItButtons()
+   {
+      const std::optional<int> focused = nav.FocusedTable();
+      const int table = focused ? *focused : -1;
+      const uint64_t now = SDL_GetTicks();
+      if (table == getItTable && now < getItRefreshMs)
+         return;
+      getItTable = table;
+      getItRefreshMs = now + 1000;
+      Col::GetItButtons buttons;
+      if (table >= 0)
+      {
+         auto &service = TableBrowserService::GetInstance();
+         if (const std::optional<Vps::Game> game = service.FindGame(GameIdOfTable(table)))
+         {
+            const auto kit = service.GetKit(game->id);
+            const size_t index = GetItFeedback::ChooseTableFile(*game, kit ? kit->list.tableFileId : string(), true);
+            if (index != VPX::TableKit::kNone)
+            {
+               const GetItFeedback::Buttons b = GetItFeedback::ButtonsFor(kit.has_value(), kit ? kit->list : service.PreviewKit(*game, index));
+               buttons = { b.getIt, b.extras, b.stopTracking };
+            }
+         }
+      }
+      nav.SetGetItButtons(buttons);
+   }
+
+   // Get it from the Table Information screen: the Table Browser's code path, the answer in a solid notice
+   void RunGetIt(int table, bool extras)
+   {
+      auto &service = TableBrowserService::GetInstance();
+      const std::optional<Vps::Game> game = service.FindGame(GameIdOfTable(table));
+      if (!game)
+      {
+         Notify(FN::Kind::ActionUnavailable, service.GetCatalog() ? "Get it: this table is not matched to a VPS game, use the Table Browser" : "Get it: the VPS catalog is still loading, try again in a moment", 5000);
+         return;
+      }
+      const auto kit = service.GetKit(game->id);
+      const size_t index = GetItFeedback::ChooseTableFile(*game, kit ? kit->list.tableFileId : string(), true);
+      const GetItFeedback::Message m = service.GetIt(*game, index, extras, true);
+      Notify(m.tone == 2 ? FN::Kind::ActionUnavailable : FN::Kind::ActionDone, m.text, 8000);
+      getItRefreshMs = 0; // Tracking changed: the buttons follow
+   }
+
+   void StopTrackingTable(int table)
+   {
+      auto &service = TableBrowserService::GetInstance();
+      const std::optional<Vps::Game> game = service.FindGame(GameIdOfTable(table));
+      if (!game || !service.GetKit(game->id))
+      {
+         Notify(FN::Kind::ActionUnavailable, "Stop tracking: this table's downloads are not tracked", 3500);
+         return;
+      }
+      service.DismissKit(game->id);
+      Notify(FN::Kind::ActionDone, "Stopped tracking the downloads of " + game->name, 3500);
+      getItRefreshMs = 0;
+   }
+
    void PollJobs()
    {
+      RefreshGetItButtons();
       for (size_t i = 0; i < jobs.size();)
       {
          if (!jobs[i]->done.load(std::memory_order_acquire))
@@ -1525,6 +1608,13 @@ struct CollectionsState
    // buttons must then be released before they act here again.
    bool ApplyResult(const Col::Result &r)
    {
+      // Pressed flash of the details button that produced the outcome (keyboard, cabinet or mouse)
+      if (nav.GetPane() == Col::Pane::Details && r.outcome != Col::Outcome::None && r.outcome != Col::Outcome::Moved && r.outcome != Col::Outcome::PaneChanged
+         && r.outcome != Col::Outcome::Exited && r.outcome != Col::Outcome::FilterChanged && r.outcome != Col::Outcome::Quit)
+      {
+         flashButton = nav.FocusedButtonIndex();
+         flashMs = SDL_GetTicks();
+      }
       switch (r.outcome)
       {
       case Col::Outcome::Launch:
@@ -1533,7 +1623,7 @@ struct CollectionsState
             std::error_code ec;
             if (catalogIndex[r.table] == std::numeric_limits<size_t>::max() && !std::filesystem::exists(tablePaths[r.table], ec))
             {
-               Notify(FN::Kind::ActionUnavailable, "Table file (.vpx) missing: only the backglass/ROM were downloaded. Use Audit Table > Get table file.", 5000);
+               Notify(FN::Kind::ActionUnavailable, "Table file (.vpx) missing: only the backglass/ROM were downloaded. Use Get it (or Check Downloads / Import now) below.", 5000);
                return true;
             }
             ui.LaunchSession(Player::PlayMode::Play, tablePaths[r.table]);
@@ -1561,6 +1651,9 @@ struct CollectionsState
       case Col::Outcome::CheckNewer: CheckNewer(r.table); return false;
       case Col::Outcome::Audit: OpenAudit(r.table); return true;
       case Col::Outcome::IgnoreIssues: OpenAudit(r.table, true); return true;
+      case Col::Outcome::GetIt: RunGetIt(r.table, false); return false;
+      case Col::Outcome::GetItExtras: RunGetIt(r.table, true); return false;
+      case Col::Outcome::StopTracking: StopTrackingTable(r.table); return false;
       case Col::Outcome::CheckDownloads: BeginCheckDownloads(r.table); return true;
       case Col::Outcome::MoveTable: BeginMoveTable(r.table); return true;
       case Col::Outcome::ToggleUtility: BeginToggleUtility(r.table); return true;
@@ -2615,6 +2708,8 @@ void FrontendUI::DrawCollectionsHome()
          st.hits.Add({ x, by, w, bh }, r, { Col::HitKind::DetailButton, b });
          const bool hotB = hot == Col::Hit { Col::HitKind::DetailButton, b };
          dl->AddRectFilled(V(x, by), V(x + w, by + bh), focusedB ? IM_COL32(60, 52, 20, 255) : hotB ? IM_COL32(46, 44, 38, 255) : kTile, corner);
+         if (b == st.flashButton && GetItFeedback::FlashActive(static_cast<int64_t>(st.flashMs), static_cast<int64_t>(SDL_GetTicks())))
+            dl->AddRectFilled(V(x, by), V(x + w, by + bh), IM_COL32(255, 214, 90, 120), corner); // Pressed
          const bool utilityTable = focusedTable && *focusedTable < static_cast<int>(st.utility.size()) && st.utility[*focusedTable] != 0;
          DrawLabel(dl, font, fs, x + pad, by + (bh - fs) * 0.5f, kText, Col::DetailButtonLabel(buttons[b], favorite, st.nav.ListView(), utilityTable), w - 2.f * pad);
          if (focusedB)

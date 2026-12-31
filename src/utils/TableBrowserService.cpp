@@ -1550,6 +1550,69 @@ TableBrowserService::KitStart TableBrowserService::StartKit(const Vps::Game& gam
    return start;
 }
 
+bool TableBrowserService::OpenInBrowser(const std::string& url)
+{
+#ifdef _WIN32
+   AllowSetForegroundWindow(ASFW_ANY); // The browser may come to the front over VPX
+#endif
+   if (!SDL_OpenURL(url.c_str()))
+   {
+      PLOGE << "TableBrowser: could not open " << url << " in the web browser: " << SDL_GetError();
+      return false;
+   }
+   PLOGI << "TableBrowser: opened " << url << " in the web browser";
+   return true;
+}
+
+GetItFeedback::Message TableBrowserService::GetIt(const Vps::Game& game, size_t tableIndex, bool includeOptional, bool vpxOnly)
+{
+   PLOGI << "TableBrowser: " << (includeOptional ? "Get it + extras" : "Get it") << " pressed for " << game.name;
+   if (tableIndex >= game.tableFiles.size())
+      return { "Get it - " + game.name + ": VPS lists no table version to get", 2 };
+   const bool tracked = GetKit(game.id).has_value();
+   const KitStart start = StartKit(game, tableIndex, includeOptional);
+   GetItFeedback::KitResult kit;
+   kit.list = start.kit.list;
+   kit.toOpen = start.toOpen;
+   kit.complete = start.kit.complete;
+   GetItFeedback::Message m = GetItFeedback::Execute(game, tableIndex, includeOptional, vpxOnly, tracked, GetConfig().enabled, kit, &TableBrowserService::OpenInBrowser);
+   if (m.tone == 2)
+      PLOGW << "TableBrowser: " << m.text;
+   else
+      PLOGI << "TableBrowser: " << m.text;
+   return m;
+}
+
+std::optional<Vps::Game> TableBrowserService::FindGame(const std::string& gameId) const
+{
+   if (gameId.empty())
+      return std::nullopt;
+   if (const auto catalog = GetCatalog())
+      for (const auto& g : catalog->games)
+         if (g.id == gameId)
+            return g;
+   return std::nullopt;
+}
+
+std::string TableBrowserService::GameIdForFolder(const std::string& folder) const
+{
+   if (folder.empty())
+      return {};
+   const std::string key = lowerCase(folder);
+   {
+      std::lock_guard lock(m_mutex);
+      for (const auto& e : m_tracking.entries)
+         if (!e.installedTableFolder.empty() && lowerCase(e.installedTableFolder) == key)
+            return e.gameId;
+   }
+   const std::string name = PathToUTF8(PathFromUTF8OrString(folder).filename());
+   const std::vector<DownloadMatch::Target> catalog = CatalogTargets();
+   const DownloadMatch::Result r = DownloadMatch::Match(name, {}, catalog, false);
+   if (r.decision == DownloadMatch::Decision::Match && r.strength == DownloadMatch::Strength::Strong && r.target < catalog.size())
+      return catalog[r.target].gameId;
+   return {};
+}
+
 TableKit::Checklist TableBrowserService::PreviewKit(const Vps::Game& game, size_t tableIndex)
 {
    const std::string key = game.id + '/' + (tableIndex < game.tableFiles.size() ? game.tableFiles[tableIndex].id : std::string());
