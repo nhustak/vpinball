@@ -2,7 +2,7 @@
 
 // Collections home navigation: the key and cabinet button map (with the Frontend Button Actions settings),
 // the press / release / hold edges and the input non-leak rules, grid / list / details focus, letter jumps,
-// the quit guard, the management buttons, the delete confirmation defaulting to Cancel, keyboard-only and
+// single-press quit at the top level, the management buttons, the delete confirmation defaulting to Cancel, keyboard-only and
 // cabinet-only reachability of every action, and the layout on landscape, portrait and 8K displays.
 
 #include "utils/CollectionsNav.h"
@@ -283,20 +283,43 @@ TEST_CASE("CollectionsNav: top level, entering and leaving collections")
    CHECK(nav.Depth() == 0);
 }
 
-TEST_CASE("CollectionsNav: quit guard at the top level")
+TEST_CASE("CollectionsNav: a single Back at the top level quits")
 {
    const Lib lib = MakeLib();
    Navigator nav = MakeNav(lib);
-   CHECK(nav.Apply(Command::Back, 1000).outcome == Outcome::QuitArmed);
-   CHECK(nav.QuitArmed(1500));
-   CHECK(nav.Apply(Command::Back, 2000).outcome == Outcome::Quit);
-   // Too late: arms again
-   CHECK(nav.Apply(Command::Back, 10000).outcome == Outcome::QuitArmed);
-   CHECK(nav.Apply(Command::Back, 10000 + Navigator::kQuitConfirmMs).outcome == Outcome::QuitArmed);
-   // Any other command disarms
-   nav.Apply(Command::Next, 20000);
-   CHECK_FALSE(nav.QuitArmed(20001));
-   CHECK(nav.Apply(Command::Back, 20002).outcome == Outcome::QuitArmed);
+   CHECK(nav.BackWouldQuit());
+   CHECK(nav.Apply(Command::Back, 1000).outcome == Outcome::Quit);
+   // No arming / time window: every Back at the top level quits at once, whatever happened before
+   nav.Apply(Command::Next, 2000);
+   CHECK(nav.Apply(Command::Back, 2001).outcome == Outcome::Quit);
+   CHECK(nav.Apply(Command::Back, 0).outcome == Outcome::Quit);
+}
+
+TEST_CASE("CollectionsNav: Back steps out of the filter / collection first, then quits")
+{
+   const Lib lib = MakeLib();
+   Navigator nav = MakeNav(lib);
+   // Quick filter: the first Back clears it
+   nav.SetFilter("a");
+   CHECK_FALSE(nav.BackWouldQuit());
+   CHECK(nav.Apply(Command::Back).outcome == Outcome::FilterChanged);
+   CHECK(nav.BackWouldQuit());
+   // Inside a collection: up one level, then quit
+   OpenTop(nav, "all");
+   CHECK(nav.Depth() == 1);
+   CHECK_FALSE(nav.BackWouldQuit());
+   CHECK(nav.Apply(Command::Back).outcome == Outcome::Exited);
+   CHECK(nav.BackWouldQuit());
+   CHECK(nav.Apply(Command::Back).outcome == Outcome::Quit);
+   // Details panel of a table: back to the items first
+   OpenTop(nav, "all");
+   REQUIRE(nav.FocusedTable());
+   CHECK(nav.Apply(Command::SwitchPane).outcome == Outcome::PaneChanged);
+   CHECK(nav.GetPane() == Pane::Details);
+   CHECK_FALSE(nav.BackWouldQuit());
+   CHECK(nav.Apply(Command::Back).outcome == Outcome::PaneChanged);
+   CHECK(nav.Apply(Command::Back).outcome == Outcome::Exited);
+   CHECK(nav.Apply(Command::Back).outcome == Outcome::Quit);
 }
 
 TEST_CASE("CollectionsNav: grid movement, pages, home / end, list view")
@@ -439,10 +462,10 @@ TEST_CASE("CollectionsNav: every table action reachable with the keyboard only a
               Outcome::NewGroup, Outcome::Refresh, Outcome::OpenBrowser, Outcome::ViewChanged })
          CHECK(seen.count(o) == 1);
       CHECK(groups == std::set<std::string> { "folder:c:\\t\\group" }); // New Group goes into the open group
-      // Back up to the top level, then the quit guard
+      // Back up to the top level, then a single press quits
       CHECK(press(Input::Escape, Input::Exit).outcome == Outcome::Exited);
       CHECK(press(Input::Escape, Input::Exit).outcome == Outcome::Exited);
-      CHECK(press(Input::Escape, Input::Exit).outcome == Outcome::QuitArmed);
+      CHECK(press(Input::Escape, Input::Exit).outcome == Outcome::Quit);
    }
 }
 

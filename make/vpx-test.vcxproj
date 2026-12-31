@@ -105,6 +105,9 @@
     <ClCompile Include="../../tests/core/test-collectionsnav.cpp">
         <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="../../tests/core/test-exitfeedback.cpp">
+        <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="../../tests/core/test-tableorganizer.cpp">
         <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>

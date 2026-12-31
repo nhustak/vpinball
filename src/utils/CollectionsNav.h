@@ -179,8 +179,7 @@ enum class Outcome : uint8_t
    DeleteGroup,   // Delete confirmation for groupId
    Refresh,       // Rescan the table folders
    Audit,         // Open the table health audit of the table
-   QuitArmed,     // Back at the top level: press again to quit
-   Quit,
+   Quit,          // Back at the top level: quit the application (a single press)
 };
 struct Result
 {
@@ -195,8 +194,6 @@ struct Result
 class Navigator final
 {
 public:
-   static constexpr uint64_t kQuitConfirmMs = 3000;
-
    // Installs (or refreshes after a rebuild) the collections. keys identify the tables across rebuilds
    // (table paths), titles feed the letter jumps; both are indexed like Collection::tables. The open
    // collection path and the focused item are restored by id / key when they still exist.
@@ -233,7 +230,8 @@ public:
    void SetSearchText(std::vector<std::string> searchText);
    void SetFilter(std::string query);
    const std::string& Filter() const { return m_filter; }
-   bool QuitArmed(uint64_t nowMs) const { return m_quitArmedAt != 0 && nowMs - m_quitArmedAt < kQuitConfirmMs; }
+   // True when Back would quit the application (top level, items pane, no quick filter)
+   bool BackWouldQuit() const { return m_pane == Pane::Items && m_filter.empty() && m_path.empty(); }
    std::string ItemTitle(const Item& item) const;
 
 private:
@@ -243,7 +241,7 @@ private:
    Result MoveButton(int delta, bool wrap);
    Result RunButton(DetailButton button, uint64_t nowMs);
    Result Activate(uint64_t nowMs);
-   Result Back(uint64_t nowMs);
+   Result Back();
 
    std::vector<Collection> m_top;
    std::vector<std::string> m_keys, m_titles, m_search;
@@ -257,7 +255,6 @@ private:
    int m_button = 0;
    int m_columns = 1, m_pageRows = 1;
    bool m_listView = false;
-   uint64_t m_quitArmedAt = 0;
 };
 
 // Delete confirmation: defaults to Cancel, so an accidental press never deletes. Flippers / arrows move
