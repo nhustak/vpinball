@@ -6,6 +6,7 @@
 // overlaps: panes, row columns and rows must never draw into each other.
 
 #include "utils/TableBrowserLayout.h"
+#include "utils/FrontendNotices.h"
 
 #include "doctest.h"
 
@@ -376,4 +377,86 @@ TEST_CASE("Table browser layout: tooltips only after mouse use")
    CHECK_FALSE(input.ShowTooltips());
    input.OnMouse();
    CHECK(input.ShowTooltips());
+}
+
+TEST_CASE("TableBrowserLayout: installed state of a catalog entry")
+{
+   using namespace VPX::TableBrowserLayout;
+   CHECK(LibraryStateOf(false, false, false, false) == LibraryState::NotInstalled);
+   CHECK(LibraryStateOf(false, true, true, true) == LibraryState::NotInstalled); // Another year's table: not this one
+   CHECK(LibraryStateOf(true, true, true, true) == LibraryState::Installed);
+   CHECK(LibraryStateOf(true, false, false, false) == LibraryState::Installed);  // Library index hit, path not known yet
+   CHECK(LibraryStateOf(true, true, false, true) == LibraryState::Incomplete);   // Backglass / ROM only, no .vpx
+   CHECK(LibraryStateOf(true, true, false, false) == LibraryState::NotInstalled); // Removed from disk
+}
+
+TEST_CASE("TableBrowserLayout: installed badges are labeled, opaque and readable")
+{
+   using namespace VPX::TableBrowserLayout;
+   CHECK(std::string(BadgeOf(LibraryState::NotInstalled).label).empty());
+   const LibraryBadge installed = BadgeOf(LibraryState::Installed), incomplete = BadgeOf(LibraryState::Incomplete);
+   CHECK(std::string(installed.label) == "INSTALLED");   // Text, not color alone (color blind safe)
+   CHECK(std::string(incomplete.label) == "INCOMPLETE");
+   CHECK(installed.background != incomplete.background);
+   for (const LibraryBadge& b : { installed, incomplete })
+   {
+      CHECK(VPX::FrontendNotices::IsOpaque(b.background));
+      CHECK(VPX::FrontendNotices::IsOpaque(b.text));
+      CHECK(VPX::FrontendNotices::Contrast(b.background, b.text) >= 4.5); // WCAG AA
+      CHECK((b.rowTint >> 24) < 128);                                     // The tint keeps the name readable
+   }
+}
+
+TEST_CASE("TableBrowserLayout: Installed / Incomplete / Not installed quick filters")
+{
+   using namespace VPX::TableBrowserLayout;
+   for (const LibraryState s : { LibraryState::NotInstalled, LibraryState::Installed, LibraryState::Incomplete })
+      CHECK(PassesInstallFilter(InstallFilter::All, s));
+   CHECK(PassesInstallFilter(InstallFilter::Installed, LibraryState::Installed));
+   CHECK_FALSE(PassesInstallFilter(InstallFilter::Installed, LibraryState::Incomplete));
+   CHECK_FALSE(PassesInstallFilter(InstallFilter::Installed, LibraryState::NotInstalled));
+   CHECK(PassesInstallFilter(InstallFilter::Incomplete, LibraryState::Incomplete));
+   CHECK_FALSE(PassesInstallFilter(InstallFilter::Incomplete, LibraryState::Installed));
+   CHECK(PassesInstallFilter(InstallFilter::NotInstalled, LibraryState::NotInstalled));
+   CHECK_FALSE(PassesInstallFilter(InstallFilter::NotInstalled, LibraryState::Incomplete));
+   // One at a time; pressing the active one shows everything again
+   CHECK(ToggleInstallFilter(InstallFilter::All, InstallFilter::Installed) == InstallFilter::Installed);
+   CHECK(ToggleInstallFilter(InstallFilter::Installed, InstallFilter::Incomplete) == InstallFilter::Incomplete);
+   CHECK(ToggleInstallFilter(InstallFilter::Incomplete, InstallFilter::Incomplete) == InstallFilter::All);
+   CHECK(ToggleInstallFilter(InstallFilter::NotInstalled, InstallFilter::NotInstalled) == InstallFilter::All);
+   CHECK(std::size(kInstallFilterButtons) == 3);
+   CHECK(std::string(InstallFilterLabel(InstallFilter::Installed)) == "Installed");
+   CHECK(std::string(InstallFilterLabel(InstallFilter::Incomplete)) == "Incomplete");
+   CHECK(std::string(InstallFilterLabel(InstallFilter::NotInstalled)) == "Not installed");
+   // Every catalog entry passes exactly one of the three filters
+   for (const LibraryState s : { LibraryState::NotInstalled, LibraryState::Installed, LibraryState::Incomplete })
+   {
+      int passes = 0;
+      for (const InstallFilter f : kInstallFilterButtons)
+         passes += PassesInstallFilter(f, s) ? 1 : 0;
+      CHECK(passes == 1);
+   }
+}
+
+TEST_CASE("TableBrowserLayout: the list view follows keys, never the mouse")
+{
+   using namespace VPX::TableBrowserLayout;
+   ViewFollow v;
+   CHECK(v.Pending()); // Opening the browser shows the selection
+   v.Done();
+   CHECK_FALSE(v.Pending());
+   v.Request(); // Filter refresh while the keys drive: follow
+   CHECK(v.Pending());
+   v.Done();
+   v.OnMouse(); // Click / wheel / scrollbar
+   CHECK_FALSE(v.Pending());
+   for (int i = 0; i < 50; i++)
+      v.Request(); // Background refreshes never move a mouse-scrolled list
+   CHECK_FALSE(v.Pending());
+   v.OnKeyOrButton(); // A key: follow (centered per the setting) again
+   CHECK(v.Pending());
+   CHECK(v.Following());
+   v.Done();
+   v.Request();
+   CHECK(v.Pending());
 }

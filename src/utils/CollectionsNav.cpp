@@ -601,10 +601,8 @@ Result Navigator::ClickItem(int index, uint64_t nowMs)
 {
    if (index < 0 || index >= static_cast<int>(m_items.size()))
       return {};
-   const Result focus = FocusItem(index);
-   if (m_items[m_focus].isCollection)
-      return Activate(nowMs);
-   return focus;
+   (void)nowMs;
+   return FocusItem(index);
 }
 
 Result Navigator::DoubleClickItem(int index, uint64_t nowMs)

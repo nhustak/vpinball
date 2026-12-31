@@ -122,6 +122,9 @@
     <ClCompile Include="../../tests/core/test-auditignore.cpp">
       <Filter>core</Filter>
     </ClCompile>
+    <ClCompile Include="../../tests/core/test-frontendnotices.cpp">
+      <Filter>core</Filter>
+    </ClCompile>
     <ClCompile Include="../../tests/core/test-exitfeedback.cpp">
       <Filter>core</Filter>
     </ClCompile>

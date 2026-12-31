@@ -459,6 +459,8 @@ private:
    VPX::Collections::MouseRouter m_auditPromptMouse;
    // The pointer is over the frontend window (not over another ImGui window), as of the last frame
    bool m_frontendWindowHovered = false;
+   // Move handle id of the frontend window: ImGui makes it the active item while a click on the window is held
+   ImGuiID m_frontendMoveId = 0;
    string m_auditPromptTitle;
    std::vector<string> m_auditPromptLines;
    std::filesystem::path m_auditPromptPath;

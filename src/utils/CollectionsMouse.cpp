@@ -72,7 +72,6 @@ const char* MouseActionName(MouseAction action)
 {
    switch (action)
    {
-   case MouseAction::Hover: return "Hover";
    case MouseAction::Click: return "Click";
    case MouseAction::DoubleClick: return "DoubleClick";
    case MouseAction::Back: return "Back";
@@ -92,15 +91,11 @@ void MouseRouter::Block()
    m_swallow = false;
    m_wheel = 0.f;
    m_active = false;
-   m_movedOnHot = false;
-   m_hoverSent = false;
 }
 
 void MouseRouter::NoteOtherInput()
 {
    m_active = false;
-   m_movedOnHot = false;
-   m_hoverSent = false;
    m_chain = false;
 }
 
@@ -111,8 +106,6 @@ void MouseRouter::EndClickChain(uint64_t nowMs)
    m_swallowUntil = nowMs + kDoubleClickMs;
    m_swallowX = m_lastClickX;
    m_swallowY = m_lastClickY;
-   m_movedOnHot = false; // New content under a still pointer: it only takes the focus once the pointer moves
-   m_hoverSent = false;
 }
 
 std::vector<MouseEvent> MouseRouter::Update(const MouseFrame& frame, const HitMap& map, uint64_t nowMs)
@@ -121,13 +114,11 @@ std::vector<MouseEvent> MouseRouter::Update(const MouseFrame& frame, const HitMa
    const bool valid = frame.valid && std::isfinite(frame.x) && std::isfinite(frame.y);
    const Hit hit = valid ? map.At(frame.x, frame.y) : Hit {};
 
-   // Hover: only a move takes the focus, tiles once the pointer rests on them
+   // Hover: only tracked for the outline (never moves the focus)
    if (!valid)
    {
       m_hasPos = false;
       m_hot = {};
-      m_movedOnHot = false;
-      m_hoverSent = false;
    }
    else
    {
@@ -135,30 +126,9 @@ std::vector<MouseEvent> MouseRouter::Update(const MouseFrame& frame, const HitMa
       m_hasPos = true;
       m_lastX = frame.x;
       m_lastY = frame.y;
-      if (hit != m_hot)
-      {
-         m_hot = hit;
-         m_hotSince = nowMs;
-         m_hoverSent = false;
-         m_movedOnHot = moved; // Entered by moving, or the content changed under a still pointer
-      }
-      else if (moved)
-      {
-         if (!m_movedOnHot)
-            m_hotSince = nowMs;
-         m_movedOnHot = true;
-      }
+      m_hot = hit;
       if (moved)
          m_active = true;
-      if (m_movedOnHot && !m_hoverSent && hit.IsTarget())
-      {
-         const uint64_t dwell = hit.kind == HitKind::Item ? kHoverDwellMs : 0;
-         if (nowMs - m_hotSince >= dwell)
-         {
-            events.push_back({ MouseAction::Hover, hit, 0 });
-            m_hoverSent = true;
-         }
-      }
    }
 
    // Buttons: clicks on release, on the target they were pressed on
@@ -232,23 +202,24 @@ std::vector<MouseEvent> MouseRouter::Update(const MouseFrame& frame, const HitMa
    return events;
 }
 
-ScrollResult WheelScroll(int firstRow, int focus, int count, int cols, int visibleRows, int steps)
+int WheelRows(int firstRow, int count, int cols, int visibleRows, int steps)
 {
    if (count <= 0)
-      return {};
+      return 0;
    cols = std::max(1, cols);
    visibleRows = std::max(1, visibleRows);
    const int rows = (count + cols - 1) / cols;
    const int maxFirst = std::max(0, rows - visibleRows);
-   const int first = std::clamp(firstRow, 0, maxFirst);
-   focus = std::clamp(focus, 0, count - 1);
-   const int newFirst = std::clamp(first - steps, 0, maxFirst);
-   const int moved = newFirst - first;
-   const int focusRow = focus / cols, column = focus % cols;
-   int row = moved != 0 ? focusRow + moved : focusRow - steps;
-   row = std::clamp(row, 0, rows - 1);
-   row = std::clamp(row, newFirst, std::min(rows - 1, newFirst + visibleRows - 1));
-   return { newFirst, std::min(row * cols + column, count - 1) };
+   return std::clamp(std::clamp(firstRow, 0, maxFirst) - steps, 0, maxFirst);
+}
+
+int GridFirstRow(int firstRow, int focusRow, int visibleRows, int rows, bool follow)
+{
+   visibleRows = std::max(1, visibleRows);
+   const int maxFirst = std::max(0, rows - visibleRows);
+   if (follow)
+      return std::clamp(ScrollToShow(firstRow, focusRow, visibleRows, rows), 0, maxFirst);
+   return std::clamp(firstRow, 0, maxFirst);
 }
 
 int WheelStep(int index, int count, int steps)

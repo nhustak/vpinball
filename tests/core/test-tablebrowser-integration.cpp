@@ -513,12 +513,25 @@ TEST_CASE("Table browser view and input routing are wired (nh.24)")
    // Every control is registered in the focus order (nothing mouse-only)
    for (const char* kind : { "Kind::Search", "Kind::VpxOnly", "Kind::HideInstalled", "Kind::Refresh", "Kind::Settings", "Kind::CloseButton", "Kind::GetSevenZip",
            "Kind::DismissSevenZip", "Kind::GameList", "Kind::OpenOnVps", "Kind::Screenshot", "Kind::GetIt", "Kind::GetItExtras", "Kind::StopTracking",
-           "Kind::ChecklistOpen", "Kind::VersionGetIt", "Kind::VersionCheck", "Kind::VersionPage", "Kind::Backglass", "Kind::Rom", "Kind::DownloadsOnly" })
+           "Kind::ChecklistOpen", "Kind::VersionGetIt", "Kind::VersionCheck", "Kind::VersionPage", "Kind::Backglass", "Kind::Rom", "Kind::DownloadsOnly", "Kind::InstallFilter" })
    {
       INFO(kind);
       CHECK((view.find(std::string("Control(") + kind) != std::string::npos || view.find(std::string("Element { ") + kind) != std::string::npos));
    }
-   CHECK(view.find("ImGui::IsItemClicked()") != std::string::npos);          // Thumbnails: clickable and focusable
+   CHECK(view.find("ImGui::IsItemClicked()") != std::string::npos);
+   // The list never snaps back to the selection: scroll-to-selected runs once per key / cabinet move, never for the
+   // mouse (click, wheel, scrollbar) nor for a background refresh, centered per "Keep Selection Centered"
+   CHECK(view.find("m_scrollListToSelected") == std::string::npos);
+   CHECK(view.find("m_listFollow.OnMouse(); // Clicking selects in place") != std::string::npos);
+   CHECK(view.find("GetFrontend_KeepSelectionCentered()") != std::string::npos);
+   CHECK(view.find("if (selected && scrollToSelected)") != std::string::npos);
+   // Installed badge (text pill, year-correct library state) and the Installed / Incomplete / Not installed filters
+   CHECK(view.find("ICON_LC_FOLDER)") == std::string::npos);
+   CHECK(view.find("TableBrowserLayout::BadgeOf(libState)") != std::string::npos);
+   CHECK(view.find("PassesInstallFilter(m_installFilter, LibraryStateOf(") != std::string::npos);
+   const std::string collections = ReadRepo("src/ui/live/frontend/FrontendCollections.cpp");
+   CHECK(collections.find("Col::GridFirstRow(st.firstRow, st.nav.Focus() / cols, L.visibleRows, rows, st.view.Pending())") != std::string::npos);
+   CHECK(collections.find("Col::ScrollToShow(st.firstRow, st.nav.Focus() / cols") == std::string::npos);          // Thumbnails: clickable and focusable
    CHECK(view.find("kNoNav") != std::string::npos);                          // ImGui's own keyboard nav never double-activates
    CHECK(view.find("m_keySuppressed[KeyIndex(static_cast<ImGuiKey>(k))] = ImGui::IsKeyDown(") != std::string::npos); // Keys held when opening are ignored
    CHECK(view.find("IsKeyBoundToBrowserAction(key)") != std::string::npos);  // A key bound to a cabinet action is handled once

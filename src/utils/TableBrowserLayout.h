@@ -87,4 +87,62 @@ private:
    bool m_mouse = false;
 };
 
+
+// Who drives a list view. Keys and cabinet buttons: the view follows the selection (scrolled once per selection
+// change, centered when the "Keep Selection Centered" setting is on). The mouse (click, double click, wheel,
+// scrollbar drag): the view stays exactly where the user put it, even when the selection is off screen, until the
+// next key / button press. Background refreshes (library rescans, catalog updates) never move a view.
+class ViewFollow final
+{
+public:
+   // The selection moved by a key / cabinet button (or the list was opened): scroll to it once
+   void OnKeyOrButton() { m_follow = true; m_pending = true; }
+   // Any mouse interaction with the list: never scroll to the selection until the next key / button
+   void OnMouse() { m_follow = false; m_pending = false; }
+   // Something changed the list (filter, refresh): scroll to the selection only while the keys drive the view
+   void Request() { m_pending = m_pending || m_follow; }
+   // A mouse action that replaced the list (opened / left a collection): show the selection once, keep mouse mode
+   void RequestOnce() { m_pending = true; }
+   bool Pending() const { return m_pending; }
+   bool Following() const { return m_follow; }
+   void Done() { m_pending = false; }
+
+private:
+   bool m_follow = true;
+   bool m_pending = true;
+};
+
+// Installed state of a catalog entry in the local library (the library match is year / manufacturer aware, so a
+// same-name table of another year is not installed)
+enum class LibraryState : uint8_t
+{
+   NotInstalled,
+   Installed,  // The table file is there
+   Incomplete, // The table folder is there (backglass / ROM imported) but its .vpx is missing
+};
+LibraryState LibraryStateOf(bool inLibrary, bool hasInstalledPath, bool tableFileExists, bool tableFolderExists);
+// High contrast pill: a text label (never color alone, color blind safe) on a solid background, plus a faint row tint
+struct LibraryBadge
+{
+   const char* label = ""; // Empty: no badge
+   uint32_t background = 0; // ABGR (IM_COL32), opaque
+   uint32_t text = 0;
+   uint32_t rowTint = 0;    // Translucent row background
+};
+LibraryBadge BadgeOf(LibraryState state);
+
+// "Installed / Incomplete / Not installed" quick filter of the catalog list (one at a time; All = no filter)
+enum class InstallFilter : uint8_t
+{
+   All,
+   Installed,
+   Incomplete,
+   NotInstalled,
+};
+inline constexpr InstallFilter kInstallFilterButtons[] = { InstallFilter::Installed, InstallFilter::Incomplete, InstallFilter::NotInstalled };
+bool PassesInstallFilter(InstallFilter filter, LibraryState state);
+// Pressing a filter button selects it, pressing the active one turns the filter off (All)
+InstallFilter ToggleInstallFilter(InstallFilter current, InstallFilter pressed);
+const char* InstallFilterLabel(InstallFilter filter);
+
 }

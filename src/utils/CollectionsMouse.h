@@ -9,13 +9,12 @@
 // - HitMap: the rectangles drawn last frame (tiles, details buttons, dialog rows and buttons) with what they
 //   stand for. Hit testing uses exactly what was drawn, clipped to its panel, the topmost one winning; an open
 //   dialog adds a full screen blocker so nothing behind it can be clicked.
-// - MouseRouter: turns the polled mouse state into Hover / Click / DoubleClick / Back / Wheel events, with the
-//   rules that keep the mouse and the keyboard / cabinet controls on one shared focus without fighting:
-//   a resting pointer never moves the focus (only a move does), tiles take the focus once the pointer rests
-//   on them (crossing tiles on the way to the details panel does not change the selection), clicks and
-//   double clicks fire on release (the button is up before a table launches: nothing reaches the table),
-//   Block() requires every button to be released first (a press made in another layer never acts here),
-//   and the second half of a double click that opened a collection is swallowed.
+// - MouseRouter: turns the polled mouse state into Click / DoubleClick / Back / Wheel events. Hovering never moves
+//   the focus or the selection (only a click does; the tile under the pointer just gets a faint outline), so the
+//   mouse and the keyboard / cabinet controls share one focus without fighting. Clicks and double clicks fire on
+//   release (the button is up before a table launches: nothing reaches the table), Block() requires every button
+//   to be released first (a press made in another layer never acts here), and the second half of a double click
+//   that opened a collection is swallowed.
 
 #include "CollectionsNav.h"
 
@@ -101,7 +100,6 @@ struct MouseFrame
 
 enum class MouseAction : uint8_t
 {
-   Hover,       // The pointer moved onto / rests on a target: focus it
    Click,       // Left click (press and release on the same target)
    DoubleClick, // Second click on the same target, within kDoubleClickMs (replaces its Click)
    Back,        // Right click, or the mouse back button
@@ -111,7 +109,7 @@ const char* MouseActionName(MouseAction action);
 
 struct MouseEvent
 {
-   MouseAction action = MouseAction::Hover;
+   MouseAction action = MouseAction::Click;
    Hit hit;
    int steps = 0;
    bool operator==(const MouseEvent&) const = default;
@@ -120,15 +118,14 @@ struct MouseEvent
 class MouseRouter final
 {
 public:
-   static constexpr uint64_t kDoubleClickMs = 450;
-   static constexpr uint64_t kHoverDwellMs = 180; // Tiles only: crossing them does not move the focus
+   static constexpr uint64_t kDoubleClickMs = 500; // The Windows default double click time
 
    MouseRouter() { Block(); }
    // Another layer owned the input (menu, loading, launch, dialog opened or closed by a press): every held button
-   // must be released before a click counts, the click chain and the wheel remainder are dropped and the focus
-   // only follows the pointer once it moves again.
+   // must be released before a click counts, the click chain and the wheel remainder are dropped and the hover
+   // outline waits for the pointer to move again.
    void Block();
-   // The keyboard / cabinet moved the focus: the pointer only takes it back once it moves again
+   // The keyboard / cabinet moved the focus: the hover outline is hidden until the pointer moves again
    void NoteOtherInput();
    // A click navigated (opened / left a collection, opened a dialog): the next click is never the second half of
    // a double click, and a second click at the same spot within kDoubleClickMs is swallowed
@@ -146,9 +143,6 @@ private:
    float m_lastX = 0.f, m_lastY = 0.f;
    bool m_active = false; // The pointer moved since Block / other input
    Hit m_hot;
-   uint64_t m_hotSince = 0;
-   bool m_hoverSent = false;
-   bool m_movedOnHot = false; // The pointer moved while over m_hot (a still pointer never takes the focus)
    bool m_wasDown[kButtons] {};
    bool m_pressed[kButtons] {}; // Press seen over the frontend while armed
    bool m_mustRelease[kButtons] {};
@@ -167,16 +161,14 @@ private:
 
 // Wheel scrolling -----------------------------------------------------------------------------------------
 
-// Scrolls a grid of count items (cols per row, visibleRows on screen) by steps rows (positive = up). The view moves
-// by whole rows and the focus moves with it (same column), so it stays on screen; at the ends the focus steps to the
-// first / last row. Returns the new first visible row and focus.
-struct ScrollResult
-{
-   int firstRow = 0;
-   int focus = 0;
-   bool operator==(const ScrollResult&) const = default;
-};
-ScrollResult WheelScroll(int firstRow, int focus, int count, int cols, int visibleRows, int steps);
+// Scrolls the view of a grid of count items (cols per row, visibleRows on screen) by steps rows (positive = up).
+// Only the view moves: the selection never changes (it may end up off screen) and nothing scrolls back to it.
+// Returns the new first visible row, clamped.
+int WheelRows(int firstRow, int count, int cols, int visibleRows, int steps);
+// First visible row of a grid of rows rows for this frame. follow (the selection moved by a key / cabinet button,
+// once per move): the selection's row is brought on screen (minimal scroll); otherwise the view stays where it is
+// (mouse wheel / click), only clamped to the grid.
+int GridFirstRow(int firstRow, int focusRow, int visibleRows, int rows, bool follow);
 // Index in a list of count rows moved by steps (positive = up), clamped (no wrap)
 int WheelStep(int index, int count, int steps);
 
@@ -186,5 +178,14 @@ int WheelStep(int index, int count, int steps);
 // (where the desktop shows the game, see Player::ShouldHideDesktopCursor); the edit modes always show it.
 enum class LaunchCursor : uint8_t { Keep, Hide };
 LaunchCursor CursorOnLaunch(bool editMode, bool desktopShowsGame);
+
+// Input gate ------------------------------------------------------------------------------------------------
+
+// ImGui makes a clicked window's move handle the active item while the button is held, even for a window that
+// cannot move: that is the frontend's own click, not another widget owning the input (which must block the view).
+inline bool ItemActiveBlocksFrontend(bool anyItemActive, uint32_t activeId, uint32_t frontendMoveId)
+{
+   return anyItemActive && (activeId == 0 || activeId != frontendMoveId);
+}
 
 }
