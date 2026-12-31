@@ -44,10 +44,10 @@ void FrontendTableAuditPage::BuildPage()
       for (const Health::Finding &f : rep->findings)
       {
          index++;
-         if (f.action == Health::Action::FindInBrowser)
+         if (f.action == Health::Action::FindInBrowser || f.action == Health::Action::GetTableFile)
          {
             const string query = f.browserQuery;
-            AddItem(std::make_unique<InGameUIItem>("Find in Table Browser: "s + f.summary, f.hint, [this, query]()
+            AddItem(std::make_unique<InGameUIItem>(f.action == Health::Action::GetTableFile ? "Get table file"s : "Find in Table Browser: "s + f.summary, f.hint, [this, query]()
                {
                   m_player->m_liveUI->HideUI();
                   m_player->m_liveUI->OpenTableBrowser();

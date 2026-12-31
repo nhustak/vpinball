@@ -5,6 +5,7 @@
 #include "TableImporter.h"
 #include "ImportTransaction.h"
 #include "DownloadMatch.h"
+#include "TableHealthAudit.h"
 
 #include "RarArchive.h"
 #include "SevenZipReader.h"
@@ -221,6 +222,9 @@ namespace
       {
          r.status = ImportStatus::UpToDate;
          r.message = "Already imported: " + r.tableName;
+         // The folder holds the ROM / backglass but no table file: say what is missing
+         if (const std::string incomplete = VPX::TableHealth::IncompleteImportSummary(r.tableFolder); !incomplete.empty())
+            r.message = incomplete + " (" + r.tableName + ")";
          return;
       }
       r.status = ImportStatus::Imported;

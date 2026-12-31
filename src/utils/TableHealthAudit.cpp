@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cctype>
 #include <fstream>
+#include <limits>
 #include <system_error>
 
 namespace VPX::TableHealth
@@ -922,6 +923,140 @@ const char* StatusName(Status status)
 // ---------------------------------------------------------------------------------------------------
 // Audit
 
+constexpr uint64_t kMissingTable = std::numeric_limits<uint64_t>::max();
+
+fs::path IncompleteTablePath(const fs::path& folder)
+{
+   fs::path f = folder;
+   if (f.filename().empty())
+      f = f.parent_path();
+   return f / (f.filename().native() + fs::path(".vpx").native());
+}
+
+namespace
+{
+bool IsAssetDir(const fs::path& dir)
+{
+   const std::string n = Lower(FromPath(dir.filename()));
+   static const std::set<std::string> assets { "pinmame", "roms", "altsound", "altcolor", "pupvideos", "nvram", "music", "user", "medias", "media", "cache",
+      "b2s", "serum", "scripts", "vni", "dmd", "__macosx" };
+   return n.empty() || n[0] == '.' || assets.contains(n);
+}
+
+bool DirHasRomArchive(const fs::path& dir)
+{
+   std::error_code ec;
+   if (!fs::is_directory(dir, ec))
+      return false;
+   for (fs::directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec))
+   {
+      std::error_code fec;
+      if (!it->is_regular_file(fec))
+         continue;
+      const std::string ext = Lower(FromPath(it->path().extension()));
+      if (ext == ".zip" || ext == ".7z")
+         return true;
+   }
+   return false;
+}
+
+// Looks at one folder: table file present? backglass? ROM?
+struct FolderContents
+{
+   bool hasTable = false;
+   bool hasBackglass = false;
+   bool hasRom = false;
+};
+
+FolderContents ContentsOf(const fs::path& folder)
+{
+   FolderContents c;
+   std::error_code ec;
+   for (fs::directory_iterator it(folder, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec))
+   {
+      std::error_code fec;
+      const std::string ext = Lower(FromPath(it->path().extension()));
+      if (it->is_regular_file(fec))
+      {
+         if (ext == ".vpx" || ext == ".vpz")
+            c.hasTable = true;
+         else if (ext == ".directb2s")
+            c.hasBackglass = true;
+      }
+      else if (it->is_directory(fec) && ext == ".vpz")
+         c.hasTable = true;
+      else if (it->is_directory(fec) && fs::exists(it->path() / "manifest.json", fec))
+         c.hasTable = true; // Folder pack
+   }
+   c.hasRom = DirHasRomArchive(folder / "pinmame" / "roms") || DirHasRomArchive(folder / "roms");
+   return c;
+}
+
+IncompleteFolder InspectFolder(const fs::path& folder)
+{
+   const FolderContents c = ContentsOf(folder);
+   IncompleteFolder f;
+   f.folder = folder;
+   f.tablePath = IncompleteTablePath(folder);
+   f.hasBackglass = c.hasBackglass;
+   f.hasRom = c.hasRom;
+   return f;
+}
+} // namespace
+
+std::vector<IncompleteFolder> FindIncompleteTableFolders(const std::vector<fs::path>& roots, int maxDepth)
+{
+   std::vector<IncompleteFolder> out;
+   std::set<fs::path> seen;
+   for (const fs::path& root : roots)
+   {
+      std::vector<std::pair<fs::path, int>> pending { { root, 0 } };
+      while (!pending.empty())
+      {
+         const auto [dir, depth] = pending.back();
+         pending.pop_back();
+         std::error_code ec;
+         if (!fs::is_directory(dir, ec) || !seen.insert(dir.lexically_normal()).second)
+            continue;
+         const FolderContents c = ContentsOf(dir);
+         if (depth > 0 && !c.hasTable && (c.hasBackglass || c.hasRom))
+         {
+            IncompleteFolder f;
+            f.folder = dir;
+            f.tablePath = IncompleteTablePath(dir);
+            f.hasBackglass = c.hasBackglass;
+            f.hasRom = c.hasRom;
+            out.push_back(std::move(f));
+         }
+         if (c.hasTable || depth >= maxDepth)
+            continue; // A table folder's subfolders are its own data
+         for (fs::directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec))
+         {
+            std::error_code dec;
+            if (it->is_directory(dec) && !IsAssetDir(it->path()))
+               pending.push_back({ it->path(), depth + 1 });
+         }
+      }
+   }
+   std::sort(out.begin(), out.end(), [](const IncompleteFolder& a, const IncompleteFolder& b) { return a.folder < b.folder; });
+   return out;
+}
+
+std::string IncompleteImportSummary(const fs::path& tableFolder)
+{
+   if (tableFolder.empty())
+      return {};
+   const FolderContents c = ContentsOf(tableFolder);
+   if (c.hasTable || (!c.hasBackglass && !c.hasRom))
+      return {};
+   std::string have;
+   if (c.hasRom)
+      have = "ROM";
+   if (c.hasBackglass)
+      have += have.empty() ? "backglass" : ", backglass";
+   return "Already imported: " + have + ". Missing: table file (.vpx)";
+}
+
 Report Audit(const Folders& folders, const AuditOptions& options)
 {
    Report r;
@@ -945,6 +1080,19 @@ Report Audit(const Folders& folders, const AuditOptions& options)
    };
 
    const ScriptRead script = ReadTableScript(table);
+   std::error_code missingEc;
+   if (!script.ok && !fs::exists(table, missingEc) && !tableFolder.empty())
+   {
+      const IncompleteFolder inc = InspectFolder(tableFolder);
+      if (inc.hasBackglass || inc.hasRom)
+      {
+         const std::string only = inc.hasBackglass && inc.hasRom ? "only the backglass/ROM were downloaded" : inc.hasBackglass ? "only the backglass was downloaded" : "only the ROM was downloaded";
+         add(Severity::Broken, Kind::TableFile, FromPath(tableFolder.filename()), "Table file (.vpx) missing: " + only,
+            "Get the table file from the table sites (Get table file) and put it in this folder.", Action::GetTableFile, tableFolder, stem);
+         r.status = Status::Broken;
+         return r;
+      }
+   }
    if (!script.ok)
    {
       add(Severity::Broken, Kind::TableFile, FromPath(table.filename()), "Table file problem", script.error + " Download or copy the table again.", Action::OpenFolder, tableFolder);
@@ -1139,6 +1287,14 @@ bool AuditCache::Fresh(const fs::path& table, const Entry& e) const
    if (!e.valid)
       return false;
    std::error_code ec;
+   if (!fs::exists(table, ec))
+   {
+      // Incomplete table folder (no table file): keyed by the folder's own stamp
+      if (e.size != kMissingTable)
+         return false;
+      const auto folderTime = fs::last_write_time(table.parent_path(), ec);
+      return !ec && folderTime == e.mtime;
+   }
    const auto mtime = fs::last_write_time(table, ec);
    if (ec)
       return false;
@@ -1226,8 +1382,13 @@ void AuditCache::Worker()
       m_running = table;
       lock.unlock();
       std::error_code ec;
-      const auto mtime = fs::last_write_time(table, ec);
-      const uint64_t size = fs::is_regular_file(table, ec) ? static_cast<uint64_t>(fs::file_size(table, ec)) : 0;
+      auto mtime = fs::last_write_time(table, ec);
+      uint64_t size = fs::is_regular_file(table, ec) ? static_cast<uint64_t>(fs::file_size(table, ec)) : 0;
+      if (!fs::exists(table, ec))
+      {
+         mtime = fs::last_write_time(table.parent_path(), ec);
+         size = kMissingTable;
+      }
       Report report;
       try
       {

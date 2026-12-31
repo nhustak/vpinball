@@ -30,6 +30,7 @@
 #include <chrono>
 #include <fstream>
 #include <functional>
+#include <limits>
 #include <map>
 #include <sstream>
 #include <thread>
@@ -160,6 +161,7 @@ struct CollectionsScanJob
    Col::ImportHistory history;
    std::map<string, Col::VpsInfo> vps;
    std::map<string, Prov::Record> provenance, vpsMatch;
+   vector<Health::IncompleteFolder> incomplete; // Folders with a backglass / ROM but no table file
 };
 
 // State -------------------------------------------------------------------------------------------------
@@ -221,6 +223,8 @@ struct CollectionsState
    std::map<string, Col::VpsInfo> vps;
    std::map<string, Prov::Record> provenance, vpsMatch;
    std::map<string, string> newerMessages;
+   vector<Health::IncompleteFolder> incomplete;
+
 
    std::map<string, bool> favoriteOverrides;
    vector<std::shared_ptr<CollectionsJob>> jobs;
@@ -318,6 +322,7 @@ struct CollectionsState
          vps = std::move(scan->vps);
          provenance = std::move(scan->provenance);
          vpsMatch = std::move(scan->vpsMatch);
+         incomplete = std::move(scan->incomplete);
          scan.reset();
          scanned = true;
          dirty = true;
@@ -362,6 +367,12 @@ struct CollectionsState
                      available.push_back(root);
                }
                job->folders = Org::ListGroupFolders(available);
+               {
+                  vector<std::filesystem::path> roots;
+                  for (const string &root : available)
+                     roots.push_back(PathFromUTF8(root));
+                  job->incomplete = Health::FindIncompleteTableFolders(roots);
+               }
                job->history = Col::ParseImportHistory(ReadTextFile(job->historyFile));
                for (size_t i = 0; i < job->paths.size(); i++)
                {
@@ -488,6 +499,20 @@ struct CollectionsState
          tableKeys.push_back(key);
          tablePaths.push_back(e.tablePath);
          catalogIndex.push_back(i);
+         tables.push_back(std::move(t));
+      }
+      // Incomplete table folders (backglass / ROM but no .vpx): listed as broken tables
+      for (const Health::IncompleteFolder &inc : incomplete)
+      {
+         Col::Table t;
+         t.path = PathToUTF8(inc.tablePath);
+         t.title = PathToUTF8(inc.folder.filename());
+         const string key = Col::NormalizePathKey(t.path);
+         titles.push_back(t.title);
+         search.push_back(Col::SearchText(t));
+         tableKeys.push_back(key);
+         tablePaths.push_back(inc.tablePath);
+         catalogIndex.push_back(std::numeric_limits<size_t>::max());
          tables.push_back(std::move(t));
       }
       vector<Col::Root> rootsNow = roots;
@@ -995,7 +1020,15 @@ struct CollectionsState
       {
       case Col::Outcome::Launch:
          if (r.table >= 0 && r.table < static_cast<int>(tablePaths.size()))
+         {
+            std::error_code ec;
+            if (catalogIndex[r.table] == std::numeric_limits<size_t>::max() && !std::filesystem::exists(tablePaths[r.table], ec))
+            {
+               Notify("Table file (.vpx) missing: only the backglass/ROM were downloaded. Use Audit Table > Get table file.", 5000);
+               return true;
+            }
             ui.LaunchSession(Player::PlayMode::Play, tablePaths[r.table]);
+         }
          return true;
       case Col::Outcome::ToggleFavorite: ToggleFavorite(r.table); return false;
       case Col::Outcome::OpenActions:
@@ -1095,6 +1128,7 @@ struct CollectionsState
       switch (f.action)
       {
       case Health::Action::FindInBrowser:
+      case Health::Action::GetTableFile:
          modal = Modal::None;
          FindInBrowser(f.browserQuery);
          break;
@@ -1789,6 +1823,8 @@ void FrontendUI::DrawCollectionsHome()
          string label = f.summary;
          if (f.action == Health::Action::FindInBrowser)
             label = "Find in Table Browser: " + f.summary;
+         else if (f.action == Health::Action::GetTableFile)
+            label = "Get table file";
          else if (f.action == Health::Action::OpenRomsFolder)
             label = "Open ROMs folder";
          else if (f.action == Health::Action::OpenFolder)
@@ -1897,6 +1933,11 @@ void FrontendUI::DrawCollectionsHome()
          const int files = static_cast<int>(st.dlHits.size());
          DrawLabel(dl, font, fsSmall, x, y, kTextDim, files == 0 ? "No download in the Downloads folder looks like this table." : "Enter / Start ticks a file, then choose Import selected.", inner);
          y += fsSmall * 1.6f;
+         if (const string incomplete = st.dlTarget.installedTableFolder.empty() ? string() : Health::IncompleteImportSummary(PathFromUTF8(st.dlTarget.installedTableFolder)); !incomplete.empty())
+         {
+            DrawLabel(dl, bold, fsSmall, x, y, kWarning, incomplete, inner);
+            y += fsSmall * 1.6f;
+         }
          for (int i = 0; i < files + 2; i++)
          {
             const float ry = y + static_cast<float>(i) * rowH;

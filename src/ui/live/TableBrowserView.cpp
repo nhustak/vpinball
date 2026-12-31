@@ -1434,10 +1434,10 @@ void TableBrowserView::RenderAudit(const Vps::Game& game)
             ImGui::SameLine();
             ImGui::TextDisabled("%s", f.summary.c_str());
          }
-         else if (f.action == Health::Action::FindInBrowser)
+         else if (f.action == Health::Action::FindInBrowser || f.action == Health::Action::GetTableFile)
          {
             const string query = f.browserQuery;
-            const string label = ICON_LC_SEARCH " Find in Table Browser##audit" + std::to_string(k);
+            const string label = (f.action == Health::Action::GetTableFile ? ICON_LC_DOWNLOAD " Get table file"s : ICON_LC_SEARCH " Find in Table Browser"s) + "##audit" + std::to_string(k);
             if (Control(Kind::ChecklistOpen, 200000 + k, true, ImGui::SmallButton(label.c_str())))
                ShowQuery(query);
             ImGui::SameLine();
@@ -1887,6 +1887,8 @@ void TableBrowserView::RenderDownloadsDialog(float dpi)
    {
       ImGui::TextUnformatted((ICON_LC_SEARCH " Check Downloads / Import now: " + m_dlTarget.folderName).c_str());
       ImGui::TextDisabled("Downloads in %s that look like this table. Enter / Start ticks a file.", PathToUTF8(TableBrowserService::GetInstance().DownloadsFolder()).c_str());
+      if (const string incomplete = m_dlTarget.installedTableFolder.empty() ? string() : VPX::TableHealth::IncompleteImportSummary(PathFromUTF8(m_dlTarget.installedTableFolder)); !incomplete.empty())
+         ImGui::TextColored(ImVec4(0.94f, 0.44f, 0.39f, 1.f), "%s", incomplete.c_str());
    }
    else
       ImGui::TextUnformatted((ICON_LC_LINK " Assign to table: " + m_dlFile).c_str());

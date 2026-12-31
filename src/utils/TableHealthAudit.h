@@ -71,6 +71,7 @@ enum class Action : uint8_t
    OpenFolder,     // Open 'folder' in the file manager
    OpenRomsFolder, // Open the ROMs folder (ROM not hosted anywhere)
    Recheck,
+   GetTableFile,  // The table file (.vpx) is missing: open the VPS entry's table downloads in the Table Browser (browserQuery)
 };
 
 struct Finding
@@ -185,6 +186,23 @@ struct FolderInputs
 // Builds the search folders the way PinMAME / VPX resolve them: <table folder>/pinmame/roms, the configured
 // ROMs folder, the PinMAME plugin folder, the VPinMAME registry rompath, the VPinMAME install folder.
 Folders ResolveFolders(const FolderInputs& in);
+// Incomplete table folders: a folder holding a backglass (.directb2s) and/or ROMs (pinmame/roms, roms) but no
+// table file (.vpx / .vpz), e.g. only the backglass and the ROM of a table were downloaded.
+struct IncompleteFolder
+{
+   std::filesystem::path folder;
+   std::filesystem::path tablePath; // Placeholder: <folder>/<folder name>.vpx (does not exist)
+   bool hasBackglass = false;
+   bool hasRom = false;
+   bool operator==(const IncompleteFolder&) const = default;
+};
+std::vector<IncompleteFolder> FindIncompleteTableFolders(const std::vector<std::filesystem::path>& roots, int maxDepth = 4);
+// Placeholder table path of an incomplete folder: <folder>/<folder name>.vpx
+std::filesystem::path IncompleteTablePath(const std::filesystem::path& folder);
+// "Already imported: ROM, backglass. Missing: table file (.vpx)" when the folder of the table has no table
+// file but holds a ROM / backglass; empty otherwise.
+std::string IncompleteImportSummary(const std::filesystem::path& tableFolder);
+
 // Splits a ';'-separated registry path list
 std::vector<std::filesystem::path> SplitPathList(std::string_view list);
 
