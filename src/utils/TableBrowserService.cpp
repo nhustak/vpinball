@@ -9,6 +9,7 @@
 #include "core/VPApp.h"
 #include "core/TableCatalog.h"
 #include "utils/TableFoldersList.h"
+#include "utils/TableHealthAudit.h"
 #include "utils/CollectionsModel.h"
 #include "utils/SevenZipTool.h"
 
@@ -644,6 +645,14 @@ void TableBrowserService::LibraryWorker(const vector<std::filesystem::path>& roo
          if (it->is_regular_file(ec2) && TableImport::LowerExtension(PathToUTF8(it->path().filename())) == ".vpx")
             index.Add(PathToUTF8(it->path().stem()), PathToUTF8(it->path()));
       }
+   }
+   // Incomplete table folders (a backglass / ROM but no .vpx) count as installed, broken tables
+   {
+      vector<std::filesystem::path> scan = roots;
+      if (!importRoot.empty() && std::find(scan.begin(), scan.end(), importRoot) == scan.end())
+         scan.push_back(importRoot);
+      for (const VPX::TableHealth::IncompleteFolder& inc : VPX::TableHealth::FindIncompleteTableFolders(scan))
+         index.Add(PathToUTF8(inc.folder.filename()), PathToUTF8(inc.tablePath));
    }
    {
       std::lock_guard lock(m_mutex);
@@ -1347,8 +1356,18 @@ void TableBrowserService::EvaluateKit(Kit& kit, const std::string& installedTabl
          CollectNames(tableFolder, false, ".directb2s", backglasses);
          s.backglassBesideTable = backglasses.contains(lowerCase(PathToUTF8(table.stem())));
       }
+      else if (std::filesystem::is_directory(table.parent_path(), ec))
+      {
+         // Incomplete table folder (backglass / ROM imported, no .vpx yet): the table itself is still missing
+         tableFolder = table.parent_path();
+         std::set<std::string> tables, backglasses;
+         CollectNames(tableFolder, false, ".vpx", tables);
+         CollectNames(tableFolder, false, ".directb2s", backglasses);
+         s.tableInstalled = !tables.empty();
+         s.backglassBesideTable = !backglasses.empty();
+      }
    }
-   if (!s.tableInstalled && !folders.importRoot.empty())
+   if (!s.tableInstalled && tableFolder.empty() && !folders.importRoot.empty())
    {
       // Not in the library (yet): the folder an import of this table goes to
       tableFolder = folders.importRoot / PathFromUTF8OrString(TableImport::MakeSafeFolderName(kit.list.displayName));

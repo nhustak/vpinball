@@ -417,3 +417,143 @@ TEST_CASE("TableHealth: ROM hosting lookup")
    CHECK(IsRomHosted(h, "BK2K") == true);
    CHECK(IsRomHosted(h, "genie") == false);
 }
+
+TEST_CASE("TableHealth: audit page refreshes when the background audit finishes or is re-checked")
+{
+   // Built while checking, result arrives: refresh
+   CHECK(AuditViewNeedsRefresh(false, 4, true, 5));
+   // Still checking: nothing to refresh
+   CHECK_FALSE(AuditViewNeedsRefresh(false, 4, false, 4));
+   // Another table finished while this one is still checking: still nothing to show
+   CHECK_FALSE(AuditViewNeedsRefresh(false, 4, false, 5));
+   // Showing a result that is still current
+   CHECK_FALSE(AuditViewNeedsRefresh(true, 5, true, 5));
+   // Re-check dropped the result: go back to "checking"
+   CHECK(AuditViewNeedsRefresh(true, 5, false, 5));
+   // Re-check finished between two frames with a new result
+   CHECK(AuditViewNeedsRefresh(true, 5, true, 6));
+   // The table file changed and its cached result went stale
+   CHECK(AuditViewNeedsRefresh(true, 5, false, 6));
+}
+
+TEST_CASE("TableHealth: folders with a backglass / ROM but no table file are incomplete tables")
+{
+   const fs::path root = TempRoot("incomplete");
+   // Real case: Black Knight 2000 folder holding only the directB2S and pinmame/roms/bk2k_l4.zip
+   const fs::path bk = root / "Black Knight 2000 (Williams 1989)";
+   Write(bk / "Black Knight 2000.directb2s", "b2s");
+   Write(bk / "pinmame" / "roms" / "bk2k_l4.zip", "rom");
+   // Only a ROM
+   Write(root / "Rom Only" / "pinmame" / "roms" / "rom.zip", "rom");
+   // Only a backglass
+   Write(root / "B2S Only" / "b2s.directb2s", "b2s");
+   // Complete table folder: not incomplete
+   Write(root / "Complete" / "Complete.vpx", "x");
+   Write(root / "Complete" / "Complete.directb2s", "b2s");
+   // Empty folder and a group folder holding a complete table: not incomplete
+   fs::create_directories(root / "Empty");
+   Write(root / "Group" / "Sub" / "Sub.vpx", "x");
+   // Asset folders are never tables
+   Write(root / "Complete" / "pinmame" / "roms" / "x.zip", "rom");
+
+   const std::vector<IncompleteFolder> found = FindIncompleteTableFolders({ root });
+   REQUIRE(found.size() == 3);
+   CHECK(found[0].folder.filename() == "B2S Only");
+   CHECK(found[0].hasBackglass);
+   CHECK_FALSE(found[0].hasRom);
+   CHECK(found[1].folder.filename() == "Black Knight 2000 (Williams 1989)");
+   CHECK(found[1].hasBackglass);
+   CHECK(found[1].hasRom);
+   CHECK(found[1].tablePath == bk / "Black Knight 2000 (Williams 1989).vpx");
+   CHECK(found[2].folder.filename() == "Rom Only");
+   CHECK(found[2].hasRom);
+   CHECK_FALSE(found[2].hasBackglass);
+   CHECK(IncompleteTablePath(bk) == bk / "Black Knight 2000 (Williams 1989).vpx");
+
+   // The audit of the placeholder table path: broken, with the missing table file finding and Get table file
+   FolderInputs in;
+   in.tablePath = found[1].tablePath;
+   in.appPath = root / "app";
+   const Report r = Audit(ResolveFolders(in));
+   CHECK(r.status == Status::Broken);
+   CHECK(std::string(BadgeText(r.status)) == "BROKEN");
+   REQUIRE(r.findings.size() == 1);
+   CHECK(r.findings[0].kind == Kind::TableFile);
+   CHECK(r.findings[0].summary == "Table file (.vpx) missing: only the backglass/ROM were downloaded");
+   CHECK(r.findings[0].action == Action::GetTableFile);
+   CHECK(r.findings[0].browserQuery == "Black Knight 2000 (Williams 1989)");
+   CHECK(LaunchCheck(r, true).ask);
+
+   FolderInputs romOnly;
+   romOnly.tablePath = root / "Rom Only" / "Rom Only.vpx";
+   const Report rr = Audit(ResolveFolders(romOnly));
+   REQUIRE(rr.findings.size() == 1);
+   CHECK(rr.findings[0].summary == "Table file (.vpx) missing: only the ROM was downloaded");
+
+   // Check Downloads wording
+   CHECK(IncompleteImportSummary(bk) == "Already imported: ROM, backglass. Missing: table file (.vpx)");
+   CHECK(IncompleteImportSummary(root / "B2S Only") == "Already imported: backglass. Missing: table file (.vpx)");
+   CHECK(IncompleteImportSummary(root / "Rom Only") == "Already imported: ROM. Missing: table file (.vpx)");
+   CHECK(IncompleteImportSummary(root / "Complete").empty());
+   CHECK(IncompleteImportSummary(root / "Empty").empty());
+
+   // The background cache keeps the result of a missing table file (badge stays BROKEN) until the folder changes
+   AuditCache cache([&](const fs::path& p)
+      {
+         FolderInputs fi;
+         fi.tablePath = p;
+         return Audit(ResolveFolders(fi));
+      });
+   cache.Request(found[1].tablePath);
+   cache.WaitIdle();
+   REQUIRE(cache.Get(found[1].tablePath).has_value());
+   CHECK(cache.StatusOf(found[1].tablePath) == Status::Broken);
+   CHECK(cache.Request(found[1].tablePath) == Status::Broken);
+
+   // The table file arrives: the folder is no longer incomplete
+   Write(bk / "Black Knight 2000 (Williams 1989).vpx", "not really a table");
+   CHECK(FindIncompleteTableFolders({ root }).size() == 2);
+   CHECK(IncompleteImportSummary(bk).empty());
+   CHECK_FALSE(cache.Get(found[1].tablePath).has_value());
+   fs::remove_all(root);
+}
+
+TEST_CASE("TableHealth: backglass-only / ROM-only imports report that the table file is still needed")
+{
+   const fs::path root = TempRoot("b2sonly");
+   // The four cabinet folders: backglass-only zips plus ROMs, no .vpx
+   const char* names[] = { "GoldenEye", "Big Trouble in Little China", "Black Knight", "Black Knight 2000 (Williams 1989)" };
+   for (const char* n : names)
+   {
+      const fs::path f = root / n;
+      Write(f / (std::string(n) + ".directb2s"), "b2s");
+      Write(f / "pinmame" / "roms" / "rom.zip", "rom");
+   }
+   const std::vector<IncompleteFolder> found = FindIncompleteTableFolders({ root });
+   REQUIRE(found.size() == 4);
+   for (const IncompleteFolder& f : found)
+   {
+      FolderInputs in;
+      in.tablePath = f.tablePath;
+      const Report r = Audit(ResolveFolders(in));
+      CHECK(r.status == Status::Broken);
+      REQUIRE(!r.findings.empty());
+      CHECK(r.findings[0].summary == "Table file (.vpx) missing: only the backglass/ROM were downloaded");
+      CHECK(r.findings[0].action == Action::GetTableFile);
+      CHECK(MissingTableFileImportMessage(f.folder) == "Imported backglass and ROM; table file (.vpx) still needed");
+   }
+   const fs::path b2s = root / "OnlyB2S";
+   Write(b2s / "x.directb2s", "b2s");
+   CHECK(MissingTableFileImportMessage(b2s) == "Imported backglass; table file (.vpx) still needed");
+   const fs::path rom = root / "OnlyRom";
+   Write(rom / "pinmame" / "roms" / "x.zip", "rom");
+   CHECK(MissingTableFileImportMessage(rom) == "Imported ROM; table file (.vpx) still needed");
+   // A folder with its table file: the normal import message stays
+   const fs::path ok = root / "Complete";
+   Write(ok / "Complete.vpx", "x");
+   Write(ok / "Complete.directb2s", "b2s");
+   CHECK(MissingTableFileImportMessage(ok).empty());
+   CHECK_FALSE(FolderLacksTableFile(ok));
+   CHECK(FolderLacksTableFile(b2s));
+   fs::remove_all(root);
+}

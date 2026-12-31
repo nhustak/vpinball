@@ -32,6 +32,7 @@ set(VPX_TEST_SOURCES
    tests/core/test-frontendbuttons.cpp
    tests/core/test-tablebrowsernav.cpp
    tests/core/test-inputlayers.cpp
+   tests/core/test-collectionsart.cpp
    tests/core/test-collectionsmodel.cpp
    tests/core/test-collectionsnav.cpp
    tests/core/test-tableorganizer.cpp

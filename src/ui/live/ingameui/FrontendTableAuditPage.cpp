@@ -24,6 +24,9 @@ void FrontendTableAuditPage::BuildPage()
    VPX::Frontend::FrontendUI &frontend = m_player->m_liveUI->m_frontendUI;
    frontend.EnsureSelectedDetails();
    const TableCatalog::Entry *const selected = frontend.GetSelected();
+   m_shownTable = selected != nullptr ? selected->tablePath : std::filesystem::path();
+   m_shownHasReport = selected != nullptr && Health::CachedReport(m_shownTable).has_value();
+   m_shownCompleted = Health::SharedCache().Completed();
    if (selected == nullptr)
       return;
    const std::filesystem::path tablePath = selected->tablePath;
@@ -41,10 +44,10 @@ void FrontendTableAuditPage::BuildPage()
       for (const Health::Finding &f : rep->findings)
       {
          index++;
-         if (f.action == Health::Action::FindInBrowser)
+         if (f.action == Health::Action::FindInBrowser || f.action == Health::Action::GetTableFile)
          {
             const string query = f.browserQuery;
-            AddItem(std::make_unique<InGameUIItem>("Find in Table Browser: "s + f.summary, f.hint, [this, query]()
+            AddItem(std::make_unique<InGameUIItem>(f.action == Health::Action::GetTableFile ? "Get table file"s : "Find in Table Browser: "s + f.summary, f.hint, [this, query]()
                {
                   m_player->m_liveUI->HideUI();
                   m_player->m_liveUI->OpenTableBrowser();
@@ -64,6 +67,19 @@ void FrontendTableAuditPage::BuildPage()
          Health::RecheckTable(tablePath);
          RequestRebuild();
       }));
+}
+
+void FrontendTableAuditPage::Update(float elapsedS)
+{
+   InGameUIPage::Update(elapsedS);
+   if (m_shownTable.empty())
+      return;
+   // Opened while the audit was still running ("Checking the table..."), or Re-check pressed: show the
+   // result as soon as the worker thread has it, without the user having to leave and reopen the page
+   const bool hasReport = Health::CachedReport(m_shownTable).has_value();
+   const uint64_t completed = Health::SharedCache().Completed();
+   if (Health::AuditViewNeedsRefresh(m_shownHasReport, m_shownCompleted, hasReport, completed))
+      RequestRebuild();
 }
 
 }

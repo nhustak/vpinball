@@ -1015,8 +1015,8 @@ void FrontendUI::ApplyWheelDrag(const float deltaX, const float pxPerCell)
 void FrontendUI::HandleAuditPromptInput()
 {
    InputManager &input = m_player->m_pininput;
-   const bool left = input.IsPressed(input.GetLeftFlipperActionId()) || ImGui::IsKeyDown(ImGuiKey_LeftArrow) || ImGui::IsKeyDown(ImGuiKey_UpArrow);
-   const bool right = input.IsPressed(input.GetRightFlipperActionId()) || ImGui::IsKeyDown(ImGuiKey_RightArrow) || ImGui::IsKeyDown(ImGuiKey_DownArrow);
+   const bool left = input.IsPressed(input.GetLeftFlipperActionId()) || input.IsPressed(input.GetLeftMagnaActionId()) || ImGui::IsKeyDown(ImGuiKey_LeftArrow) || ImGui::IsKeyDown(ImGuiKey_UpArrow);
+   const bool right = input.IsPressed(input.GetRightFlipperActionId()) || input.IsPressed(input.GetRightMagnaActionId()) || ImGui::IsKeyDown(ImGuiKey_RightArrow) || ImGui::IsKeyDown(ImGuiKey_DownArrow);
    const bool accept = input.IsPressed(input.GetStartActionId()) || input.IsPressed(input.GetLaunchBallActionId()) || ImGui::IsKeyDown(ImGuiKey_Enter) || ImGui::IsKeyDown(ImGuiKey_Space);
    const bool cancel = input.IsPressed(input.GetExitGameActionId()) || ImGui::IsKeyDown(ImGuiKey_Escape) || ImGui::IsKeyDown(ImGuiKey_Backspace);
    const bool any = left || right || accept || cancel;
@@ -2081,6 +2081,21 @@ void FrontendUI::Update()
       g_settingsService.GetAppSettings().Save();
    }
 
+   // Startup audit: every table of the library is audited in the background (cached, non-blocking), so the
+   // badges of all tiles / rows are ready without focusing each table. Re-queued when the library changes.
+   {
+      static const void* s_auditedCatalog = nullptr;
+      static size_t s_auditedCount = 0;
+      const vector<TableCatalog::Entry>& entries = m_catalog.GetEntries();
+      if (s_auditedCatalog != static_cast<const void*>(&m_catalog) || s_auditedCount != entries.size())
+      {
+         s_auditedCatalog = &m_catalog;
+         s_auditedCount = entries.size();
+         for (const TableCatalog::Entry& e : entries)
+            VPX::TableHealth::RequestAudit(e.tablePath);
+      }
+   }
+
    // Classic wheel: health badge and audit summary of the selected table (the Collections home draws its own)
    if (!IsCollectionsHome() && selected != nullptr && !m_liveUI.IsInGameUIOpened() && !m_liveUI.IsTableBrowserOpen() && m_tableLoad == nullptr)
    {
@@ -2179,7 +2194,7 @@ void FrontendUI::Update()
          if (focused)
             dl->AddRect(ImVec2(bx, ty), ImVec2(bx + bw, ty + fsz * 1.8f), IM_COL32(255, 196, 0, 255), 4.f * dpi, 0, 2.5f * dpi);
       }
-      const string hint = "Flippers / arrows: choose    Start / Enter: select    Esc / Exit: cancel";
+      const string hint = "Flippers / MagnaSaves / arrows: choose    Start / Enter: select    Esc / Exit: cancel";
       dl->AddText(font, fsz * 0.75f, ImVec2(x + 16.f * dpi, ty + fsz * 2.1f), IM_COL32(170, 176, 190, 255), hint.c_str());
    }
 

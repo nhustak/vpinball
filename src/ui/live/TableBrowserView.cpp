@@ -1358,10 +1358,20 @@ void TableBrowserView::RenderChecklist(const Vps::Game& game, size_t tableIndex)
          : item.state == TableKit::ItemState::Included                  ? kIncludedText
          : item.state == TableKit::ItemState::Missing && item.required  ? kErrorText
                                                                          : style.Colors[ImGuiCol_TextDisabled];
+      // The table file is missing but other pieces are there (backglass-only download): point at the Table row and its link first
+      const bool highlightTable = item.kind == TableKit::ItemKind::Table && item.state == TableKit::ItemState::Missing
+         && std::ranges::any_of(list.items, [](const TableKit::ChecklistItem& o) { return o.kind != TableKit::ItemKind::Table && o.state == TableKit::ItemState::Installed; });
+      if (highlightTable)
+         ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, IM_COL32(120, 30, 28, 160));
       ImGui::TableSetColumnIndex(0);
-      ImGui::TextColored(color, "%s", StateIcon(item.state));
+      ImGui::TextColored(highlightTable ? ImVec4(1.f, 0.85f, 0.3f, 1.f) : color, "%s", StateIcon(item.state));
       ImGui::TableSetColumnIndex(1);
       ImGui::TextWrapped("%s", item.label.c_str());
+      if (highlightTable)
+      {
+         ImGui::SameLine();
+         ImGui::TextColored(ImVec4(1.f, 0.85f, 0.3f, 1.f), "  <- table file (.vpx) still needed");
+      }
       string sub = std::format("{} - {}", item.required ? "required" : "optional", StateText(item.state));
       if (!item.detail.empty())
          sub += "  " + item.detail;
@@ -1434,10 +1444,10 @@ void TableBrowserView::RenderAudit(const Vps::Game& game)
             ImGui::SameLine();
             ImGui::TextDisabled("%s", f.summary.c_str());
          }
-         else if (f.action == Health::Action::FindInBrowser)
+         else if (f.action == Health::Action::FindInBrowser || f.action == Health::Action::GetTableFile)
          {
             const string query = f.browserQuery;
-            const string label = ICON_LC_SEARCH " Find in Table Browser##audit" + std::to_string(k);
+            const string label = (f.action == Health::Action::GetTableFile ? ICON_LC_DOWNLOAD " Get table file"s : ICON_LC_SEARCH " Find in Table Browser"s) + "##audit" + std::to_string(k);
             if (Control(Kind::ChecklistOpen, 200000 + k, true, ImGui::SmallButton(label.c_str())))
                ShowQuery(query);
             ImGui::SameLine();
@@ -1660,7 +1670,10 @@ std::vector<TableBrowserView::StatusLine> TableBrowserView::BuildStatusLines() c
       if (kit.complete)
          continue;
       if (tracked++ < 2)
-         lines.push_back({ 2, std::format(ICON_LC_TRIANGLE_ALERT " {} - {}", kit.list.displayName, TableKit::MissingSummary(kit.list)) });
+      {
+         const bool tableMissing = std::ranges::any_of(TableKit::MissingRequired(kit.list), [](const TableKit::ChecklistItem* i) { return i->kind == TableKit::ItemKind::Table; });
+         lines.push_back({ 2, std::format(ICON_LC_TRIANGLE_ALERT " {} - {}", kit.list.displayName, tableMissing ? "waiting for table file"s : TableKit::MissingSummary(kit.list)) });
+      }
       else
          more++;
    }
@@ -1887,6 +1900,8 @@ void TableBrowserView::RenderDownloadsDialog(float dpi)
    {
       ImGui::TextUnformatted((ICON_LC_SEARCH " Check Downloads / Import now: " + m_dlTarget.folderName).c_str());
       ImGui::TextDisabled("Downloads in %s that look like this table. Enter / Start ticks a file.", PathToUTF8(TableBrowserService::GetInstance().DownloadsFolder()).c_str());
+      if (const string incomplete = m_dlTarget.installedTableFolder.empty() ? string() : VPX::TableHealth::IncompleteImportSummary(PathFromUTF8(m_dlTarget.installedTableFolder)); !incomplete.empty())
+         ImGui::TextColored(ImVec4(0.94f, 0.44f, 0.39f, 1.f), "%s", incomplete.c_str());
    }
    else
       ImGui::TextUnformatted((ICON_LC_LINK " Assign to table: " + m_dlFile).c_str());

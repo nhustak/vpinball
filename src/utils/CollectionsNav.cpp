@@ -261,8 +261,7 @@ std::vector<DetailButton> DetailButtonsFor(ItemKind kind, bool canCreateGroup)
    switch (kind)
    {
    case ItemKind::Table:
-      b = { DetailButton::Launch, DetailButton::Favorite, DetailButton::TableActions, DetailButton::OpenSource, DetailButton::CheckNewer, DetailButton::Audit, DetailButton::MoveTable, DetailButton::DeleteTable, DetailButton::OpenFolder };
-      b = { DetailButton::Launch, DetailButton::Favorite, DetailButton::TableActions, DetailButton::OpenSource, DetailButton::CheckNewer, DetailButton::CheckDownloads, DetailButton::MoveTable, DetailButton::DeleteTable, DetailButton::OpenFolder };
+      b = { DetailButton::Launch, DetailButton::Favorite, DetailButton::TableActions, DetailButton::OpenSource, DetailButton::CheckNewer, DetailButton::Audit, DetailButton::CheckDownloads, DetailButton::MoveTable, DetailButton::DeleteTable, DetailButton::OpenFolder };
       break;
    case ItemKind::Group: b = { DetailButton::OpenGroup, DetailButton::RenameGroup, DetailButton::DeleteGroup, DetailButton::OpenFolder }; break;
    case ItemKind::RootGroup: b = { DetailButton::OpenGroup, DetailButton::OpenFolder }; break;
