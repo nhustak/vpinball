@@ -333,6 +333,142 @@ std::string CleanRom(std::string s)
 
 } // namespace
 
+namespace
+{
+
+// Whether the script drives PinMAME in code that can run. A table only needs a ROM when it does: original and
+// EM tables also set cGameName (DOF / B2S / high score names), talk to a B2S.Server "Controller" and often carry
+// a copy of controller.vbs with an unused LoadVPM / LoadVPinMAME, so neither the cGameName constant nor the word
+// Controller is enough. Code that can run: statements outside any Sub / Function, event handlers (names with an
+// underscore: Table1_Init, sw14_Hit, ...) and the routines they call, transitively. In that code PinMAME is driven
+// by a LoadVPM / LoadVPMALT or vpmInit call, a CreateObject("VPinMAME.Controller") or LoadController("VPM").
+bool DrivesPinMame(const std::vector<Statement>& statements)
+{
+   // The controller.vbs entry points: their calls are judged by their arguments, their bodies (holding every
+   // table type's code path) are never followed
+   static const std::set<std::string> kEntryPoints = { "loadcontroller", "loadvpm", "loadvpmalt", "loadem", "loadproc" };
+   const auto isIdent = [](const Token& t, std::string_view text) { return t.type == Token::Type::Ident && t.text == text; };
+
+   // Routines and the statements they own
+   constexpr size_t kTopLevel = std::numeric_limits<size_t>::max();
+   std::vector<size_t> owner(statements.size(), kTopLevel);
+   std::vector<bool> isDefinition(statements.size(), false);
+   std::vector<std::string> routineNames;
+   std::map<std::string, std::vector<size_t>> routinesByName;
+   size_t current = kTopLevel;
+   for (size_t i = 0; i < statements.size(); i++)
+   {
+      const Statement& st = statements[i];
+      size_t p = 0;
+      while (p < st.size() && (isIdent(st[p], "private") || isIdent(st[p], "public") || isIdent(st[p], "default")))
+         p++;
+      if (current == kTopLevel && p < st.size() && (isIdent(st[p], "sub") || isIdent(st[p], "function") || isIdent(st[p], "property")))
+      {
+         size_t n = p + 1;
+         if (isIdent(st[p], "property") && n < st.size() && (isIdent(st[n], "get") || isIdent(st[n], "let") || isIdent(st[n], "set")))
+            n++;
+         if (n < st.size() && st[n].type == Token::Type::Ident)
+         {
+            current = routineNames.size();
+            routineNames.push_back(st[n].text);
+            routinesByName[st[n].text].push_back(current);
+            owner[i] = current;
+            isDefinition[i] = true;
+            continue;
+         }
+      }
+      owner[i] = current;
+      if (current != kTopLevel && st.size() >= 2 && isIdent(st[0], "end") && (isIdent(st[1], "sub") || isIdent(st[1], "function") || isIdent(st[1], "property")))
+         current = kTopLevel;
+   }
+
+   // Names each routine (and the top level) refers to: identifiers, and routine names passed as strings
+   // (timers, GetRef). Index routineNames.size() is the top level.
+   const size_t topIndex = routineNames.size();
+   std::vector<std::set<std::string>> refs(routineNames.size() + 1);
+   for (size_t i = 0; i < statements.size(); i++)
+   {
+      if (isDefinition[i])
+         continue;
+      std::set<std::string>& out = refs[owner[i] == kTopLevel ? topIndex : owner[i]];
+      for (const Token& t : statements[i])
+      {
+         if (t.type == Token::Type::Ident && routinesByName.contains(t.text))
+            out.insert(t.text);
+         else if (t.type == Token::Type::String)
+         {
+            const std::string s = Lower(Trim(t.text));
+            size_t end = 0;
+            while (end < s.size() && (std::isalnum(static_cast<unsigned char>(s[end])) || s[end] == '_'))
+               end++;
+            if (end > 0 && routinesByName.contains(s.substr(0, end)))
+               out.insert(s.substr(0, end));
+         }
+      }
+   }
+
+   // Reachability from the top level and the event handlers
+   std::vector<bool> live(routineNames.size() + 1, false);
+   std::vector<size_t> work;
+   live[topIndex] = true;
+   work.push_back(topIndex);
+   for (size_t r = 0; r < routineNames.size(); r++)
+      if (routineNames[r].find('_') != std::string::npos && !kEntryPoints.contains(routineNames[r]))
+      {
+         live[r] = true;
+         work.push_back(r);
+      }
+   while (!work.empty())
+   {
+      const size_t r = work.back();
+      work.pop_back();
+      for (const std::string& name : refs[r])
+      {
+         if (kEntryPoints.contains(name))
+            continue;
+         for (const size_t callee : routinesByName[name])
+            if (!live[callee])
+            {
+               live[callee] = true;
+               work.push_back(callee);
+            }
+      }
+   }
+
+   // PinMAME use in live code
+   for (size_t i = 0; i < statements.size(); i++)
+   {
+      if (isDefinition[i] || !live[owner[i] == kTopLevel ? topIndex : owner[i]])
+         continue;
+      const Statement& st = statements[i];
+      for (size_t k = 0; k < st.size(); k++)
+      {
+         const Token& t = st[k];
+         if (t.type == Token::Type::String && Lower(Trim(t.text)) == "vpinmame.controller")
+            return true;
+         if (t.type != Token::Type::Ident)
+            continue;
+         if (t.text == "loadvpm" || t.text == "loadvpmalt" || t.text == "vpminit")
+            return true;
+         if (t.text == "loadcontroller")
+         {
+            size_t a = k + 1;
+            if (a < st.size() && st[a].type == Token::Type::LParen)
+               a++;
+            if (a < st.size() && st[a].type == Token::Type::String)
+            {
+               const std::string type = Lower(Trim(st[a].text));
+               if (type == "vpm" || type == "vpmalt")
+                  return true;
+            }
+         }
+      }
+   }
+   return false;
+}
+
+} // namespace
+
 std::string ExtractRomName(std::string_view script)
 {
    return AnalyzeScript(script).romName;
@@ -399,7 +535,6 @@ ScriptFacts AnalyzeScript(std::string_view script)
                   if (second.known && Lower(second.text).ends_with(".vbs"))
                      addScript(second.text, true);
                }
-               facts.usesPinMame = true;
                continue;
             }
             if (id == "executeglobal")
@@ -412,8 +547,6 @@ ScriptFacts AnalyzeScript(std::string_view script)
                   addScript(v.text, false);
             }
          }
-         if (id == "controller" || id == "vpinmame")
-            facts.usesPinMame = true;
       }
 
       // Assignments: [Const] [Set] name = expr, or <obj>.GameName = expr
@@ -449,7 +582,6 @@ ScriptFacts AnalyzeScript(std::string_view script)
                assignedGameName = v.text;
                sawAssigned = true;
             }
-            facts.usesPinMame = true;
          }
          continue;
       }
@@ -485,6 +617,8 @@ ScriptFacts AnalyzeScript(std::string_view script)
          }
       }
    }
+
+   facts.usesPinMame = DrivesPinMame(statements);
 
    std::string rom;
    if (sawAssigned && !CleanRom(assignedGameName).empty())
@@ -818,12 +952,12 @@ Folders ResolveFolders(const FolderInputs& in)
       AddUnique(f.pupFolders, p);
    AddUnique(f.pupFolders, tableFolder / "pupvideos");
 
+   // Where to put a missing ROM: the ROMs folder set in VPX, else the PinMAME plugin folder, else the table's own
+   // pinmame/roms folder. PinMAME looks there first, and it travels with the table, so it works on every PC that
+   // shares the table folders. Visual PinMAME's registry folders are still searched, but often belong to an old
+   // install (another VPX version) and are not suggested.
    if (!in.configuredRomsFolder.empty())
       f.preferredRomsFolder = in.configuredRomsFolder;
-   else if (!in.vpinmameRomPaths.empty())
-      f.preferredRomsFolder = in.vpinmameRomPaths.front();
-   else if (!in.vpinmameInstallPath.empty())
-      f.preferredRomsFolder = in.vpinmameInstallPath / "roms";
    else if (!in.pinmamePluginPath.empty())
       f.preferredRomsFolder = in.pinmamePluginPath / "roms";
    else
@@ -893,6 +1027,31 @@ std::vector<std::string> Report::Lines() const
    if (findings.empty() && status == Status::Ok)
       for (const std::string& n : notes)
          lines.push_back("   " + n);
+   return lines;
+}
+
+std::vector<std::string> Report::AttentionLines(size_t maxReasons) const
+{
+   std::vector<std::string> lines;
+   if (status != Status::Broken && status != Status::Warning)
+      return lines;
+   std::vector<const Finding*> reasons;
+   for (const Severity sev : { Severity::Broken, Severity::Warning })
+      for (const Finding& f : findings)
+         if (f.severity == sev)
+            reasons.push_back(&f);
+   if (status == Status::Broken)
+      lines.push_back(Summary());
+   else if (!reasons.empty())
+      lines.push_back("Warning: " + reasons.front()->summary);
+   else
+      lines.push_back(Summary());
+   for (size_t i = 1; i < reasons.size() && i < maxReasons; i++)
+      lines.push_back("Also: " + reasons[i]->summary);
+   if (reasons.size() > maxReasons)
+      lines.push_back("and " + std::to_string(reasons.size() - maxReasons) + " more (Audit Table lists them)");
+   if (!reasons.empty() && !reasons.front()->hint.empty())
+      lines.push_back(reasons.front()->hint);
    return lines;
 }
 

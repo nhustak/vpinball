@@ -102,6 +102,10 @@ struct Report
    std::string Summary() const;
    // Lines of the detail panel "Audit" section
    std::vector<std::string> Lines() const;
+   // Why a broken / warning table needs attention, for the top of a detail panel: the summary ("Broken: missing
+   // ROM bk_l4"), the other broken / warning reasons ("Also: missing script core.vbs", at most maxReasons in all)
+   // and the fix hint of the first reason. Empty for OK / unchecked tables.
+   std::vector<std::string> AttentionLines(size_t maxReasons = 3) const;
 };
 
 // Short badge text for tiles and rows: "" (unknown / checking), "OK", "!", "BROKEN"
@@ -140,6 +144,9 @@ struct ScriptDependency
 struct ScriptFacts
 {
    std::string romName;   // Lower case, empty when the table needs no ROM
+   // Drives PinMAME in code that can run (top level, event handlers and what they call): a LoadVPM / LoadVPMALT or
+   // vpmInit call, CreateObject("VPinMAME.Controller") or LoadController("VPM"). Not set by cGameName alone, a
+   // B2S.Server Controller (EM / original tables) or an unused copy of controller.vbs's LoadVPM.
    bool usesPinMame = false;
    std::vector<ScriptDependency> scripts;
    bool usesB2S = false;
@@ -151,6 +158,7 @@ struct ScriptFacts
 // ROM set the script asks for: Const cGameName = "genie", cGameName = "...", GameName = "...",
 // .GameName = cGameName, concatenations with &, constants resolved (case insensitive names). Empty when
 // none / empty string. Commented out lines are ignored.
+// Only a script that drives PinMAME in code that can run gets a ROM name (see ScriptFacts::usesPinMame).
 std::string ExtractRomName(std::string_view script);
 ScriptFacts AnalyzeScript(std::string_view script);
 // Whether a loaded script file is required (core.vbs, controller.vbs, the VPM system scripts) or optional

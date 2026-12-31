@@ -536,3 +536,85 @@ TEST_CASE("TableImporter: zip listing")
    s.romsFolder.clear();
    CHECK(ResolveRomsFolder(s, "T") == fs::path("T") / "pinmame" / "roms");
 }
+
+
+TEST_CASE("TableImporter: a table download fills the incomplete folder of its table")
+{
+   TempDir tmp;
+   ImportSettings settings;
+   settings.tableRoot = tmp.path / "Tables";
+   // Folders holding only the backglass and ROM so far (the table file wasn't downloaded yet)
+   const fs::path bk = settings.tableRoot / "Black Knight (Williams 1980)";
+   WriteText(bk / "Black Knight (Williams 1980) full dmd.directb2s", "B2S");
+   WriteText(bk / "pinmame" / "roms" / "bk_l4.zip", "ROM");
+   const fs::path bk2k = settings.tableRoot / "Black Knight 2000 (Williams 1989)";
+   WriteText(bk2k / "Black Knight 2000 FullDMD.directB2S", "B2S");
+   WriteText(bk2k / "pinmame" / "roms" / "bk2k_l4.zip", "ROM");
+   const fs::path btilc = settings.tableRoot / "Big Trouble in Little China (Original 2022)";
+   WriteText(btilc / "Big Trouble In Little China (balutito 2022).directb2s", "B2S");
+   // A complete folder is never touched
+   const fs::path so = settings.tableRoot / "Space Odyssey (Williams 1976)";
+   WriteText(so / "Space Odyssey (Williams 1976).vpx", "SO");
+
+   CHECK(MatchIncompleteFolder("Black Knight 2000 VPW 1.1.vpx", {}, settings.tableRoot) == bk2k);
+   CHECK(MatchIncompleteFolder("BlackKnight2000.vpx", {}, settings.tableRoot) == bk2k);
+   CHECK(MatchIncompleteFolder("Black Knight (Williams 1980) 1.0.vpx", {}, settings.tableRoot) == bk);
+   CHECK(MatchIncompleteFolder("Black Knight 1.0.vpx", {}, settings.tableRoot) == bk);
+   CHECK(MatchIncompleteFolder("download.zip", { "pack/Black Knight 2000 v2.vpx" }, settings.tableRoot) == bk2k);
+   // Another release (year) of the same title is not that folder
+   CHECK_FALSE(MatchIncompleteFolder("Big Trouble in Little China (Original 2026).vpx", {}, settings.tableRoot).has_value());
+   CHECK(MatchIncompleteFolder("Big Trouble in Little China (Original 2022) 1.7.vpx", {}, settings.tableRoot) == btilc);
+   CHECK_FALSE(MatchIncompleteFolder("Space Odyssey v2.vpx", {}, settings.tableRoot).has_value());
+   CHECK_FALSE(MatchIncompleteFolder("Other Table.vpx", {}, settings.tableRoot).has_value());
+   CHECK_FALSE(MatchIncompleteFolder("Black Knight.vpx", {}, tmp.path / "missing root").has_value());
+   CHECK_FALSE(MatchIncompleteFolder("Black Knight.vpx", {}, {}).has_value());
+
+   // A single .vpx without any pick goes into the Black Knight 2000 folder, next to its backglass and ROM
+   const fs::path vpx = tmp.path / "Black Knight 2000 VPW 1.1.vpx";
+   WriteText(vpx, "BK2K");
+   ImportResult r = ImportDownload(vpx, settings, {});
+   REQUIRE(r.status == ImportStatus::Imported);
+   CHECK(r.tableFolder == bk2k);
+   CHECK(ReadText(bk2k / "Black Knight 2000 VPW 1.1.vpx") == "BK2K");
+   CHECK_FALSE(fs::exists(settings.tableRoot / "Black Knight 2000 VPW 1.1"));
+   CHECK_FALSE(fs::exists(bk / "Black Knight 2000 VPW 1.1.vpx"));
+
+   // A table archive goes into the Black Knight (1980) folder
+   const fs::path zip = tmp.path / "Black Knight (Williams 1980) VPX.zip";
+   WriteZip(zip, { { "Black Knight (Williams 1980)/Black Knight (Williams 1980) 2.0.vpx", "BK" } });
+   r = ImportDownload(zip, settings, {});
+   REQUIRE(r.status == ImportStatus::Imported);
+   CHECK(r.tableFolder == bk);
+   CHECK(ReadText(bk / "Black Knight (Williams 1980) 2.0.vpx") == "BK");
+
+   // Now complete: a later download of another version gets its own folder as before
+   const fs::path again = tmp.path / "Black Knight 2000 3.0.vpx";
+   WriteText(again, "V3");
+   r = ImportDownload(again, settings, {});
+   REQUIRE(r.status == ImportStatus::Imported);
+   CHECK(r.tableFolder == settings.tableRoot / "Black Knight 2000 3.0");
+
+   // The 2026 release of a title does not land in the 2022 folder
+   const fs::path b2026 = tmp.path / "Big Trouble in Little China (Original 2026).vpx";
+   WriteText(b2026, "2026");
+   r = ImportDownload(b2026, settings, {});
+   REQUIRE(r.status == ImportStatus::Imported);
+   CHECK(r.tableFolder == settings.tableRoot / "Big Trouble in Little China (Original 2026)");
+   CHECK_FALSE(fs::exists(btilc / "Big Trouble in Little China (Original 2026).vpx"));
+
+   // A pick naming a folder that doesn't exist yet also fills the incomplete folder of its table
+   const fs::path gold = settings.tableRoot / "Goldeneye (Sega 1996)";
+   WriteText(gold / "Goldeneye (Sega 1996).directb2s", "B2S");
+   WriteText(gold / "pinmame" / "roms" / "gldneye.zip", "ROM");
+   const std::vector<Pick> picks { MakePick("GoldenEye", "GoldenEye (Sega 1996) VPS", { "gldneye" }) };
+   const fs::path g = tmp.path / "GoldenEye (Sega 1996) 1.2.vpx";
+   WriteText(g, "G");
+   r = ImportDownload(g, settings, picks);
+   REQUIRE(r.status == ImportStatus::Imported);
+   CHECK(r.tableFolder == gold);
+
+   // A backglass is never adopted on its own (needs a pick)
+   const fs::path lone = tmp.path / "Black Knight 2000 alt.directb2s";
+   WriteText(lone, "B");
+   CHECK(ImportDownload(lone, settings, {}).status == ImportStatus::Ignored);
+}

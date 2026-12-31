@@ -2276,6 +2276,19 @@ void FrontendUI::DrawCollectionsHome()
             if (!text.empty() && y + fsSmall <= infoBottom)
                y += DrawWrapped(dl, font, fsSmall, x, y, color, text, w, infoBottom) + fsSmall * 0.15f;
          };
+         // Why a broken / warning table needs attention comes first, so the details below never push it off the panel
+         std::optional<Health::Report> attention;
+         if (*focusedTable < static_cast<int>(st.tablePaths.size()))
+            if (std::optional<Health::Report> rep = Health::CachedReport(st.tablePaths[*focusedTable]); rep && (rep->status == Health::Status::Broken || rep->status == Health::Status::Warning))
+               attention = std::move(rep);
+         if (attention)
+         {
+            const ImU32 col = attention->status == Health::Status::Broken ? kWarning : IM_COL32(240, 190, 80, 255);
+            const vector<string> reasons = attention->AttentionLines();
+            for (size_t i = 0; i < reasons.size(); i++)
+               line(reasons[i], i == 0 ? col : kTextDim);
+            y += fsSmall * 0.3f;
+         }
          const string mfr = Col::EffectiveManufacturer(t);
          const int year = Col::EffectiveYear(t);
          line(mfr + (year > 0 ? "  " + std::to_string(year) : string()) + "  -  " + Col::EraName(Col::EraOf(t)), kText);
@@ -2296,8 +2309,8 @@ void FrontendUI::DrawCollectionsHome()
             line(lines[i], i == 0 ? (source.origin == Prov::Origin::Unknown ? kTextDim : kGood) : kTextDim);
          if (const auto newer = st.newerMessages.find(st.tableKeys[*focusedTable]); newer != st.newerMessages.end())
             line(newer->second, newer->second.rfind("Newer", 0) == 0 ? kWarning : kGood);
-         // Audit
-         if (*focusedTable < static_cast<int>(st.tablePaths.size()))
+         // Audit (a broken / warning table already shows its reasons at the top)
+         if (!attention && *focusedTable < static_cast<int>(st.tablePaths.size()))
          {
             y += fsSmall * 0.3f;
             const std::filesystem::path &tp = st.tablePaths[*focusedTable];
