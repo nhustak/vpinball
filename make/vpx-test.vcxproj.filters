@@ -152,6 +152,9 @@
     <ClCompile Include="../../tests/core/test-propertydef.cpp">
       <Filter>core</Filter>
     </ClCompile>
+    <ClCompile Include="../../tests/core/test-ingameuiitem.cpp">
+      <Filter>core</Filter>
+    </ClCompile>
     <ClCompile Include="../../tests/core/test-propertyregistry.cpp">
       <Filter>core</Filter>
     </ClCompile>

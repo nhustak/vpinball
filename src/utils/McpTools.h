@@ -90,6 +90,8 @@ struct TableInfo
    ProvenanceInfo provenance;
    std::string auditStatus = "unknown";
    std::string auditSummary;
+   bool utility = false;       // Utility table (utility folder of a table root, or listed in Frontend/UtilityTables)
+   bool utilityHidden = false; // Utility tables are hidden (Show Utility Tables off)
 };
 
 struct TrackedDownload

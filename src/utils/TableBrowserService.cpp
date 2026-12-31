@@ -1047,6 +1047,8 @@ void TableBrowserService::LoadTrackingAndResume(const WatchConfig& config)
       else
          state = std::move(loaded.state);
    }
+   if (const size_t cleared = DownloadTracking::ClearMismatchedInstallFolders(state); cleared > 0)
+      PLOGI << "TableBrowser: cleared " << cleared << (cleared == 1 ? " download folder" : " download folders") << " that belonged to a different release of the same title";
    const size_t expired = DownloadTracking::PruneExpired(state, NowMs());
 
    // Imports cut short by a quit / crash: finish (commit had started) or roll back and import again

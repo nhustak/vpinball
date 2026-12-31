@@ -121,6 +121,7 @@ enum class DetailButton : uint8_t
    Audit,         // Table health audit: findings and their fix actions
    CheckDownloads, // Look in the Downloads folder for files of this table and import them
    MoveTable,
+   ToggleUtility, // Mark as utility / Unmark: moves the table into / out of the root's utility folder
    DeleteTable,
    OpenGroup,
    NewGroup,
@@ -131,7 +132,7 @@ enum class DetailButton : uint8_t
    TableBrowser,
    ToggleView,
 };
-const char* DetailButtonLabel(DetailButton button, bool favorite, bool listView);
+const char* DetailButtonLabel(DetailButton button, bool favorite, bool listView, bool utility = false);
 
 // What the focused item is, which decides the details panel buttons
 enum class ItemKind : uint8_t
@@ -171,6 +172,7 @@ enum class Outcome : uint8_t
    CheckDownloads, // Check the Downloads folder for files of this table
    FilterChanged, // The quick filter changed (or was cleared)
    MoveTable,     // Pick a target group for the table
+   ToggleUtility, // Mark the table as utility / unmark it
    DeleteTable,   // Delete confirmation for the table
    NewGroup,      // Name entry for a new group inside groupId
    RenameGroup,   // Name entry for groupId

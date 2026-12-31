@@ -1,6 +1,7 @@
 // license:GPLv3+
 
 #include "DownloadTracking.h"
+#include "VpsCatalog.h"
 #include "TableImport.h"
 
 #include <nlohmann/json.hpp>
@@ -275,6 +276,66 @@ std::string ResumeSummary(size_t resumedTracking, size_t importedWhileClosed, si
    part(stillDownloading, "download still in progress", "downloads still in progress");
    part(expired, "expired tracking removed", "expired trackings removed");
    return out.empty() ? out : "Downloads: " + out;
+}
+
+
+std::string FolderNameOf(const std::string& path)
+{
+   size_t end = path.size();
+   while (end > 0 && (path[end - 1] == '/' || path[end - 1] == '\\'))
+      end--;
+   size_t start = end;
+   while (start > 0 && path[start - 1] != '/' && path[start - 1] != '\\')
+      start--;
+   return path.substr(start, end - start);
+}
+
+// displayName is the VPS label "Name (Manufacturer Year)".
+bool GameFromTrackedEntry(const Entry& e, Vps::Game& game)
+{
+   game = Vps::Game();
+   game.id = e.gameId;
+   game.name = e.gameName;
+   const std::string& label = e.displayName;
+   const size_t close = label.rfind(')');
+   const size_t open = label.rfind('(');
+   if (open == std::string::npos || close == std::string::npos || close < open + 2 || close != label.size() - 1)
+      return false;
+   std::string inside = label.substr(open + 1, close - open - 1);
+   while (!inside.empty() && inside.back() == ' ')
+      inside.pop_back();
+   size_t yearStart = inside.size();
+   while (yearStart > 0 && inside[yearStart - 1] >= '0' && inside[yearStart - 1] <= '9')
+      yearStart--;
+   if (inside.size() - yearStart != 4)
+      return false;
+   game.year = (inside[yearStart] - '0') * 1000 + (inside[yearStart + 1] - '0') * 100 + (inside[yearStart + 2] - '0') * 10 + (inside[yearStart + 3] - '0');
+   std::string manufacturer = inside.substr(0, yearStart);
+   while (!manufacturer.empty() && manufacturer.back() == ' ')
+      manufacturer.pop_back();
+   game.manufacturer = manufacturer;
+   if (game.name.empty())
+      game.name = label.substr(0, open);
+   return game.year > 0;
+}
+
+size_t ClearMismatchedInstallFolders(State& state)
+{
+   size_t cleared = 0;
+   for (Entry& e : state.entries)
+   {
+      if (e.installedTableFolder.empty())
+         continue;
+      Vps::Game game;
+      if (!GameFromTrackedEntry(e, game))
+         continue;
+      if (Vps::NamesDifferentRelease(FolderNameOf(e.installedTableFolder), game))
+      {
+         e.installedTableFolder.clear();
+         cleared++;
+      }
+   }
+   return cleared;
 }
 
 }

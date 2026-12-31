@@ -24,6 +24,7 @@
 #include "ui/live/LiveUI.h"
 #include "ui/VPXFileFeedback.h"
 #include "utils/TableFoldersList.h"
+#include "utils/CollectionsModel.h"
 #include "utils/ForkVersionDisplay.h"
 #include "utils/TableHealthAuditRuntime.h"
 #include "ui/live/TableBrowserView.h"
@@ -1350,8 +1351,17 @@ void FrontendUI::UpdateNavView()
    const string filterValue = settings.GetFrontend_NavFilterValue();
    const bool ascending = settings.GetFrontend_NavSortAscending();
    const bool ignoreArticles = settings.GetFrontend_NavSortIgnoreArticles();
-   if (!m_navViewDirty && filter == m_navFilter && sort == m_navSort && ascending == m_navSortAscending && ignoreArticles == m_navSortIgnoreThe && filterValue == m_navFilterValue)
+   const int showUtility = settings.GetFrontend_ShowUtilityTables() ? 1 : 0;
+   const string utilityFolder = settings.GetFrontend_UtilityFolderName();
+   const string utilityList = settings.GetFrontend_UtilityTables();
+   const string utilityRoots = settings.GetFrontend_TableFolders();
+   if (!m_navViewDirty && filter == m_navFilter && sort == m_navSort && ascending == m_navSortAscending && ignoreArticles == m_navSortIgnoreThe && filterValue == m_navFilterValue
+      && showUtility == m_navShowUtility && utilityFolder == m_navUtilityFolder && utilityList == m_navUtilityList && utilityRoots == m_navUtilityRoots)
       return;
+   m_navShowUtility = showUtility;
+   m_navUtilityFolder = utilityFolder;
+   m_navUtilityList = utilityList;
+   m_navUtilityRoots = utilityRoots;
 
    // The selection is carried across the rebuild by table path, in the view ordering valid
    // before the rebuild
@@ -1366,6 +1376,16 @@ void FrontendUI::UpdateNavView()
    m_navSortIgnoreThe = ignoreArticles;
    m_navFilterValue = filterValue;
    m_viewOrder = BuildNavView(m_catalog.GetEntries(), static_cast<NavFilter>(filter), filterValue, static_cast<NavSort>(sort), ascending, ignoreArticles);
+   if (showUtility == 0)
+   {
+      // Utility tables (utility folder of a table root, or listed in Frontend/UtilityTables) stay out of the wheel
+      vector<string> roots;
+      for (const std::filesystem::path &root : GetTableFolderRoots())
+         roots.push_back(PathToUTF8(root));
+      const vector<string> listed = VPX::Collections::ParseUtilityList(utilityList);
+      const auto &entries = m_catalog.GetEntries();
+      std::erase_if(m_viewOrder, [&](const int i) { return VPX::Collections::IsUtilityTable(PathToUTF8(entries[static_cast<size_t>(i)].tablePath), roots, utilityFolder, listed); });
+   }
    m_navViewDirty = false;
    SelectPathInView(wanted);
 }

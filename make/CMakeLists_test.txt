@@ -45,6 +45,7 @@ set(VPX_TEST_SOURCES
    tests/core/test-downloadmatch.cpp
    tests/core/test-exitguard.cpp
    tests/core/test-importtransaction.cpp
+   tests/core/test-ingameuiitem.cpp
    tests/core/test-inputjump.cpp
    tests/core/test-layeredinipropertystore.cpp
    tests/core/test-pinundo.cpp

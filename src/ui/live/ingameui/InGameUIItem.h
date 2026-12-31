@@ -4,6 +4,8 @@
 
 #include "core/PropertyDef.h"
 
+#include <type_traits>
+
 namespace VPX::InGameUI
 {
 
@@ -48,6 +50,12 @@ public:
    explicit InGameUIItem(const VPX::Properties::PropertyRegistry::PropId propId, const std::function<int()>& getValue, const std::function<void(int, int)>& onChange);
    explicit InGameUIItem(const VPX::Properties::PropertyRegistry::PropId propId, const std::function<bool()>& getValue, const std::function<void(bool)>& onChange);
    explicit InGameUIItem(const VPX::Properties::PropertyRegistry::PropId propId, const std::function<string()>& getValue, const std::function<void(const string&, const string&)>& onChange);
+
+   // A bool getter with a two-argument (previous, new) setter converts to the int/enum overload above, which then looks the property up with
+   // the wrong type (this crashed Frontend Settings in nh.32). Bool settings take a one-argument setter: [](bool v) { ... }.
+   template <typename Getter, typename Setter>
+      requires(std::is_same_v<std::invoke_result_t<Getter&>, bool> && std::is_invocable_v<Setter&, int, int>)
+   InGameUIItem(const VPX::Properties::PropertyRegistry::PropId propId, Getter&& getValue, Setter&& onChange) = delete;
 
    // Properties with custom storage
    explicit InGameUIItem(const VPX::Properties::FloatPropertyDef& prop, float displayScale, const string& format, const std::function<float()>& getValue,

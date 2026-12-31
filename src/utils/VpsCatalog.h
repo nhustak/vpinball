@@ -161,17 +161,23 @@ public:
    size_t Size() const { return m_names.size(); }
    // True when a local table name equals the normalized game name, or starts with it at a word
    // boundary (the following word must not be a digit-only sequel marker like "2" or "ii" when the
-   // game name itself has none).
+   // game name itself has none). A year or manufacturer written after the title must agree with the
+   // game, so tables that share a name but differ by year are not treated as the same table.
    bool Contains(const Game& game) const;
    // Local table file of a matching entry added with a path (exact name matches first), empty when none
    std::string FindPath(const Game& game) const;
 
 private:
-   static bool Matches(const std::string& localName, const std::string& gameName);
+   static bool Matches(const std::string& localName, const Game& game);
    std::vector<std::string> m_names;
    std::vector<std::string> m_paths; // Parallel to m_names, empty when unknown
    std::unordered_set<std::string> m_exact;
 };
+
+// True when localName is this game's title followed by a year or manufacturer of a different
+// release, e.g. folder "Big Trouble in Little China (Original 2022)" for the 2026 game.
+// False when the names agree, when the local name has no year, or when it is a different title.
+bool NamesDifferentRelease(std::string_view localName, const Game& game);
 
 std::string FormatDate(int64_t msSinceEpoch); // "2026-12-30", empty when 0
 
