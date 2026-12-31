@@ -19,6 +19,7 @@
 #include "utils/UserMessageText.h"
 #include "utils/CollectionsModel.h"
 #include "utils/CollectionsNav.h"
+#include "utils/CollectionsMouse.h"
 #include "utils/TableBrowserService.h"
 #include "utils/DownloadMatch.h"
 #include "utils/TableOrganizer.h"
@@ -207,6 +208,9 @@ struct CollectionsState
    Col::ConfirmDialog confirm;
    Col::FilterEntry filter;
    VPX::TableBrowserNav::LetterPicker namePicker;
+   // Mouse: what was drawn last frame (hit testing) and the pointer events
+   Col::HitMap hits;
+   Col::MouseRouter mouse;
 
    // The library, as the collections see it
    vector<Col::Table> tables;
@@ -1761,6 +1765,151 @@ struct CollectionsState
       }
    }
 
+   // Mouse ------------------------------------------------------------------------------------------------------
+   // A mouse event on the view (same focus and actions as the keys and cabinet buttons). Returns true when the view
+   // handed the input over (table launch, menu, Table Browser, dialog), like ApplyResult.
+   bool ApplyMouse(const Col::MouseEvent &e, uint64_t now)
+   {
+      if (modal == Modal::Busy)
+         return false;
+      if (modal != Modal::None)
+      {
+         ApplyModalMouse(e, now);
+         return false;
+      }
+      Col::Result r;
+      switch (e.action)
+      {
+      case Col::MouseAction::Hover:
+         if (e.hit.kind == Col::HitKind::Item)
+            nav.FocusItem(e.hit.index);
+         else if (e.hit.kind == Col::HitKind::DetailButton)
+            nav.FocusButton(e.hit.index);
+         return false;
+      case Col::MouseAction::Click:
+      case Col::MouseAction::DoubleClick:
+         if (e.hit.kind == Col::HitKind::Item)
+            r = e.action == Col::MouseAction::DoubleClick ? nav.DoubleClickItem(e.hit.index, now) : nav.ClickItem(e.hit.index, now);
+         else if (e.hit.kind == Col::HitKind::DetailButton)
+            r = nav.PressButton(e.hit.index, now);
+         else
+            return false;
+         if (r.outcome != Col::Outcome::None && r.outcome != Col::Outcome::Moved)
+            mouse.EndClickChain(now); // The second click of a double click never runs a second action
+         break;
+      case Col::MouseAction::Back: r = nav.PointerBack(); break;
+      case Col::MouseAction::Wheel:
+         if (e.hit.kind == Col::HitKind::DetailButton)
+            nav.FocusButton(Col::WheelStep(nav.FocusedButtonIndex(), static_cast<int>(nav.Buttons().size()), e.steps));
+         else if (const int n = static_cast<int>(nav.Items().size()); n > 0)
+         {
+            const Col::ScrollResult scrolled = Col::WheelScroll(firstRow, nav.Focus(), n, std::max(1, layout.columns), layout.visibleRows, e.steps);
+            firstRow = scrolled.firstRow;
+            nav.FocusItem(scrolled.focus);
+         }
+         return false;
+      }
+      filterText = nav.Filter();
+      if (r.outcome == Col::Outcome::Launch)
+         PLOGI << "Collections: mouse " << Col::MouseActionName(e.action) << " launches table " << r.table;
+      return ApplyResult(r);
+   }
+
+   // A mouse event while a dialog is open (always consumed: nothing behind it can be clicked)
+   void ApplyModalMouse(const Col::MouseEvent &e, uint64_t now)
+   {
+      using In = Col::Input;
+      const Modal before = modal;
+      const bool click = e.action == Col::MouseAction::Click || e.action == Col::MouseAction::DoubleClick;
+      const bool point = click || e.action == Col::MouseAction::Hover;
+      const int index = e.hit.index;
+      if (e.action == Col::MouseAction::Back)
+      {
+         // Right click / mouse back: cancels the dialog, like Exit / Esc
+         if (modal == Modal::Filter)
+            ApplyModalInput(In::Exit);
+         else
+         {
+            modal = Modal::None;
+            confirm.Close();
+         }
+      }
+      else
+         switch (modal)
+         {
+         case Modal::Audit:
+         {
+            BuildAuditActions();
+            const int n = static_cast<int>(auditActions.size());
+            if (e.action == Col::MouseAction::Wheel)
+               auditIndex = Col::WheelStep(auditIndex, n, e.steps);
+            else if (point && e.hit.kind == Col::HitKind::DialogRow && index >= 0 && index < n)
+            {
+               auditIndex = index;
+               if (click)
+                  ApplyAuditInput(In::Enter);
+            }
+            break;
+         }
+         case Modal::Message:
+            if (click && e.hit.kind == Col::HitKind::DialogButton)
+               ApplyModalInput(In::Enter);
+            break;
+         case Modal::Confirm:
+            if (point && e.hit.kind == Col::HitKind::DialogButton && (index == 0 || index == 1))
+            {
+               confirm.SetFocus(index == 1 ? Col::ConfirmDialog::Choice::Confirm : Col::ConfirmDialog::Choice::Cancel);
+               if (click)
+                  ApplyModalInput(In::Enter);
+            }
+            break;
+         case Modal::CheckDownloads:
+         {
+            const int rows = static_cast<int>(dlHits.size()) + 2;
+            if (e.action == Col::MouseAction::Wheel)
+               dlCursor = Col::WheelStep(dlCursor, rows, e.steps);
+            else if (point && e.hit.kind == Col::HitKind::DialogRow && index >= 0 && index < rows)
+            {
+               dlCursor = index;
+               if (click)
+                  ApplyModalInput(In::Enter);
+            }
+            break;
+         }
+         case Modal::PickGroup:
+         {
+            const int n = static_cast<int>(pickItems.size());
+            if (e.action == Col::MouseAction::Wheel)
+               pickIndex = Col::WheelStep(pickIndex, n, e.steps);
+            else if (point && e.hit.kind == Col::HitKind::DialogRow && index >= 0 && index < n)
+            {
+               pickIndex = index;
+               if (click)
+                  ApplyModalInput(In::Enter);
+            }
+            break;
+         }
+         case Modal::NameEntry:
+         case Modal::Filter:
+            if (point && e.hit.kind == Col::HitKind::LetterCell)
+            {
+               if (modal == Modal::NameEntry)
+                  namePicker.SetIndex(index);
+               else
+                  filter.SetIndex(index);
+               if (click)
+                  ApplyModalInput(In::StartTap); // Adds the letter (or runs Space / Delete / Clear / Done)
+            }
+            break;
+         default: break;
+         }
+      if (modal != before)
+      {
+         tracker.Block(); // A key held while clicking must not act on what is behind
+         mouse.EndClickChain(now);
+      }
+   }
+
    void SubmitName()
    {
       if (!onName)
@@ -1797,7 +1946,10 @@ CollectionsState &FrontendUI::CollectionsHome()
 void FrontendUI::BlockCollectionsInput()
 {
    if (m_collections)
+   {
       m_collections->tracker.Block();
+      m_collections->mouse.Block();
+   }
 }
 
 const TableCatalog::Entry *FrontendUI::CollectionsFocusedEntry()
@@ -1932,8 +2084,36 @@ void FrontendUI::HandleCollectionsInput(bool leftFlipper, bool rightFlipper, con
    }
    st.comboWasDown = combo;
 
+   // Mouse: hover / click / double click / right click / wheel, on the same focus as the keys and cabinet buttons.
+   // Hit testing uses what was drawn last frame (the UI space mouse position already accounts for the window
+   // position, the DPI scaling and the display rotation, see LiveUI::AddMousePosEvent).
+   if (m_liveUI.IsExitPending())
+      st.mouse.Block(); // "Exiting VPX...": nothing to click any more
+   else
+   {
+      Col::MouseFrame mf;
+      mf.valid = m_frontendWindowHovered && ImGui::IsMousePosValid(&io.MousePos);
+      mf.x = io.MousePos.x;
+      mf.y = io.MousePos.y;
+      mf.left = io.MouseDown[ImGuiMouseButton_Left];
+      mf.right = io.MouseDown[ImGuiMouseButton_Right];
+      mf.back = io.MouseDown[3]; // X1: the mouse back button
+      mf.wheel = io.MouseWheel;
+      mf.slop = std::max(4.f, st.layout.fontSize * 0.4f);
+      for (const Col::MouseEvent &e : st.mouse.Update(mf, st.hits, now))
+         if (st.ApplyMouse(e, now))
+         {
+            st.tracker.Block();
+            st.mouse.Block(); // Launch / menu / dialog: buttons must be released before the next click counts
+            return;
+         }
+   }
+
    const VPX::FrontendButtons::Actions actions = GetButtonActions(g_settingsService.GetActiveSettings());
-   for (const In in : st.tracker.Update(down, now))
+   const vector<In> pressed = st.tracker.Update(down, now);
+   if (!pressed.empty())
+      st.mouse.NoteOtherInput(); // Keys / buttons own the focus until the pointer moves again
+   for (const In in : pressed)
    {
       if (st.modal != CollectionsState::Modal::None)
       {
@@ -2017,6 +2197,8 @@ void FrontendUI::DrawCollectionsHome()
    CollectionsState &st = CollectionsHome();
    const ImGuiIO &io = ImGui::GetIO();
    ImDrawList *const dl = ImGui::GetWindowDrawList();
+   st.hits.Clear(); // Rebuilt from what is drawn below: the mouse hits exactly what is on screen
+   const Col::Hit hot = st.mouse.Hot();
    ImFont *const font = m_liveUI.GetOverlayFont() ? m_liveUI.GetOverlayFont() : ImGui::GetFont();
    ImFont *const bold = m_liveUI.GetOverlayBoldFont() ? m_liveUI.GetOverlayBoldFont() : font;
    const Col::Layout &L = st.layout = Col::ComputeLayout(io.DisplaySize.x, io.DisplaySize.y, st.nav.ListView());
@@ -2172,6 +2354,7 @@ void FrontendUI::DrawCollectionsHome()
                break;
             const Col::Item &item = items[i];
             const Col::Rect c = L.Cell(row - st.firstRow, col);
+            st.hits.Add(c, r, { Col::HitKind::Item, i });
             const bool focused = i == st.nav.Focus();
             const Col::Collection *coll = item.isCollection && item.index < static_cast<int>(level.size()) ? &level[item.index] : nullptr;
             const Col::Table *table = !item.isCollection && item.index < static_cast<int>(st.tables.size()) ? &st.tables[item.index] : nullptr;
@@ -2225,6 +2408,8 @@ void FrontendUI::DrawCollectionsHome()
             if (focused)
                dl->AddRect(V(c.x + outline * 0.5f, c.y + outline * 0.5f), V(c.Right() - outline * 0.5f, c.Bottom() - outline * 0.5f), itemsFocused ? kAccent : kAccentDim, corner, 0,
                   itemsFocused ? outline : outline * 0.6f);
+            else if (hot == Col::Hit { Col::HitKind::Item, i }) // Mouse hover (takes the focus once the pointer rests)
+               dl->AddRect(V(c.x + outline * 0.5f, c.y + outline * 0.5f), V(c.Right() - outline * 0.5f, c.Bottom() - outline * 0.5f), kAccentDim, corner, 0, outline * 0.6f);
          }
       if (rows > L.visibleRows) // Scroll position
       {
@@ -2359,7 +2544,9 @@ void FrontendUI::DrawCollectionsHome()
       {
          const float by = by0 + static_cast<float>(b - first) * (bh + pad * 0.4f);
          const bool focusedB = !itemsFocused && b == focusedButton;
-         dl->AddRectFilled(V(x, by), V(x + w, by + bh), focusedB ? IM_COL32(60, 52, 20, 255) : kTile, corner);
+         st.hits.Add({ x, by, w, bh }, r, { Col::HitKind::DetailButton, b });
+         const bool hotB = hot == Col::Hit { Col::HitKind::DetailButton, b };
+         dl->AddRectFilled(V(x, by), V(x + w, by + bh), focusedB ? IM_COL32(60, 52, 20, 255) : hotB ? IM_COL32(46, 44, 38, 255) : kTile, corner);
          const bool utilityTable = focusedTable && *focusedTable < static_cast<int>(st.utility.size()) && st.utility[*focusedTable] != 0;
          DrawLabel(dl, font, fs, x + pad, by + (bh - fs) * 0.5f, kText, Col::DetailButtonLabel(buttons[b], favorite, st.nav.ListView(), utilityTable), w - 2.f * pad);
          if (focusedB)
@@ -2380,6 +2567,8 @@ void FrontendUI::DrawCollectionsHome()
       dl->AddRectFilled(V(mx, my), V(mx + mw, my + mh), kPanel, corner);
       dl->AddRect(V(mx, my), V(mx + mw, my + mh), kAccentDim, corner, 0, 1.5f);
       dl->PushClipRect(V(mx, my), V(mx + mw, my + mh), true);
+      st.hits.Add({ 0.f, 0.f, io.DisplaySize.x, io.DisplaySize.y }, { Col::HitKind::Blocker, -1 });
+      st.hits.Add({ mx, my, mw, mh }, { Col::HitKind::DialogPanel, -1 });
       const float x = mx + pad, inner = mw - 2.f * pad;
       float y = my + pad;
       const string title = st.auditTable >= 0 && st.auditTable < static_cast<int>(st.tables.size()) ? "Audit: " + st.tables[st.auditTable].title : string("Audit");
@@ -2428,6 +2617,7 @@ void FrontendUI::DrawCollectionsHome()
          else if (f.action == Health::Action::OpenFolder)
             label = "Open folder: " + f.subject;
          const bool focused = a == st.auditIndex;
+         st.hits.Add({ x, ay, inner, fs * 1.5f }, { mx, my, mw, mh }, { Col::HitKind::DialogRow, a });
          dl->AddRectFilled(V(x, ay), V(x + inner, ay + fs * 1.5f), focused ? IM_COL32(60, 52, 20, 255) : kTile, corner);
          DrawLabel(dl, font, fs, x + pad, ay + fs * 0.25f, kText, label, inner - 2.f * pad);
          if (focused)
@@ -2439,7 +2629,9 @@ void FrontendUI::DrawCollectionsHome()
 
    // Dialogs
    vector<std::pair<string, string>> chips;
-   if (st.modal != CollectionsState::Modal::None)
+   if (st.modal == CollectionsState::Modal::Audit)
+      chips = { { "Arrows / Flippers / Wheel", "choose" }, { "Enter / Start / Click", "run" }, { "Esc / Exit / Right-click", "close" } };
+   else if (st.modal != CollectionsState::Modal::None)
    {
       dl->AddRectFilled(V(0.f, 0.f), io.DisplaySize, kOverlay);
       const float mw = std::min(io.DisplaySize.x - 4.f * pad, fs * 44.f);
@@ -2471,6 +2663,8 @@ void FrontendUI::DrawCollectionsHome()
       const float mh = std::min(contentH, maxH);
       const float my = std::max(pad, (L.hints.y - mh) * 0.5f);
       const Col::Rect m { mx, my, mw, mh };
+      st.hits.Add({ 0.f, 0.f, io.DisplaySize.x, io.DisplaySize.y }, { Col::HitKind::Blocker, -1 });
+      st.hits.Add(m, { Col::HitKind::DialogPanel, -1 });
       dl->AddRectFilled(V(m.x, m.y), V(m.Right(), m.Bottom()), kPanel, corner);
       dl->AddRect(V(m.x, m.y), V(m.Right(), m.Bottom()), kAccentDim, corner, 0, 1.5f);
       clip(m);
@@ -2511,6 +2705,7 @@ void FrontendUI::DrawCollectionsHome()
             {
                const float bx = x + static_cast<float>(b) * (bw + pad);
                const bool f = (b == 0) == cancelFocused;
+               st.hits.Add({ bx, by, bw, fs * 1.7f }, m, { Col::HitKind::DialogButton, b });
                dl->AddRectFilled(V(bx, by), V(bx + bw, by + fs * 1.7f), b == 1 ? IM_COL32(90, 30, 28, 255) : kTile, corner);
                DrawLabel(dl, bold, fs, bx + pad, by + fs * 0.35f, kText, b == 0 ? string("Cancel") : st.confirmLabel, bw - 2.f * pad);
                if (f)
@@ -2519,6 +2714,7 @@ void FrontendUI::DrawCollectionsHome()
          }
          else
          {
+            st.hits.Add({ x, by, bw, fs * 1.7f }, m, { Col::HitKind::DialogButton, 0 });
             dl->AddRectFilled(V(x, by), V(x + bw, by + fs * 1.7f), kTile, corner);
             DrawLabel(dl, bold, fs, x + pad, by + fs * 0.35f, kText, "OK", bw - 2.f * pad);
             dl->AddRect(V(x, by), V(x + bw, by + fs * 1.7f), kAccent, corner, 0, outline);
@@ -2551,6 +2747,7 @@ void FrontendUI::DrawCollectionsHome()
             }
             else
                label = i == files ? "Import selected" : "Cancel";
+            st.hits.Add({ x, ry, inner, rowH - 2.f }, m, { Col::HitKind::DialogRow, i });
             if (i == st.dlCursor)
             {
                dl->AddRectFilled(V(x, ry), V(x + inner, ry + rowH - 2.f), IM_COL32(60, 52, 20, 255), corner);
@@ -2571,6 +2768,7 @@ void FrontendUI::DrawCollectionsHome()
             const CollectionsState::PickItem &p = st.pickItems[i];
             const float ry = y + static_cast<float>(i - first) * rowH;
             const float indent = static_cast<float>(p.depth) * fs * 1.2f;
+            st.hits.Add({ x, ry, inner, rowH - 2.f }, m, { Col::HitKind::DialogRow, i });
             if (i == st.pickIndex)
             {
                dl->AddRectFilled(V(x, ry), V(x + inner, ry + rowH - 2.f), IM_COL32(60, 52, 20, 255), corner);
@@ -2596,6 +2794,7 @@ void FrontendUI::DrawCollectionsHome()
          {
             const float cx = x + static_cast<float>(i % LP::kColumns) * cw, cy = y + static_cast<float>(i / LP::kColumns) * (ch + 2.f);
             const string label = LP::LabelAt(i);
+            st.hits.Add({ cx + 1.f, cy, cw - 2.f, ch }, m, { Col::HitKind::LetterCell, i });
             dl->AddRectFilled(V(cx + 1.f, cy), V(cx + cw - 1.f, cy + ch), kTile, 3.f);
             const float tw = font->CalcTextSizeA(fs, FLT_MAX, 0.f, label.c_str()).x;
             DrawLabel(dl, font, fs, cx + std::max(2.f, (cw - tw) * 0.5f), cy + (ch - fs) * 0.5f, kText, label, cw - 4.f);

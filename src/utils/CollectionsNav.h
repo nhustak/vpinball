@@ -201,6 +201,17 @@ public:
 
    Result Apply(Command command, uint64_t nowMs = 0, char letter = 0);
 
+   // Mouse (the same focus as the keyboard / cabinet controls). FocusItem / FocusButton move the focus (Moved, or
+   // None when nothing changed); ClickItem focuses an item and opens it when it is a collection (a table is only
+   // selected); DoubleClickItem activates it (launches a table); PressButton focuses and presses a details button;
+   // PointerBack is Back, except at the top level where it never quits (quitting takes Exit / Esc).
+   Result FocusItem(int index);
+   Result FocusButton(int index);
+   Result ClickItem(int index, uint64_t nowMs = 0);
+   Result DoubleClickItem(int index, uint64_t nowMs = 0);
+   Result PressButton(int index, uint64_t nowMs = 0);
+   Result PointerBack();
+
    // Grid geometry from the layout (columns >= 1, rows per page >= 1)
    void SetGrid(int columns, int pageRows);
    int Columns() const { return m_listView ? 1 : m_columns; }
@@ -269,6 +280,7 @@ public:
    void Close() { m_open = false; }
    bool IsOpen() const { return m_open; }
    Choice Focus() const { return m_focus; }
+   void SetFocus(Choice choice) { m_focus = choice; }
    Result Apply(Input input);
 
 private:
@@ -293,6 +305,7 @@ public:
    void Close() { m_picker.Close(); }
    bool IsOpen() const { return m_picker.IsOpen(); }
    int Index() const { return m_picker.Index(); }
+   void SetIndex(int index) { m_picker.SetIndex(index); }
    Result Apply(Input input, std::string& query);
 private:
    VPX::TableBrowserNav::LetterPicker m_picker;

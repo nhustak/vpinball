@@ -15,6 +15,7 @@
 #include "FrontendMedia.h"
 #include "FrontendNavView.h"
 #include "FrontendTheme.h"
+#include "utils/CollectionsMouse.h"
 #include "utils/FrontendButtonActions.h"
 
 #include <deque>
@@ -453,6 +454,11 @@ private:
    bool m_auditPromptStartFocused = false;
    bool m_auditPromptLeftWas = false, m_auditPromptRightWas = false, m_auditPromptAcceptWas = false, m_auditPromptCancelWas = false;
    bool m_auditLaunchBypass = false;
+   // Mouse on the launch prompt (Cancel / Start anyway)
+   VPX::Collections::HitMap m_auditPromptHits;
+   VPX::Collections::MouseRouter m_auditPromptMouse;
+   // The pointer is over the frontend window (not over another ImGui window), as of the last frame
+   bool m_frontendWindowHovered = false;
    string m_auditPromptTitle;
    std::vector<string> m_auditPromptLines;
    std::filesystem::path m_auditPromptPath;
