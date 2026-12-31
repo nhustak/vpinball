@@ -1293,6 +1293,7 @@ void LiveUI::BuildMainUI(const int width, const int height)
       UpdateTableBrowserService();
       RenderDownloadsStatus();
       UpdateQuitGuard(); // Drawn above the browser and every page
+      UpdateTransitionFeedback(); // "Returning to menu..." the instant a table is left
       UpdateExitFeedback(); // Last: "Exiting VPX..." above everything
    }
 
@@ -1717,16 +1718,34 @@ void LiveUI::RequestExit(int closeState, const char *source)
    PLOGI << "Exit requested (" << source << "): showing 'Exiting VPX...'";
 }
 
+void LiveUI::UpdateTransitionFeedback()
+{
+   if (!m_player->m_transitionFeedback.IsPending())
+      return;
+   DrawCenteredNotice(VPX::TransitionFeedback::Title());
+   m_player->m_transitionFeedback.OnFrame();
+}
+
 void LiveUI::UpdateExitFeedback()
 {
    if (!m_exitFeedback.IsPending())
       return;
+   DrawCenteredNotice(VPX::ExitFeedback::Title());
+   const uint64_t now = SDL_GetTicks();
+   if (m_exitFeedback.OnFrame(now))
+   {
+      PLOGI << m_exitFeedback.TimingLine(now);
+      m_player->SetCloseStateUnguarded(static_cast<Player::CloseState>(m_exitFeedback.GetCloseState()));
+   }
+}
+
+void LiveUI::DrawCenteredNotice(const char *const text)
+{
    // Dimmed screen and a centered panel on the foreground layer: visible on every display size (8K / 32:9 included)
    const ImGuiIO &io = ImGui::GetIO();
    ImDrawList *const dl = ImGui::GetForegroundDrawList();
    ImFont *const font = m_overlayFont != nullptr ? m_overlayFont : ImGui::GetFont();
    const float size = std::clamp(io.DisplaySize.y * 0.06f, 24.f, 160.f);
-   const char *const text = VPX::ExitFeedback::Title();
    const ImVec2 ts = font->CalcTextSizeA(size, FLT_MAX, 0.f, text);
    const ImVec2 c(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f);
    const float padX = size * 0.9f, padY = size * 0.55f;
@@ -1734,12 +1753,6 @@ void LiveUI::UpdateExitFeedback()
    dl->AddRectFilled(ImVec2(c.x - ts.x * 0.5f - padX, c.y - ts.y * 0.5f - padY), ImVec2(c.x + ts.x * 0.5f + padX, c.y + ts.y * 0.5f + padY), IM_COL32(20, 22, 28, 245), size * 0.3f);
    dl->AddRect(ImVec2(c.x - ts.x * 0.5f - padX, c.y - ts.y * 0.5f - padY), ImVec2(c.x + ts.x * 0.5f + padX, c.y + ts.y * 0.5f + padY), IM_COL32(230, 180, 40, 255), size * 0.3f, 0, std::max(2.f, size * 0.06f));
    dl->AddText(font, size, ImVec2(c.x - ts.x * 0.5f, c.y - ts.y * 0.5f), IM_COL32(255, 255, 255, 255), text);
-   const uint64_t now = SDL_GetTicks();
-   if (m_exitFeedback.OnFrame(now))
-   {
-      PLOGI << m_exitFeedback.TimingLine(now);
-      m_player->SetCloseStateUnguarded(static_cast<Player::CloseState>(m_exitFeedback.GetCloseState()));
-   }
 }
 
 bool LiveUI::GuardQuit(int closeState)

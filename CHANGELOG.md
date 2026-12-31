@@ -4,6 +4,15 @@ Changes made in this fork (Visual Pinball X, Windows x64 BGFX builds). Upstream 
 
 The release workflow (`.github/workflows/fork-release.yml`) uses the section of the version being released as its release notes, so add a section here before cutting a release.
 
+## [v10.9.0-nh.42] - 2026-12-31
+
+### Fixed
+- **Leaving a table no longer freezes VPX for ~30 seconds, and the Esc presses made meanwhile no longer quit VPX.** Tables installed by the Table Browser / Downloads import (since nh.21) keep their ROM in `<table folder>\pinmame\roms` on the table share, so PinMAME also used that network folder for its own files. On exit PinMAME saves its settings (`cfg\*.cfg`) a few bytes at a time, each write a round trip to the NAS: about 10 KB took ~28 s (Austin Powers, Airwolf), with the table frozen on screen. Tables using the local Visual PinMAME folder (South Park, Star Wars ESB, ...) were never affected. When the PinMAME folder is on a network share (UNC path or mapped network drive), its settings and high score files are now kept locally in `%APPDATA%\VPinballX\10.9\pinmame\cfg` and `\hi` (copied once from the share); ROMs and NVRAM stay with the table. A folder set in Visual PinMAME's own settings is never overridden.
+- **"Returning to menu..." shows the instant you leave a table.** Esc (or Exit) in a table now draws a centered "Returning to menu..." panel first; the table is closed once it is on screen (held at most 250 ms). More Esc presses while it shows are ignored.
+- **Presses made during a table switch never carry over.** Keyboard, mouse and cabinet button presses made while a table is left or started (and in the 250 ms after) are dropped, and only one Exit / Esc acts per frame. Quitting VPX from the top of the menu needs a fresh Esc once the menu has been shown for 0.6 s. Before, the 14 Esc presses queued during the freeze reached the menu in one frame and quit VPX.
+- **Table exits log where the time goes.** Each table switch logs one INFO line with the time of every step (UI close, render thread lock, table session end, settings, renderer, outputs, textures, table session start), the table session end logs its own steps (plugins game end, script exit event, script and controllers stop, settings save, used textures, sounds, render resources), PinMAME logs how long it took to stop, and a switch over 2 s or a PinMAME stop over 1 s is logged as a warning naming the slowest step / the folder written to.
+- Unit tests: the "Returning to menu..." overlay (presented before the switch, bounded hold, repeated presses counted, clock going backwards), the input gate (presses during and after a frozen switch, the 14 queued Esc presses of the cabinet log, polled devices within the settle time, late delivery of old presses, at most one Exit / Esc per frame, fresh press needed to quit from the top level), the step timer (summary, slowest step, fast steps), UNC / long / device / local path detection, cfg / high score redirection rules, and seeding the local folder from the share (local files win, folders skipped, missing share).
+
 ## [v10.9.0-nh.40] - 2026-12-31
 
 ### Fixed

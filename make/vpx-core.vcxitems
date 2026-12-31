@@ -1270,6 +1270,9 @@
     <ClCompile Include="$(SolutionDir)/../../src/utils/ExitFeedback.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../src/utils/TableTransitionGuard.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="$(SolutionDir)/../../src/utils/McpProtocol.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
@@ -2650,6 +2653,7 @@
     <ClInclude Include="$(SolutionDir)/../../src/utils/DownloadTracking.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/ExitGuard.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/ExitFeedback.h" />
+    <ClInclude Include="$(SolutionDir)/../../src/utils/TableTransitionGuard.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/ImportTransaction.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/TableHealthAudit.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/TableHealthAuditRuntime.h" />

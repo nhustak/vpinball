@@ -11,6 +11,7 @@
 #include "input/InputAction.h"
 #include "input/InputUiGatePolicy.h"
 #include "utils/InputLayers.h"
+#include "utils/TableTransitionGuard.h"
 #include "input/PhysicsSensor.h"
 #include "input/TouchRegions.h"
 #include "math/vector.h"
@@ -139,6 +140,11 @@ public:
    void PushButtonEvent(uint16_t deviceId, uint16_t buttonId, uint64_t timestampNs, bool isPressed);
    // Input events are discarded during the first game frames, except while this is set (to detect all buttons held at startup)
    void SetAcceptStartupEvents(bool accept) { m_acceptStartupEvents = accept; }
+   // Table transitions (Player::ApplyTableTransition): presses made while one runs, or shortly after it, are dropped, at most
+   // one Exit / Esc acts per frame, and the frontend top level quits only on a fresh press (see VPX::TransitionInputGate)
+   void OnTableTransitionStart(uint64_t nowNs) { m_transitionGate.OnTransitionStart(nowNs); }
+   void OnTableTransitionEnd(uint64_t nowNs) { m_transitionGate.OnTransitionEnd(nowNs); }
+   const VPX::TransitionInputGate& GetTransitionGate() const { return m_transitionGate; }
    // Reconciles the event-derived button states with the actual hardware state (a missed or spurious event around
    // device opening would otherwise leave buttons stuck in the wrong state, e.g. falsely detected as held at startup)
    void SyncButtonStates();
@@ -405,6 +411,7 @@ private:
    uint64_t m_autoStartTimestamp = 0;
    bool m_gameStartedOnce = false;
    bool m_acceptStartupEvents = false;
+   VPX::TransitionInputGate m_transitionGate;
    bool m_autoStartPressed = false;
    bool m_autoStartDoneOnce = false;
    int m_autoStartDirectStateSlot = -1;

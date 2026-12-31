@@ -13,6 +13,7 @@
 
 #include "math/vector.h"
 #include "unordered_dense.h"
+#include "utils/TableTransitionGuard.h"
 
 #include "core/AudioLaneMixer.h"
 #include "core/CaptureSpec.h"
@@ -200,6 +201,10 @@ public:
    void AdoptSuspendedSessions(vector<StackedTable> &&stack) { m_tableStack = std::move(stack); }
 
    static bool ShouldOpenEditorAfterTransition(bool editorWasOpened, bool targetIsLiveCopy, const PlayMode *playModeOverride, const StackedTable *restore);
+
+   // "Returning to menu..." shown the instant a table is left for the frontend: the transition is held until the overlay was
+   // presented (drawn by LiveUI), so the screen never looks frozen while the table's session ends
+   VPX::TransitionFeedback m_transitionFeedback;
 
 private:
    vector<StackedTable> m_tableStack;

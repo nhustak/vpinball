@@ -352,9 +352,28 @@ void Controller::Stop()
 
    // Always request PinMAME to stop (even if not running) as it also performs memory cleanup
    const bool wasRunning = PinmameIsRunning() != 0;
+   const auto stopStart = std::chrono::steady_clock::now();
    PinmameStop();
-   while (PinmameIsRunning() != 0) // Wait until the machine is stopped
+   // Wait until the machine is stopped (it saves its NVRAM, settings and high scores on the way): the wait can not be cut short
+   // (the emulation thread still uses the plugin), so a slow stop is reported every 5 seconds with the folder it writes to
+   auto nextReport = std::chrono::seconds(5);
+   while (PinmameIsRunning() != 0)
+   {
       std::this_thread::sleep_for(std::chrono::milliseconds(75));
+      if (const auto elapsed = std::chrono::steady_clock::now() - stopStart; elapsed >= nextReport)
+      {
+         LOGW(std::format("PinMAME is still stopping after {} s (saving its files to {})", std::chrono::duration_cast<std::chrono::seconds>(elapsed).count(), m_vpmPath));
+         nextReport += std::chrono::seconds(5);
+      }
+   }
+   if (wasRunning)
+   {
+      const long long stopMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - stopStart).count();
+      if (stopMs >= 1000)
+         LOGW(std::format("PinMAME stopped in {} ms (files saved to {})", stopMs, m_vpmPath));
+      else
+         LOGI(std::format("PinMAME stopped in {} ms", stopMs));
+   }
    if (wasRunning && m_onGameEndHandler)
       m_onGameEndHandler(this);
 

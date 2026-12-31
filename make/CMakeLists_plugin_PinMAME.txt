@@ -23,6 +23,7 @@ set(PINMAME_PLUGIN_SOURCES
    plugins/plugins/ColorSpace.h
    plugins/pinmame/common.h
    plugins/pinmame/Controller.h
+   plugins/pinmame/PinMAMEDataPaths.h
    plugins/pinmame/ControllerSettings.h
    plugins/pinmame/Game.h
    plugins/pinmame/Games.h
