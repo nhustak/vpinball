@@ -451,6 +451,23 @@ TEST_CASE("VpsCatalog: same title, different year or manufacturer stays separate
    CHECK(folder2022.Contains(unknownYear));
 }
 
+TEST_CASE("VpsCatalog: a folder of another year is a different release")
+{
+   Game y2026;
+   y2026.name = "Big Trouble in Little China ";
+   y2026.manufacturer = "Original";
+   y2026.year = 2026;
+   Game y2022;
+   y2022.name = "Big Trouble in Little China";
+   y2022.manufacturer = "Original";
+   y2022.year = 2022;
+   CHECK(NamesDifferentRelease("Big Trouble in Little China (Original 2022)", y2026));
+   CHECK_FALSE(NamesDifferentRelease("Big Trouble in Little China (Original 2022)", y2022));
+   CHECK_FALSE(NamesDifferentRelease("Big Trouble in Little China (Original 2026)", y2026));
+   CHECK_FALSE(NamesDifferentRelease("Big Trouble 1.7-DOF-nFozzy-Scorbit", y2022));
+   CHECK_FALSE(NamesDifferentRelease("Big Trouble in Little China", y2026));
+}
+
 TEST_CASE("VpsCatalog: date formatting")
 {
    CHECK(FormatDate(0).empty());

@@ -7,7 +7,7 @@ The release workflow (`.github/workflows/fork-release.yml`) uses the section of 
 ## [Unreleased]
 
 ### Fixed
-- **Same-name tables kept apart by year.** A table folder whose name includes the year, such as `Big Trouble in Little China (Original 2022)` with only the backglass, was treated as installed for every VPS entry with that title. The 2026 Big Trouble in Little China then showed as broken even though it was never downloaded. The library match now requires a year, and a manufacturer when one is written, to agree with the VPS entry. A version such as `1.7` is not treated as a year.
+- **Same-name tables kept apart by year.** A table folder whose name includes the year, such as `Big Trouble in Little China (Original 2022)` with only the backglass, was treated as installed for every VPS entry with that title. The 2026 Big Trouble in Little China then showed as broken even though it was never downloaded. The library match now requires a year, and a manufacturer when one is written, to agree with the VPS entry. A version such as `1.7` is not treated as a year. On startup, a saved download whose installed folder is another year of the same title is cleared, so an older downloads.json heals itself.
 
 ## [v10.9.0-nh.32] - 2026-12-30
 

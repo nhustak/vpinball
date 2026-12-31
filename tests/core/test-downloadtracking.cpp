@@ -292,3 +292,43 @@ TEST_CASE("DownloadTracking: labels and resume summary")
       == "Downloads: 2 tracked tables resumed, 1 download finished while VPX was closed is being imported, 3 downloads still in progress, 1 expired tracking removed");
    CHECK(ResumeSummary(0, 2, 0, 2) == "Downloads: 2 downloads finished while VPX was closed are being imported, 2 expired trackings removed");
 }
+
+TEST_CASE("DownloadTracking: a saved install folder of another year is cleared on load")
+{
+   State state;
+   Entry wrong;
+   wrong.gameId = "njaR7FTf1J";
+   wrong.gameName = "Big Trouble in Little China ";
+   wrong.displayName = "Big Trouble in Little China  (Original 2026)";
+   wrong.tableFileId = "qI3NAhCmY4";
+   wrong.installedTableFolder = "\\\\stormnas\\Backup\\VPinball_Tables\\Big Trouble in Little China (Original 2022)";
+   state.entries.push_back(wrong);
+
+   Entry right = wrong;
+   right.gameId = "fMnJZ27R";
+   right.gameName = "Big Trouble in Little China";
+   right.displayName = "Big Trouble in Little China (Original 2022)";
+   right.tableFileId = "rD2TMWYzPt";
+   state.entries.push_back(right);
+
+   Entry stem;
+   stem.gameId = "stem";
+   stem.gameName = "Big Trouble in Little China";
+   stem.displayName = "Big Trouble in Little China (Original 2022)";
+   stem.installedTableFolder = "C:/Tables/Big Trouble 1.7-DOF-nFozzy-Scorbit";
+   state.entries.push_back(stem);
+
+   Entry otherMfr;
+   otherMfr.gameId = "bmde";
+   otherMfr.gameName = "Batman";
+   otherMfr.displayName = "Batman (Data East 1991)";
+   otherMfr.installedTableFolder = "D:/Tables/Batman (Stern 1991)";
+   state.entries.push_back(otherMfr);
+
+   CHECK(ClearMismatchedInstallFolders(state) == 2);
+   CHECK(state.entries[0].installedTableFolder.empty()); // 2026 entry pointed at the 2022 folder
+   CHECK(state.entries[1].installedTableFolder.find("Original 2022") != std::string::npos);
+   CHECK(state.entries[2].installedTableFolder.find("1.7") != std::string::npos); // Different file name, no conflicting year
+   CHECK(state.entries[3].installedTableFolder.empty()); // Same title and year, other manufacturer
+   CHECK(ClearMismatchedInstallFolders(state) == 0); // Already healed
+}

@@ -174,6 +174,11 @@ private:
    std::unordered_set<std::string> m_exact;
 };
 
+// True when localName is this game's title followed by a year or manufacturer of a different
+// release, e.g. folder "Big Trouble in Little China (Original 2022)" for the 2026 game.
+// False when the names agree, when the local name has no year, or when it is a different title.
+bool NamesDifferentRelease(std::string_view localName, const Game& game);
+
 std::string FormatDate(int64_t msSinceEpoch); // "2026-12-30", empty when 0
 
 // True for PinMAME ROM set names: 1 to 32 characters, letters, digits, '_', '-' or '.', at least one letter

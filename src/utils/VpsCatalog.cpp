@@ -614,6 +614,21 @@ std::string LibraryIndex::FindPath(const Game& game) const
    return {};
 }
 
+
+bool NamesDifferentRelease(std::string_view localName, const Game& game)
+{
+   const std::string n = NormalizeTitle(localName);
+   const std::string g = NormalizeTitle(game.name);
+   if (n.empty() || g.empty() || n == g)
+      return false;
+   if (n.size() <= g.size() || !n.starts_with(g) || n[g.size()] != ' ')
+      return false; // Different title: not a same-name release mix-up
+   const std::vector<std::string> rest = SplitWords(n.substr(g.size() + 1));
+   if (!rest.empty() && IsSequelMarker(rest[0]) && (rest.size() == 1 || !IsDigits(rest[1])))
+      return false;
+   return !SuffixAgrees(n, g, game);
+}
+
 std::string FormatDate(int64_t msSinceEpoch)
 {
    if (msSinceEpoch <= 0)
