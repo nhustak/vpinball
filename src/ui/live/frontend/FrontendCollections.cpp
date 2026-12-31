@@ -1579,17 +1579,17 @@ void FrontendUI::DrawCollectionsHome()
    const auto clip = [&](const Col::Rect &r) { dl->PushClipRect(V(r.x, r.y), V(r.Right(), r.Bottom()), true); };
 
    // Generated tile: era colored panel with the table name, manufacturer and year
-   const auto generatedTile = [&](const Col::Rect &box, const string &title, const string &sub, int era, bool small)
+   const auto generatedTile = [&](const Col::Rect &box, const string &title, const string &sub, int era, bool compact)
    {
       const uint32_t rgb = Art::EraColor(era);
       const ImU32 base = IM_COL32((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF, 255);
       const ImU32 dark = IM_COL32(((rgb >> 16) & 0xFF) / 2, ((rgb >> 8) & 0xFF) / 2, (rgb & 0xFF) / 2, 255);
       dl->AddRectFilledMultiColor(V(box.x, box.y), V(box.x + box.w, box.y + box.h), base, base, dark, dark);
       dl->PushClipRect(V(box.x, box.y), V(box.x + box.w, box.y + box.h), true);
-      const float tSize = small ? std::max(9.f, fs * 0.7f) : fs * 1.05f;
+      const float tSize = compact ? std::max(9.f, fs * 0.7f) : fs * 1.05f;
       const float inset = std::max(2.f, pad * 0.5f);
       const float used = DrawWrapped(dl, bold, tSize, box.x + inset, box.y + inset, IM_COL32(255, 255, 255, 235), title, box.w - 2.f * inset, box.y + box.h - inset);
-      if (!small && !sub.empty() && box.y + inset + used + fsSmall < box.y + box.h)
+      if (!compact && !sub.empty() && box.y + inset + used + fsSmall < box.y + box.h)
          DrawLabel(dl, font, fsSmall, box.x + inset, box.y + box.h - fsSmall - inset, IM_COL32(255, 255, 255, 190), sub, box.w - 2.f * inset);
       dl->PopClipRect();
    };
@@ -1600,7 +1600,7 @@ void FrontendUI::DrawCollectionsHome()
       return mfr + (year > 0 ? (mfr.empty() ? "" : " ") + std::to_string(year) : string());
    };
    // Draws a table's art into a box, or its generated tile while loading / when it has none
-   const auto drawTableArt = [&](int t, const Col::Rect &box, bool small)
+   const auto drawTableArt = [&](int t, const Col::Rect &box, bool compact)
    {
       if (t < 0 || t >= static_cast<int>(st.tables.size()))
          return;
@@ -1613,7 +1613,7 @@ void FrontendUI::DrawCollectionsHome()
          DrawImage(img, V(box.x, box.y), V(box.w, box.h));
       }
       else
-         generatedTile(box, tb.title, tableSub(tb), static_cast<int>(Col::EraOf(tb)), small);
+         generatedTile(box, tb.title, tableSub(tb), static_cast<int>(Col::EraOf(tb)), compact);
    };
    const std::function<void(const Col::Collection &, vector<int> &)> collectTables = [&](const Col::Collection &c, vector<int> &out)
    {
@@ -1623,7 +1623,7 @@ void FrontendUI::DrawCollectionsHome()
       for (const Col::Collection &child : c.children)
          collectTables(child, out);
    };
-   const auto drawGroupArt = [&](const Col::Collection &coll, const Col::Rect &box, bool small)
+   const auto drawGroupArt = [&](const Col::Collection &coll, const Col::Rect &box, bool compact)
    {
       vector<int> all;
       collectTables(coll, all);
@@ -1648,7 +1648,7 @@ void FrontendUI::DrawCollectionsHome()
       for (size_t i = 0; i < cells.size() && i < pick.size(); i++)
       {
          dl->PushClipRect(V(cells[i].x, cells[i].y), V(cells[i].x + cells[i].w, cells[i].y + cells[i].h), true);
-         drawTableArt(pick[i], { cells[i].x, cells[i].y, cells[i].w, cells[i].h }, small);
+         drawTableArt(pick[i], { cells[i].x, cells[i].y, cells[i].w, cells[i].h }, compact);
          dl->PopClipRect();
       }
    };
