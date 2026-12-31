@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <charconv>
 #include <filesystem>
+#include <optional>
 #include <cwchar>
 
 #include <vector>
@@ -1009,6 +1010,8 @@ template <class T> T GetModulePath(HMODULE hModule) // string or wstring
 
 FILE* open_file(const std::filesystem::path& path, const char* mode); // fopen for any path (wide API on Windows), nullptr on failure
 vector<uint8_t> read_file(const std::filesystem::path& filename, const bool binary = true);
+// Reads a whole file without reporting anything to the user (background loads: the caller logs and falls back)
+std::optional<vector<uint8_t>> try_read_file(const std::filesystem::path& filename);
 void write_file(const std::filesystem::path& filename, const vector<uint8_t>& data, const bool binary = true);
 inline bool DirExists(const std::filesystem::path& dirPath) { return std::filesystem::exists(dirPath) && std::filesystem::is_directory(dirPath); }
 inline bool FileExists(const std::filesystem::path& filePath) { return std::filesystem::exists(filePath) && !std::filesystem::is_directory(filePath); }

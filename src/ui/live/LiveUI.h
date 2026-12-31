@@ -21,6 +21,7 @@
 #include "utils/ExitGuard.h"
 #include "utils/InputLayers.h"
 #include "utils/UpdateInstallFlow.h"
+#include "utils/UserMessageText.h"
 
 struct UIListGeometry;
 class Sampler;
@@ -35,6 +36,8 @@ public:
    // UserMessageSink interface: non fatal messages are routed to the in-game notification
    // overlay, while fatal errors and confirmations use a (blocking) SDL message box.
    void Notify(MsgSeverity severity, const string &title, const string &message) override;
+   // Folders whose file errors are background noise (art / image caches): logged, never shown
+   static vector<string> QuietMessageFolders();
    bool Confirm(const string &title, const string &message, bool fallback) override;
 
    void PrepareScene(); // Called to set the scene display state of the view being recorded (editor panes)
@@ -252,6 +255,8 @@ private:
 
    // Notifications
    NotificationOverlay m_notificationOverlay;
+   std::mutex m_recentMessagesMutex; // Notify may be called from worker threads
+   VPX::UserMessageText::RecentMessages m_recentMessages { 15000 }; // Same message within 15s: shown once
    bool m_updateToastShown = false;
    bool m_updatePromptOpen = false;
    int m_updatePromptFocusIndex = 0;

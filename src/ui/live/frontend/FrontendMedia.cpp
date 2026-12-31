@@ -311,6 +311,27 @@ std::shared_ptr<Sampler> FrontendMedia::GetBlurred(const TableCatalog::Entry &en
    return GetBlurred(entry.GetMedia(type));
 }
 
+bool FrontendMedia::HasFailed(const std::filesystem::path &path) const
+{
+   const auto it = m_items.find(path);
+   return it != m_items.end() && it->second.failed;
+}
+
+void FrontendMedia::ForgetFailed(const std::filesystem::path &path)
+{
+   // A failed still image holds no texture nor decode session: dropping it lets the next Get decode the file again
+   if (const auto it = m_items.find(path); it != m_items.end() && it->second.failed && it->second.video == nullptr && it->second.sampler == nullptr && it->second.bitmap == nullptr)
+      m_items.erase(it);
+   m_loggedFailures.erase(path);
+}
+
+void FrontendMedia::LogFailureOnce(const char *what, const std::filesystem::path &path)
+{
+   // Background art: a missing / unreadable image is logged once and the caller falls back quietly
+   if (m_loggedFailures.size() < 4096 && m_loggedFailures.insert(path).second)
+      PLOGW << "FrontendMedia: failed to " << what << " '" << path << "'";
+}
+
 bool FrontendMedia::IsVideoBacked(const std::filesystem::path &path) const
 {
    if (TableCatalog::IsVideoFile(path))
@@ -509,7 +530,7 @@ void FrontendMedia::Pump()
       {
          if (!completedJob.animated)
          {
-            PLOGW << "FrontendMedia: failed to decode '" << key << "'";
+            LogFailureOnce("decode", key);
             item.failed = true;
          }
          continue;

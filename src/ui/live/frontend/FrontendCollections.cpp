@@ -16,6 +16,7 @@
 #include "ui/live/IconsLucide.h"
 #include "ui/live/LiveUI.h"
 #include "utils/CollectionsArt.h"
+#include "utils/UserMessageText.h"
 #include "utils/CollectionsModel.h"
 #include "utils/CollectionsNav.h"
 #include "utils/TableBrowserService.h"
@@ -133,9 +134,12 @@ const char *KindIcon(Col::Kind kind)
    switch (kind)
    {
    case Col::Kind::Favorites: return ICON_LC_STAR;
+   case Col::Kind::RecentlyPlayed: return ICON_LC_TIMER;
+   case Col::Kind::MostPlayed: return ICON_LC_CROWN;
    case Col::Kind::NewDownloads: return ICON_LC_DOWNLOAD;
    case Col::Kind::Folder: return ICON_LC_FOLDER;
    case Col::Kind::AllTables: return ICON_LC_GAMEPAD_2;
+   case Col::Kind::Utility: return ICON_LC_SETTINGS;
    default: return ICON_LC_LAYERS;
    }
 }
@@ -285,6 +289,7 @@ struct CollectionsState
       vector<std::pair<string, Art::ArtKind>> externalFolders;
    };
    std::map<string, ArtEntry> artEntries;
+   std::set<string> artReresolved; // Tables whose vanished extraction was resolved again (once, no loop)
    std::shared_ptr<ArtJob> artJob;
    vector<string> artQueue; // Table keys waiting for a lookup (visible ones first)
    vector<std::pair<string, Art::ArtKind>> externalMediaFolders;
@@ -303,7 +308,12 @@ struct CollectionsState
    int firstRow = 0;
    Col::Layout layout;
 
-   void Notify(const string &message, int ms = 2500) { ui.m_liveUI.PushNotification(message, ms); }
+   // Short toasts: logged in full, shown with file names instead of raw paths
+   void Notify(const string &message, int ms = 2500)
+   {
+      LiveUI::LogNotificationIfError(message);
+      ui.m_liveUI.PushNotification(VPX::UserMessageText::ForDisplay(message), ms, 0, false);
+   }
 
    // Jobs ----------------------------------------------------------------------------------------------
    // work runs on a worker thread (it must only touch the data it captured) and returns the step that
@@ -722,6 +732,26 @@ struct CollectionsState
          const std::filesystem::path path = PathFromUTF8(e.art.candidates[i].path);
          if (!ui.m_media)
             break;
+         // A candidate that failed to load (an extraction deleted since it was resolved, an unreadable or
+         // corrupt file): resolve the table again once when the extracted file is gone (re-extracts the
+         // backglass), else fall back quietly to the next candidate, then to the generated tile. The loader
+         // only logs it: nothing is reported to the user.
+         if (ui.m_media->HasFailed(path))
+         {
+            const Art::Candidate& c = e.art.candidates[i];
+            std::error_code ec;
+            const bool extracted = c.source == Art::ArtSource::DirectB2S || c.source == Art::ArtSource::VpxScreenshot;
+            if (extracted && !std::filesystem::is_regular_file(path, ec) && artReresolved.insert(key).second)
+            {
+               PLOGI << "Collections: cached art '" << path << "' is gone, extracting it again";
+               ui.m_media->ForgetFailed(path);
+               artEntries.erase(it);
+               state = Art::ArtState::Loading;
+               return nullptr;
+            }
+            e.failedUpTo = i + 1;
+            continue;
+         }
          const unsigned int dw = static_cast<unsigned int>(std::max(64.f, w * 1.5f));
          const unsigned int dh = static_cast<unsigned int>(std::max(64.f, h * 1.5f));
          if (const auto img = ui.m_media->Get(path, dw, dh))
@@ -2050,10 +2080,22 @@ void FrontendUI::DrawCollectionsHome()
       const vector<int> pick = Art::MosaicTables(all, hasArt, 4);
       if (pick.empty())
       {
+         // Empty state: the collection's icon, with a short caption when the tile has room for it
          const float iconSize = std::min(box.h * 0.6f, fs * 4.f);
          const char *icon = KindIcon(coll.kind);
          const float iw = font->CalcTextSizeA(iconSize, FLT_MAX, 0.f, icon).x;
-         dl->AddText(font, iconSize, V(box.x + (box.w - iw) * 0.5f, box.y + (box.h - iconSize) * 0.5f), !coll.available ? kTextDim : kAccent, icon);
+         const float capSize = fs * 0.8f;
+         const char *const caption = all.empty() ? Col::EmptyCollectionText(coll.kind) : nullptr;
+         const bool withCaption = caption != nullptr && !compact && box.h >= iconSize + capSize * 2.f;
+         const float blockH = iconSize + (withCaption ? capSize * 1.4f : 0.f);
+         const float top = box.y + (box.h - blockH) * 0.5f;
+         dl->AddText(font, iconSize, V(box.x + (box.w - iw) * 0.5f, top), !coll.available ? kTextDim : kAccent, icon);
+         if (withCaption)
+         {
+            const string cap = Ellipsize(font, capSize, caption, box.w - fs);
+            const float cw = font->CalcTextSizeA(capSize, FLT_MAX, 0.f, cap.c_str()).x;
+            dl->AddText(font, capSize, V(box.x + (box.w - cw) * 0.5f, top + iconSize + capSize * 0.4f), kTextDim, cap.c_str());
+         }
          return;
       }
       vector<Art::Rect> cells = Art::MosaicCells({ box.x, box.y, box.w, box.h }, pick.size(), std::max(1.f, std::floor(fs * 0.12f)));

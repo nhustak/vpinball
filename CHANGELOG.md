@@ -4,6 +4,16 @@ Changes made in this fork (Visual Pinball X, Windows x64 BGFX builds). Upstream 
 
 The release workflow (`.github/workflows/fork-release.yml`) uses the section of the version being released as its release notes, so add a section here before cutting a release.
 
+## [v10.9.0-nh.36] - 2026-12-31
+- Updated to upstream vpinball 36d0ac1.
+
+### Fixed
+- **"The file ... could not be opened" toasts on the Collections home.** Table folders that hold only a backglass (incomplete downloads such as `Big Trouble in Little China (Original 2022)`, `Black Knight (Williams 1980)` and `Goldeneye (Sega 1996)`) have no table file to fingerprint, so their extracted backglass images were all cached under the same id (`file_unknown_b2s_...`). Extracting one deleted the others, and the home screen then tried to open the deleted images and reported each one as an error with its full path. Such tables now get their own id from their folder path, extractions never delete files under the old shared id, and the leftover `file_unknown_*` images are cleaned out once. A cached image that disappears is extracted again once, and an image that still fails falls back to the next artwork or the generated tile.
+- **Missing or broken artwork never pops an error.** Loading an image for the frontend no longer shows a message: a file that cannot be opened is written to vpinball.log once and the next art is used. Art whose decode failed is no longer retried forever as "loading".
+- **Readable toasts.** Messages shown in the frontend and the player wrap to a readable width, use a font sized for the display (1080p, 4K and portrait cabinet screens), stay inside the screen, show file names instead of full paths and show a repeated message only once. Background errors about files in the art and image caches go to vpinball.log only. The full text of every message is still in the log.
+- **Empty collections show a proper tile.** The frontend font now includes the icons, so Recently Played, Most Played, Utility and other empty collections show their own icon with a short caption ("Nothing played yet") instead of a "?".
+- Unit tests: path detection and hiding, log-only cache errors, de-duplication, wrapping (long paths, UTF-8, line limits), font size and on-screen placement on 1080p / 4K / portrait displays, separate ids and surviving extractions for backglass-only folders, the cleanup of the old shared files, concurrent extraction of the same image, and the empty collection captions and icons.
+
 ## [v10.9.0-nh.35] - 2026-12-31
 
 ### Fixed

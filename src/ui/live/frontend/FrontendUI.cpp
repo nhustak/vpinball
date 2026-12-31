@@ -298,17 +298,18 @@ struct CatalogScanAborted
 
 vector<std::filesystem::path> GetTableFolderRoots()
 {
-   vector<std::filesystem::path> roots;
 #ifdef __EMSCRIPTEN__
-   const string folders = "/tables"s;
+   return { "/tables"s };
 #else
-   const string &folders = g_settingsService.GetAppSettings().GetFrontend_TableFolders();
-#endif
-   const VPX::TableFoldersList list = VPX::TableFoldersList::Parse(folders);
+   // The fork's table folder list (trimmed, duplicates dropped), each entry decoded and resolved against the
+   // application folder like upstream's setting paths (relative folders for portable installs)
+   vector<std::filesystem::path> roots;
+   const VPX::TableFoldersList list = VPX::TableFoldersList::Parse(g_settingsService.GetAppSettings().GetFrontend_TableFolders());
    roots.reserve(list.Size());
    for (const string &folder : list.GetFolders())
-      roots.emplace_back(PathFromUTF8OrString(folder));
+      roots.emplace_back(g_app->m_fileLocator.GetSettingPath(folder));
    return roots;
+#endif
 }
 
 void FrontendUI::ClearResumeTablePath() { m_resumeTablePath.reset(); }
@@ -2535,20 +2536,7 @@ void FrontendUI::UpdateTheme()
       return;
    m_themeKey = key;
 
-   // Theme roots: the bundled application assets first, then the user configured folders
-   m_themeRoots = { g_app->m_fileLocator.GetAppPath(FileLocator::AppSubFolder::Assets) / "frontend"s };
-   const string &folders = app.GetFrontend_ThemeFolders();
-   size_t start = 0;
-   while (start <= folders.size())
-   {
-      const size_t end = folders.find(';', start);
-      const string folder = folders.substr(start, end == string::npos ? string::npos : end - start);
-      if (!folder.empty())
-         m_themeRoots.emplace_back(folder);
-      if (end == string::npos)
-         break;
-      start = end + 1;
-   }
+   m_themeRoots = FrontendTheme::GetRoots(app.GetFrontend_ThemeFolders());
    m_themes = FrontendTheme::Discover(m_themeRoots);
 
    const FrontendTheme::Entry *const theme = FrontendTheme::Select(m_themes, app.GetFrontend_Theme());
