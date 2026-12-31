@@ -1,7 +1,12 @@
 // license:GPLv3+
 
-// Table Browser "Get it" feedback: what a press of Get it / Get it + extras did, said in one solid notice, and why a
-// greyed button can't be pressed. Pure logic (no UI), unit tested.
+// Table Browser / Collections "Get it": the download pages it opens and the one notice that says what happened, why a
+// greyed button can't be pressed, and the pressed flash. Pure logic (no UI), unit tested.
+//
+// Get it does one thing: open the download pages of the tracked table version. The first press opens the pages of
+// the missing pieces and stores them with the tracking; every later press (Table Browser or Collections Table
+// Information) reopens exactly those stored pages. They only change when the user changes the tracking (another
+// version, Stop tracking then Get it again, Get it + extras adding the optional packs). No fallback page is opened.
 
 #pragma once
 
@@ -18,49 +23,31 @@
 namespace VPX::GetItFeedback
 {
 
-// What one press did
-struct Outcome
-{
-   std::string gameName;
-   bool extras = false;                 // Get it + extras
-   bool alreadyTracked = false;         // The table was tracked before the press
-   std::vector<std::string> opened;     // Labels of the pieces whose download page was opened
-   bool openFailed = false;             // The browser could not be started
-   bool autoImport = true;              // Downloads are imported automatically
-   bool complete = false;               // Everything required is installed
-   std::string missingSummary;          // "Missing: Table"
-   std::vector<std::string> noLink;     // Missing pieces VPS has no download link for ("Table (Bord, Rothbauerw v1.2a)")
-   bool openedVpsPage = false;          // No link for a required piece: the game's VPS page was opened instead
-   std::string alternative;             // A version of the table that has a link ("v2.3 by UnclePaulie, Bord, Rothbauerw")
-   bool optionalWithoutLinkOnly = false; // Get it + extras: optional pieces are missing but none has a link
-};
-
 struct Message
 {
    std::string text;
    int tone = 1; // 1 done, 2 problem / nothing done
 };
 
-// One sentence that says what happened, or why nothing was opened
-Message Describe(const Outcome& outcome);
-
-// Missing pieces without a download link ("Table (Bord, Rothbauerw v1.2a)"), required ones only unless includeOptional
-std::vector<std::string> MissingWithoutLink(const TableKit::Checklist& list, bool includeOptional);
-
-// True when a required piece is missing and has no download link (Get it can't open it)
-bool RequiredMissingWithoutLink(const TableKit::Checklist& list);
-
-// The best ranked other table version that has a working download link, if the current one has none
-std::optional<size_t> DownloadableAlternative(const Vps::Game& game, size_t current, bool vpxOnly);
-
-// "v2.3 by UnclePaulie, Bord, Rothbauerw"
+// "v1.2a by Bord, Rothbauerw"
 std::string VersionLabel(const Vps::FileEntry& file);
 
-// Why Get it + extras is greyed (empty when it can be pressed)
-std::string ExtrasDisabledReason(const TableKit::Checklist& list);
+// The pages one press opens
+struct Pages
+{
+   std::vector<std::string> urls;   // In order, no duplicates
+   std::vector<std::string> labels; // Same order: the checklist item of each page ("ROM comet_l5"), else the link
+   bool reopened = false;           // The pages stored with the tracking of this version (a repeat press)
+};
 
-// The table version Get it works on: the tracked one, else the best ranked one (RankTableFiles: a version with a
-// download link first). TableKit::kNone when the game lists no table.
+// stored: the pages stored with the tracking of this table version (nullptr when it is not tracked, or tracked on
+// another version). A tracking whose pages were lost (stored but empty) gets the pages of every required piece that
+// has a link, as its first press opened them. Untracked: the pages of the missing pieces (toOpen).
+// includeOptional (Get it + extras): the missing optional packs that have a link are added.
+Pages PlanPages(const std::vector<std::string>* stored, const TableKit::Checklist& list, const std::vector<size_t>& toOpen, bool includeOptional);
+
+// The table version Get it works on: the tracked one, else the best ranked one (RankTableFiles).
+// TableKit::kNone when the game lists no table.
 size_t ChooseTableFile(const Vps::Game& game, const std::string& trackedTableFileId, bool vpxOnly);
 
 // The Get it buttons a table's details show (Collections Table Information, Table Browser)
@@ -73,17 +60,25 @@ struct Buttons
 };
 Buttons ButtonsFor(bool tracked, const TableKit::Checklist& preview);
 
+// Why Get it + extras is greyed (empty when it can be pressed)
+std::string ExtrasDisabledReason(const TableKit::Checklist& list);
+
 // One Get it / Get it + extras press, shared by the Table Browser and the Collections Table Information screen.
-// kit: the tracking just started (StartKit). open: opens a link in the web browser, returns false when it failed.
+// kit: the tracking just started / refreshed (StartKit). open: opens a link in the web browser (false: failed).
 struct KitResult
 {
    TableKit::Checklist list;
-   std::vector<size_t> toOpen; // Items whose download page is to be opened
+   std::vector<size_t> toOpen; // Missing pieces with a link (first press)
    bool complete = false;
 };
 using UrlOpener = std::function<bool(const std::string& url)>;
-Message Execute(const Vps::Game& game, size_t tableIndex, bool includeOptional, bool vpxOnly, bool alreadyTracked, bool autoImport, const KitResult& kit,
-   const UrlOpener& open);
+struct PressResult
+{
+   Message message;
+   Pages pages; // What was opened (to store with the tracking)
+};
+PressResult Execute(const Vps::Game& game, size_t tableIndex, bool includeOptional, const std::vector<std::string>* stored, bool autoImport,
+   const KitResult& kit, const UrlOpener& open);
 
 // Pressed flash: a button pressed at pressedMs is drawn highlighted until pressedMs + kFlashMs
 inline constexpr int64_t kFlashMs = 300;

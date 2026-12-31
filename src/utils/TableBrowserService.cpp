@@ -1540,6 +1540,17 @@ TableBrowserService::KitStart TableBrowserService::StartKit(const Vps::Game& gam
       m_status.revision++;
       const auto pick = std::find_if(m_picks.begin(), m_picks.end(), [&](const TableImport::Pick& p) { return p.gameId == game.id; });
       DownloadTracking::Entry entry = EntryFromKit(start.kit, pick != m_picks.end() ? &*pick : nullptr, start.toOpen);
+      // Get it again on the same version: the pages it opened, the pieces it expected and its start are kept (only
+      // the user changes them: another version, Stop tracking)
+      for (const auto& previous : m_tracking.entries)
+         if (previous.gameId == entry.gameId && previous.tableFileId == entry.tableFileId)
+         {
+            entry.sourceUrls = previous.sourceUrls;
+            if (!previous.expectedFiles.empty())
+               entry.expectedFiles = previous.expectedFiles;
+            if (previous.startedAtMs != 0)
+               entry.startedAtMs = previous.startedAtMs;
+         }
       if (!start.kit.complete)
          DownloadTracking::Upsert(m_tracking, entry);
       else
@@ -1566,21 +1577,45 @@ bool TableBrowserService::OpenInBrowser(const std::string& url)
 
 GetItFeedback::Message TableBrowserService::GetIt(const Vps::Game& game, size_t tableIndex, bool includeOptional, bool vpxOnly)
 {
+   (void)vpxOnly;
    PLOGI << "TableBrowser: " << (includeOptional ? "Get it + extras" : "Get it") << " pressed for " << game.name;
    if (tableIndex >= game.tableFiles.size())
       return { "Get it - " + game.name + ": VPS lists no table version to get", 2 };
-   const bool tracked = GetKit(game.id).has_value();
-   const KitStart start = StartKit(game, tableIndex, includeOptional);
+   // The pages stored with the tracking of this version: a repeat press reopens exactly those
+   std::optional<std::vector<std::string>> stored;
+   {
+      std::lock_guard lock(m_mutex);
+      for (const auto& e : m_tracking.entries)
+         if (e.gameId == game.id && e.tableFileId == game.tableFiles[tableIndex].id)
+            stored = e.sourceUrls;
+   }
+   const KitStart start = StartKit(game, tableIndex, includeOptional); // Keeps the stored pages of the same version
    GetItFeedback::KitResult kit;
    kit.list = start.kit.list;
    kit.toOpen = start.toOpen;
    kit.complete = start.kit.complete;
-   GetItFeedback::Message m = GetItFeedback::Execute(game, tableIndex, includeOptional, vpxOnly, tracked, GetConfig().enabled, kit, &TableBrowserService::OpenInBrowser);
-   if (m.tone == 2)
-      PLOGW << "TableBrowser: " << m.text;
+   const GetItFeedback::PressResult r = GetItFeedback::Execute(game, tableIndex, includeOptional, stored ? &*stored : nullptr, GetConfig().enabled, kit, &TableBrowserService::OpenInBrowser);
+   if (!r.pages.urls.empty() && (!stored || *stored != r.pages.urls))
+   {
+      // First press (or pages added by Get it + extras / a tracking that had lost them): stored for the next presses
+      bool changed = false;
+      {
+         std::lock_guard lock(m_mutex);
+         for (auto& e : m_tracking.entries)
+            if (e.gameId == game.id && e.tableFileId == game.tableFiles[tableIndex].id && e.sourceUrls != r.pages.urls)
+            {
+               e.sourceUrls = r.pages.urls;
+               changed = true;
+            }
+      }
+      if (changed)
+         SaveTracking();
+   }
+   if (r.message.tone == 2)
+      PLOGW << "TableBrowser: " << r.message.text;
    else
-      PLOGI << "TableBrowser: " << m.text;
-   return m;
+      PLOGI << "TableBrowser: " << r.message.text;
+   return r.message;
 }
 
 std::optional<Vps::Game> TableBrowserService::FindGame(const std::string& gameId) const
