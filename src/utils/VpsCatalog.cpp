@@ -379,12 +379,13 @@ std::vector<size_t> RankTableFiles(const Game& game, bool vpxOnly)
       {
          const FileEntry& fa = game.tableFiles[a];
          const FileEntry& fb = game.tableFiles[b];
+         // A version that can be downloaded first: Get it can't open one VPS lists no (working) link for
+         if (fa.HasUsableUrl() != fb.HasUsableUrl())
+            return fa.HasUsableUrl();
          if (tiers[a] != tiers[b])
             return tiers[a] < tiers[b];
          if (fa.IsMod() != fb.IsMod())
             return !fa.IsMod();
-         if (fa.HasUsableUrl() != fb.HasUsableUrl())
-            return fa.HasUsableUrl();
          if (fa.LastChange() != fb.LastChange())
             return fa.LastChange() > fb.LastChange();
          return fa.id < fb.id;

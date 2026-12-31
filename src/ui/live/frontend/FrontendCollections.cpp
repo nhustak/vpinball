@@ -1659,6 +1659,7 @@ struct CollectionsState
       case Health::Action::OpenFolder:
       case Health::Action::OpenRomsFolder:
          Health::OpenFolderInShell(f.folder);
+         Notify(FN::Kind::ActionDone, "Opened in Explorer: " + PathToUTF8(f.folder), 3000);
          break;
       case Health::Action::Recheck:
          Health::RecheckTable(tablePaths[auditTable]);

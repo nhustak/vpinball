@@ -4,6 +4,16 @@ Changes made in this fork (Visual Pinball X, Windows x64 BGFX builds). Upstream 
 
 The release workflow (`.github/workflows/fork-release.yml`) uses the section of the version being released as its release notes, so add a section here before cutting a release.
 
+## [v10.9.0-nh.45] - 2026-12-31
+
+### Fixed
+- **Get it in the Table Browser always says what it did.** For Comet (Williams 1985), the tracked table version is v1.2a by Bord / Rothbauerw, and VPS lists no download link for it. So Get it had nothing to open, and the only sign was a line in the status area at the bottom that repeated "Missing: Table". Pressing G or clicking looked like nothing happened. Now:
+  - When a missing required piece has no download link, Get it opens the game's VPS page, which lists every version, and says so. It also names a version that has a link ("v2.3 by UnclePaulie, Bord, Rothbauerw has one: pick it under Versions, then Get it").
+  - The table version picked by default is now one with a working download link. Before, a top builder's version without a link came first, so Get it couldn't open it.
+  - Every Get it press says what happened: which download pages were opened, "already tracking it, page reopened", that the table is complete, or that the browser didn't start.
+- **Obvious feedback for every press in the Table Browser.** A pressed button (click, keyboard shortcut or cabinet button) flashes. The answer to the press is shown white on a solid green or red band at the top of the status area, and it's also written to vpinball.log. A click on a greyed button says why it's greyed. Get it + extras, for example, says "no optional pack is missing" or "the missing optional pieces have no download link on VPS", and its tooltip says the same. Stop tracking, Open on VPS, Open source page, Get 7-Zip, Dismiss and the Open shortcut on the selected game (VPS page) now all say what they did. Opening a link allows the browser to come to the front over VPX, and a browser that doesn't start is reported. Collections' Audit Table "Open folder" now confirms too.
+- Unit tests: the Comet case (versions ranked by working link first, a broken link counting as none, the suggested version and its label, missing pieces without a link), every Get it message (pages opened, reopened while tracked, auto-import off, no link with the VPS page opened, browser not started, complete, Get it + extras with nothing / only link-less optional pieces missing), why Get it + extras is greyed, and the length of the pressed flash.
+
 ## [v10.9.0-nh.44] - 2026-12-31
 
 ### Fixed
