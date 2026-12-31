@@ -11,6 +11,7 @@ The release workflow (`.github/workflows/fork-release.yml`) uses the section of 
 - The close is applied once the "Exiting VPX..." panel has been shown (2 frames and at least 120 ms, never more than 500 ms). A table install in progress still asks first. Extra presses while exiting change nothing.
 - vpinball.log now records each Exit / Esc on the Collections home (left the details panel, cleared the filter, went up a collection, or quitting) and the time from the exit request to the close.
 - Unit tests: the exit feedback timing (frame and time minimums, the hold limit, repeated presses, cancel, clock going backwards, the log line) and the single-press quit at the top level after the filter, collection and details panel steps, with the keyboard and the cabinet controls.
+
 ## [v10.9.0-nh.36] - 2026-12-31
 - Updated to upstream vpinball 36d0ac1.
 
