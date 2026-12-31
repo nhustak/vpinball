@@ -12,6 +12,7 @@
 #include "core/AppCommands.h"
 #include "core/VPApp.h"
 #include "utils/SingleInstanceGuard.h"
+#include "utils/McpBridge.h"
 
 #ifndef __STANDALONE__
 #include "ui/win/Win32DialogSink.h"
@@ -251,6 +252,12 @@ extern "C" int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, 
    #if defined(ENABLE_OPENGL) && !defined(__STANDALONE__)
    static NvThreadOptimization s_OriginalNVidiaThreadOptimization = NV_THREAD_OPTIMIZATION_NO_SUPPORT;
    #endif
+
+#if defined(_WIN32) && !defined(__STANDALONE__)
+   // stdio bridge for MCP clients (VPinballX -McpBridge): forwards stdin / stdout to the running VPX, no UI, no log
+   if (const int bridgeExit = VPX::Mcp::RunBridgeIfRequested(); bridgeExit >= 0)
+      return bridgeExit;
+#endif
 
    Logger::Init();
 

@@ -181,6 +181,7 @@ if(PLATFORM STREQUAL "windows")
       tests/core/test-winkeyhook.cpp
       tests/core/test-inputuigate.cpp
       tests/core/test-joystickelementnaming.cpp
+      tests/core/test-mcp.cpp
       PROPERTIES SKIP_PRECOMPILE_HEADERS ON
    )
 

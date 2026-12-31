@@ -328,6 +328,8 @@ set(VPX_SOURCES
    src/ui/live/DebuggerUI.cpp
    src/ui/live/DebuggerUI.h
    src/ui/live/LiveUI.cpp
+   src/ui/live/McpRuntime.cpp
+   src/ui/live/McpRuntime.h
    src/ui/live/LiveUI.h
    src/ui/live/EditorUI.cpp
    src/ui/live/EditorUI.h
@@ -538,6 +540,8 @@ set(VPX_SOURCES
    src/ui/live/ingameui/LoadingPage.cpp
    src/ui/live/ingameui/LoggingSettingsPage.h
    src/ui/live/ingameui/LoggingSettingsPage.cpp
+   src/ui/live/ingameui/RemoteControlSettingsPage.h
+   src/ui/live/ingameui/RemoteControlSettingsPage.cpp
    src/ui/live/ingameui/UpdateSettingsPage.h
    src/ui/live/ingameui/UpdateSettingsPage.cpp
    src/ui/live/ingameui/MiscSettingsPage.h
@@ -650,6 +654,16 @@ set(VPX_SOURCES
    src/utils/CollectionsNav.h
    src/utils/TableOrganizer.cpp
    src/utils/TableOrganizer.h
+   src/utils/McpProtocol.cpp
+   src/utils/McpProtocol.h
+   src/utils/McpHttp.cpp
+   src/utils/McpHttp.h
+   src/utils/McpMainThread.cpp
+   src/utils/McpMainThread.h
+   src/utils/McpTools.cpp
+   src/utils/McpTools.h
+   src/utils/McpBridge.cpp
+   src/utils/McpBridge.h
    src/utils/TableProvenance.cpp
    src/utils/TableProvenance.h
    src/utils/InputLayers.cpp
@@ -1171,6 +1185,11 @@ set(VPX_GL_SHADERS
 
 set_source_files_properties(
    src/utils/TableFoldersList.cpp
+   src/utils/McpProtocol.cpp
+   src/utils/McpHttp.cpp
+   src/utils/McpMainThread.cpp
+   src/utils/McpTools.cpp
+   src/utils/McpBridge.cpp
    src/utils/VpsCatalog.cpp
    src/utils/TableImport.cpp
    src/utils/TableImporter.cpp

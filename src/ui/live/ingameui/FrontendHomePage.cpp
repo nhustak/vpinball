@@ -59,6 +59,7 @@ void FrontendHomePage::BuildPage()
    AddItem(std::make_unique<InGameUIItem>("Legacy DOF & B2S Settings"s, ""s, "settings/misc"s));
 
    AddItem(std::make_unique<InGameUIItem>("Logging Settings"s, ""s, "settings/logging"s));
+   AddItem(std::make_unique<InGameUIItem>("Remote Control (MCP)"s, "Built-in MCP server: lets an AI assistant on this PC inspect and fix tables, downloads, logs and settings"s, "settings/remote_control"s));
 
    AddItem(std::make_unique<InGameUIItem>("Updates"s, "Check for and install nhustak/vpinball releases from GitHub"s, "settings/updates"s));
 

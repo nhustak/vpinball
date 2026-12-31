@@ -962,6 +962,7 @@
     <ClCompile Include="$(SolutionDir)/../../src/ui/live/BallControl.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/ui/live/DebuggerUI.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/ui/live/LiveUI.cpp" />
+    <ClCompile Include="$(SolutionDir)/../../src/ui/live/McpRuntime.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/ui/live/NotificationOverlay.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/ui/live/PerfUI.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/ui/live/PlotData.cpp" />
@@ -1062,6 +1063,7 @@
     <ClCompile Include="$(SolutionDir)/../../src/ui/live/ingameui/InputSettingsPage.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/ui/live/ingameui/LoadingPage.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/ui/live/ingameui/LoggingSettingsPage.cpp" />
+    <ClCompile Include="$(SolutionDir)/../../src/ui/live/ingameui/RemoteControlSettingsPage.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/ui/live/ingameui/UpdateSettingsPage.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/ui/live/ingameui/MiscSettingsPage.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/ui/live/ingameui/NudgeSensorSettingsPage.cpp" />
@@ -1256,6 +1258,21 @@
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="$(SolutionDir)/../../src/utils/CollectionsNav.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../src/utils/McpProtocol.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../src/utils/McpHttp.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../src/utils/McpMainThread.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../src/utils/McpTools.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../src/utils/McpBridge.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="$(SolutionDir)/../../src/utils/TableOrganizer.cpp">
@@ -2437,6 +2454,7 @@
     <ClInclude Include="$(SolutionDir)/../../src/ui/live/ingameui/InputSettingsPage.h" />
     <ClInclude Include="$(SolutionDir)/../../src/ui/live/ingameui/LoadingPage.h" />
     <ClInclude Include="$(SolutionDir)/../../src/ui/live/ingameui/LoggingSettingsPage.h" />
+    <ClInclude Include="$(SolutionDir)/../../src/ui/live/ingameui/RemoteControlSettingsPage.h" />
     <ClInclude Include="$(SolutionDir)/../../src/ui/live/ingameui/UpdateSettingsPage.h" />
     <ClInclude Include="$(SolutionDir)/../../src/ui/live/ingameui/MiscSettingsPage.h" />
     <ClInclude Include="$(SolutionDir)/../../src/ui/live/ingameui/NudgeSensorSettingsPage.h" />
@@ -2605,6 +2623,12 @@
     <ClInclude Include="$(SolutionDir)/../../src/utils/CollectionsModel.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/CollectionsNav.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/TableOrganizer.h" />
+    <ClInclude Include="$(SolutionDir)/../../src/utils/McpProtocol.h" />
+    <ClInclude Include="$(SolutionDir)/../../src/utils/McpHttp.h" />
+    <ClInclude Include="$(SolutionDir)/../../src/utils/McpMainThread.h" />
+    <ClInclude Include="$(SolutionDir)/../../src/utils/McpTools.h" />
+    <ClInclude Include="$(SolutionDir)/../../src/utils/McpBridge.h" />
+    <ClInclude Include="$(SolutionDir)/../../src/ui/live/McpRuntime.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/TableProvenance.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/InputLayers.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/OutputPlacement.h" />

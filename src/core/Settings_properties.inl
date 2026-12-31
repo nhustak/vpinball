@@ -24,6 +24,12 @@ PropString(TableBrowser, PupVideosFolder, "PUP Packs Folder"s, "PUPVideos folder
 PropBool(TableBrowser, ShowScreenshots, "Show Screenshots"s, "Download and show the VPS screenshots of the selected game in the table browser"s, true);
 PropString(TableBrowser, SevenZipPath, "7-Zip Path"s, "7-Zip executable (7z.exe) or its folder, used to unpack the .rar downloads the built-in reader can't (solid RAR4, multi-volume). Empty finds an installed 7-Zip (registry, Program Files, PATH)"s, ""s);
 PropString(TableBrowser, CachePath, "Catalog Cache Folder"s, "Folder holding the cached VPS catalog (vpsdb.json). Empty uses a 'vps' folder in the VPX preferences folder"s, ""s);
+
+// Remote Control (MCP): built-in Model Context Protocol server (docs/mcp.md)
+PropBool(Mcp, Enabled, "Enabled"s, "Run the built-in MCP server so an AI assistant on this PC can inspect and fix tables, downloads, logs and settings (localhost only unless Allow LAN is on)"s, true);
+PropInt(Mcp, Port, "Port"s, "TCP port of the MCP server (endpoint http://127.0.0.1:<port>/mcp)"s, 1024, 65535, 47800);
+PropBool(Mcp, AllowLan, "Allow LAN"s, "Also accept MCP clients from other computers of the network. They must send the bearer token shown on this page (generated automatically)"s, false);
+PropString(Mcp, Token, "LAN Token"s, "Bearer token required from LAN MCP clients (generated when Allow LAN is turned on)"s, ""s);
 // Profile settings
 PropString(Global, ProfileName, "Profile Name"s, "Profile name spliced into the table ini filename as '<table><profile>.ini' to select a profile specific override. Empty disables profiles"s, ""s);
 
