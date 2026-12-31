@@ -164,15 +164,22 @@ std::filesystem::path VpsImageCachePath(const std::filesystem::path& cacheFolder
 std::string FileFingerprint(const std::filesystem::path& file);
 
 // Stable id of a table's art: "vps:<game id>" when the provenance record or the VPS match knows the game,
-// else "file:<fingerprint>". Survives moving and renaming the table.
-std::string StableTableId(std::string_view provenanceGameId, std::string_view vpsMatchGameId, std::string_view fingerprint);
+// else "file:<fingerprint>". Survives moving and renaming the table. When the table file cannot be read
+// (no fingerprint: a backglass only folder, an offline share, a locked file), "path:<hash of the table path>"
+// so two such tables never share an id (they used to share "file:unknown" and delete each other's
+// extracted backglass). "file:unknown" only remains when even the path is unknown.
+std::string StableTableId(std::string_view provenanceGameId, std::string_view vpsMatchGameId, std::string_view fingerprint, std::string_view tablePath = {});
 
 // Cache file of an extracted image: <cache>/art/<stable id with ':' -> '_'>_<source tag>_<source stamp>.<ext>
 std::filesystem::path ExtractCachePath(const std::filesystem::path& cacheFolder, std::string_view stableId, ArtSource source, std::string_view sourceStamp, std::string_view extension);
 // Stamp of a source file: size and write time, so a changed backglass is extracted again
 std::string FileStamp(const std::filesystem::path& file);
-// Deletes older extractions of the same table and source (other stamps)
+// Deletes older extractions of the same table and source (other stamps). Never deletes for the shared
+// "file:unknown" id (other tables may own those files) nor temporary files being written.
 void DropStaleExtractions(const std::filesystem::path& keep);
+// Deletes the extractions cached under the shared "file:unknown" id by older versions (<cache>/art/file_unknown_*):
+// they belonged to several tables at once. Returns the number of files removed.
+size_t PurgeSharedUnknownExtractions(const std::filesystem::path& cacheFolder);
 
 // Writes bytes atomically (temp file then rename)
 bool WriteFileAtomic(const std::filesystem::path& path, const std::vector<uint8_t>& bytes);

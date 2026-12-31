@@ -5,6 +5,7 @@
 #include <condition_variable>
 #include <deque>
 #include <mutex>
+#include <set>
 #include <thread>
 
 #include "core/TableCatalog.h"
@@ -55,6 +56,12 @@ public:
    // immediately; animated images are classified by the decode worker, off the render thread.
    bool IsVideoBacked(const std::filesystem::path &path) const;
 
+   // Whether this image / video could not be decoded (missing, unreadable or corrupt file): callers fall back
+   // to other art instead of waiting for it
+   bool HasFailed(const std::filesystem::path &path) const;
+   // Forgets a failed still image, so the next request decodes the file again (after it was re-created)
+   void ForgetFailed(const std::filesystem::path &path);
+
    // The time at which the sampler of an image became ready (for fade ins), 0 if not ready yet
    uint32_t GetReadyTime(const std::filesystem::path &key) const;
 
@@ -68,6 +75,9 @@ public:
 
 private:
    struct VideoSession; // Decoding worker of a video file, defined in the .cpp
+   // Files whose decode failure was already logged: logged once, not on every retry / size request
+   std::set<std::filesystem::path> m_loggedFailures;
+   void LogFailureOnce(const char *what, const std::filesystem::path &path);
 
    struct Item
    {

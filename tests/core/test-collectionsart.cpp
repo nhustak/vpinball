@@ -13,6 +13,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace VPX::CollectionsArt;
@@ -437,4 +438,101 @@ TEST_CASE("Collections art: resolving a table walks the sources in order")
    const TableArt art3 = ResolveTableArt(req3, ArtPreference::Auto);
    CHECK(art3.candidates.empty());
    CHECK(art3.stableId.starts_with("file:"));
+}
+
+TEST_CASE("Collections art: tables without a readable file never share or delete each other's backglass")
+{
+   // Three backglass only folders (no table file to fingerprint), like incomplete downloads on a NAS: they
+   // used to all get the id "file:unknown", so each extraction deleted the others' and the home screen
+   // then tried to open the deleted images.
+   const fs::path dir = TempDir("unknown-ids");
+   const std::string png = kPngB64;
+   std::vector<fs::path> folders;
+   for (const char* name : { "Big Trouble in Little China (Original 2022)", "Black Knight (Williams 1980)", "Goldeneye (Sega 1996)" })
+   {
+      const fs::path folder = dir / "Tables" / name;
+      WriteText(folder / (std::string(name) + " full dmd.directb2s"), "<DirectB2SData><Images><BackglassImage Value=\"" + png + "\" /></Images></DirectB2SData>");
+      folders.push_back(folder);
+   }
+   std::vector<TableArt> arts;
+   std::vector<std::string> ids;
+   for (const fs::path& folder : folders)
+   {
+      TableArtRequest req;
+      req.tablePath = folder.string();
+      req.isPack = true; // The folder itself stands for the table
+      req.vpsCacheFolder = dir / "vps";
+      arts.push_back(ResolveTableArt(req, ArtPreference::Auto));
+      ids.push_back(arts.back().stableId);
+   }
+   for (size_t i = 0; i < arts.size(); i++)
+   {
+      CHECK(ids[i].starts_with("path:"));
+      for (size_t j = i + 1; j < ids.size(); j++)
+         CHECK(ids[i] != ids[j]);
+      REQUIRE(arts[i].candidates.size() == 1);
+      CHECK(arts[i].candidates[0].source == ArtSource::DirectB2S);
+      // Every extraction is still on disk once all of them were resolved
+      CHECK(fs::exists(arts[i].candidates[0].path));
+   }
+   // Same folder, different spelling: same id
+   CHECK(StableTableId("", "", "", "C:\\Tables\\X\\") == StableTableId("", "", "", "c:/tables/x"));
+   CHECK(StableTableId("", "", "", "C:\\Tables\\X") != StableTableId("", "", "", "C:\\Tables\\Y"));
+   // A readable fingerprint or a VPS id still wins over the path
+   CHECK(StableTableId("", "", "abc", "C:\\Tables\\X") == "file:abc");
+   CHECK(StableTableId("g", "", "", "C:\\Tables\\X") == "vps:g");
+   CHECK(StableTableId("", "", "") == "file:unknown");
+   // A table file that is missing / unreadable also gets a path id
+   TableArtRequest missing;
+   missing.tablePath = (dir / "Tables" / "Gone" / "Gone.vpx").string();
+   missing.vpsCacheFolder = dir / "vps";
+   CHECK(ResolveTableArt(missing, ArtPreference::Auto).stableId.starts_with("path:"));
+}
+
+TEST_CASE("Collections art: shared unknown extractions are left alone, then purged")
+{
+   const fs::path dir = TempDir("unknown-purge");
+   const fs::path a = ExtractCachePath(dir, "file:unknown", ArtSource::DirectB2S, "42069559-26da5065", ".png");
+   const fs::path b = ExtractCachePath(dir, "file:unknown", ArtSource::DirectB2S, "38916468-93165f41", ".png");
+   const fs::path mine = ExtractCachePath(dir, "vps:abc", ArtSource::DirectB2S, "1-1", ".png");
+   CHECK(a.filename() == "file_unknown_b2s_42069559-26da5065.png");
+   REQUIRE(WriteFileAtomic(a, PngBytes()));
+   REQUIRE(WriteFileAtomic(b, PngBytes()));
+   REQUIRE(WriteFileAtomic(mine, PngBytes()));
+   // The shared id never drops the other files
+   DropStaleExtractions(a);
+   CHECK(fs::exists(b));
+   // A file being written by another worker is not dropped either
+   const fs::path tmp = fs::path(ExtractCachePath(dir, "vps:abc", ArtSource::DirectB2S, "2-2", ".png").string() + ".7.tmp");
+   WriteBytes(tmp, PngBytes());
+   DropStaleExtractions(mine);
+   CHECK(fs::exists(tmp));
+   CHECK(PurgeSharedUnknownExtractions(dir) == 2);
+   CHECK_FALSE(fs::exists(a));
+   CHECK_FALSE(fs::exists(b));
+   CHECK(fs::exists(mine));
+   CHECK(PurgeSharedUnknownExtractions(dir) == 0);
+   CHECK(PurgeSharedUnknownExtractions(dir / "missing") == 0);
+}
+
+TEST_CASE("Collections art: concurrent extractions of the same image both succeed")
+{
+   const fs::path dir = TempDir("atomic");
+   const fs::path target = dir / "art" / "vps_abc_b2s_1-1.png";
+   bool ok1 = false, ok2 = false;
+   std::thread t1([&] { for (int i = 0; i < 20; i++) ok1 = WriteFileAtomic(target, PngBytes()) || ok1; });
+   std::thread t2([&] { for (int i = 0; i < 20; i++) ok2 = WriteFileAtomic(target, PngBytes()) || ok2; });
+   t1.join();
+   t2.join();
+   CHECK(ok1);
+   CHECK(ok2);
+   CHECK(fs::file_size(target) == PngBytes().size());
+   // No temporary file is left behind
+   size_t files = 0;
+   for (const auto& e : fs::directory_iterator(target.parent_path()))
+   {
+      files++;
+      CHECK(e.path().extension() != ".tmp");
+   }
+   CHECK(files == 1);
 }
