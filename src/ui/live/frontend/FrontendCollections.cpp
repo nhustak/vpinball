@@ -1618,7 +1618,7 @@ struct CollectionsState
          if (it != auditActions.end())
             auditIndex = static_cast<int>(it - auditActions.begin());
          else
-            Notify("No issues to ignore for this table", 2500);
+            Notify(FN::Kind::ActionUnavailable, "No issues to ignore for this table", 2500);
       }
       modal = Modal::Audit;
       tracker.Block();
@@ -1667,7 +1667,7 @@ struct CollectionsState
       case Health::Action::UnignoreAll:
       case Health::Action::ToggleShowIgnored:
          if (const string message = Health::RunIgnoreAction(tablePaths[auditTable], f); !message.empty())
-            Notify(message, 2500);
+            Notify(FN::Kind::ActionDone, message, 2500);
          dirty = true; // Badges and the tables needing attention
          BuildAuditActions();
          break;
