@@ -4,6 +4,11 @@ Changes made in this fork (Visual Pinball X, Windows x64 BGFX builds). Upstream 
 
 The release workflow (`.github/workflows/fork-release.yml`) uses the section of the version being released as its release notes, so add a section here before cutting a release.
 
+## [Unreleased]
+
+### Changed
+- **Faster release builds.** The per-build version stamp (revision, SHA and release tag) is now read through a small `BuildVersion` source file instead of a header that nearly every file includes, and the build machine keeps unchanged third-party headers' timestamps, so a release only recompiles that file and relinks. The version shown in About, the log, crash.txt, the exe's file properties and the update check is unchanged.
+
 ## [v10.9.0-nh.36] - 2026-12-31
 - Updated to upstream vpinball 36d0ac1.
 

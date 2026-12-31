@@ -185,6 +185,10 @@ jobs:
         run: |
           # The guard retries and checks the downloads, including those of the dependencies' own build scripts
           ./platforms/download-guard/test.sh
+          # external.sh re-copies every third-party header and library into third-party/ on each run. Keep the
+          # source timestamps (cp -p) so unchanged headers do not look new to MSBuild and force a full rebuild.
+          cp() { command cp -p "$@"; }
+          export -f cp
           PATH="$PWD/platforms/download-guard:$PATH" BUILD_TYPE=Release ./platforms/windows-x64/external.sh
           echo "$EXT_HASH" > external/.ext-hash
 

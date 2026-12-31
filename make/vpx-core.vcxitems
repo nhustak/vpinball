@@ -1201,6 +1201,7 @@
     <ClCompile Include="$(SolutionDir)/../../src/utils/CrashHandler.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/core/AppCommands.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/core/CaptureSpec.cpp" />
+    <ClCompile Include="$(SolutionDir)/../../src/core/BuildVersion.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/core/def.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/utils/fileio.cpp" />
     <ClCompile Include="$(SolutionDir)/../../src/utils/ForkVersionDisplay.cpp">
@@ -2185,6 +2186,7 @@
     <ClInclude Include="$(SolutionDir)/../../src/core/Scriptable.h" />
     <ClInclude Include="$(SolutionDir)/../../src/core/stdafx.h" />
     <ClInclude Include="$(SolutionDir)/../../src/core/vpversion.h" />
+    <ClInclude Include="$(SolutionDir)/../../src/core/BuildVersion.h" />
     <ClInclude Include="$(SolutionDir)/../../src/core/player.h" />
     <ClInclude Include="$(SolutionDir)/../../src/core/PropertyDef.h" />
     <ClInclude Include="$(SolutionDir)/../../src/core/PropertyRegistry.h" />
