@@ -5,6 +5,7 @@ Changes made in this fork (Visual Pinball X, Windows x64 BGFX builds). Upstream 
 The release workflow (`.github/workflows/fork-release.yml`) uses the section of the version being released as its release notes, so add a section here before cutting a release.
 
 ## [v10.9.0-nh.36] - 2026-12-31
+- Updated to upstream vpinball 36d0ac1.
 
 ### Fixed
 - **"The file ... could not be opened" toasts on the Collections home.** Table folders that hold only a backglass (incomplete downloads such as `Big Trouble in Little China (Original 2022)`, `Black Knight (Williams 1980)` and `Goldeneye (Sega 1996)`) have no table file to fingerprint, so their extracted backglass images were all cached under the same id (`file_unknown_b2s_...`). Extracting one deleted the others, and the home screen then tried to open the deleted images and reported each one as an error with its full path. Such tables now get their own id from their folder path, extractions never delete files under the old shared id, and the leftover `file_unknown_*` images are cleaned out once. A cached image that disappears is extracted again once, and an image that still fails falls back to the next artwork or the generated tile.

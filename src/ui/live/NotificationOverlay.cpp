@@ -2,6 +2,8 @@
 
 #include "core/stdafx.h"
 
+#include "imgui/imgui.h"
+
 #include "NotificationOverlay.h"
 #include "utils/TableBrowserLayout.h"
 #include "utils/UserMessageText.h"
