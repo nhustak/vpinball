@@ -95,6 +95,9 @@
     <ClCompile Include="../../tests/core/test-tablebrowsernav.cpp">
       <Filter>core</Filter>
     </ClCompile>
+    <ClCompile Include="../../tests/core/test-collectionsart.cpp">
+      <Filter>core</Filter>
+    </ClCompile>
     <ClCompile Include="../../tests/core/test-collectionsmodel.cpp">
       <Filter>core</Filter>
     </ClCompile>
