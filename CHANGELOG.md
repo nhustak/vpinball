@@ -4,6 +4,11 @@ Changes made in this fork (Visual Pinball X, Windows x64 BGFX builds). Upstream 
 
 The release workflow (`.github/workflows/fork-release.yml`) uses the section of the version being released as its release notes, so add a section here before cutting a release.
 
+## [Unreleased]
+
+### Fixed
+- **Same-name tables kept apart by year.** A table folder whose name includes the year, such as `Big Trouble in Little China (Original 2022)` with only the backglass, was treated as installed for every VPS entry with that title. The 2026 Big Trouble in Little China then showed as broken even though it was never downloaded. The library match now requires a year, and a manufacturer when one is written, to agree with the VPS entry. A version such as `1.7` is not treated as a year.
+
 ## [v10.9.0-nh.32] - 2026-12-30
 
 ### Added

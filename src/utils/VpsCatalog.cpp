@@ -499,14 +499,95 @@ void LibraryIndex::Add(std::string_view tableNameOrStem, std::string_view tableP
    m_paths.emplace_back(tablePath);
 }
 
-bool LibraryIndex::Matches(const std::string& n, const std::string& g)
+bool IsYearWord(const std::string& w)
 {
+   if (w.size() != 4 || !IsDigits(w))
+      return false;
+   const int year = (w[0] - '0') * 1000 + (w[1] - '0') * 100 + (w[2] - '0') * 10 + (w[3] - '0');
+   return year >= 1930 && year <= 2035;
+}
+
+int YearValue(const std::string& w)
+{
+   return (w[0] - '0') * 1000 + (w[1] - '0') * 100 + (w[2] - '0') * 10 + (w[3] - '0');
+}
+
+bool ContainsWord(const std::vector<std::string>& words, const std::string& w)
+{
+   return std::find(words.begin(), words.end(), w) != words.end();
+}
+
+bool ContainsPhrase(const std::vector<std::string>& words, const std::vector<std::string>& phrase)
+{
+   if (phrase.empty() || phrase.size() > words.size())
+      return false;
+   for (size_t i = 0; i + phrase.size() <= words.size(); i++)
+   {
+      bool same = true;
+      for (size_t j = 0; j < phrase.size(); j++)
+         if (words[i + j] != phrase[j])
+            same = false;
+      if (same)
+         return true;
+   }
+   return false;
+}
+
+// Manufacturer names used in table folder names. Author names such as "balutito" are not listed,
+// so "Big Trouble In Little China (balutito 2022)" still matches the 2022 Original table.
+const std::vector<std::vector<std::string>>& KnownManufacturers()
+{
+   static const std::vector<std::vector<std::string>> names {
+      { "williams" }, { "bally" }, { "stern" }, { "gottlieb" }, { "sega" }, { "data", "east" }, { "original" },
+      { "jersey", "jack" }, { "spooky" }, { "chicago", "gaming" }, { "zaccaria" }, { "atari" }, { "midway" },
+      { "capcom" }, { "american", "pinball" }, { "barrels", "of", "fun" }, { "deeproot" }, { "homepin" }
+   };
+   return names;
+}
+
+// Same title, different release: a year or manufacturer written after the title must agree with the game.
+// "Big Trouble in Little China (Original 2022)" is the 2022 table, not the 2020 or 2026 one.
+bool SuffixAgrees(const std::string& localName, const std::string& gameName, const Game& game)
+{
+   if (localName.size() <= gameName.size())
+      return true;
+   const std::vector<std::string> rest = SplitWords(localName.substr(gameName.size() + 1));
+   const std::vector<std::string> titleWords = SplitWords(gameName);
+   std::vector<int> years;
+   for (const std::string& w : rest)
+   {
+      if (!IsYearWord(w) || ContainsWord(titleWords, w))
+         continue;
+      years.push_back(YearValue(w));
+   }
+   if (!years.empty() && game.year > 0 && std::find(years.begin(), years.end(), game.year) == years.end())
+      return false;
+
+   const std::vector<std::string> mfrWords = SplitWords(NormalizeTitle(game.manufacturer));
+   if (mfrWords.empty() || ContainsPhrase(rest, mfrWords))
+      return true;
+   for (const std::vector<std::string>& known : KnownManufacturers())
+   {
+      if (known == mfrWords || !ContainsPhrase(rest, known))
+         continue;
+      return false; // The suffix names a different manufacturer: another release of the same title
+   }
+   return true;
+}
+
+bool LibraryIndex::Matches(const std::string& n, const Game& game)
+{
+   const std::string g = NormalizeTitle(game.name);
+   if (g.empty())
+      return false;
    if (n == g)
       return true;
    if (n.size() <= g.size() || !n.starts_with(g) || n[g.size()] != ' ')
       return false;
    const std::vector<std::string> rest = SplitWords(n.substr(g.size() + 1));
-   return !(!rest.empty() && IsSequelMarker(rest[0]) && (rest.size() == 1 || !IsDigits(rest[1]))); // "jaws 2" is not "jaws"
+   if (!rest.empty() && IsSequelMarker(rest[0]) && (rest.size() == 1 || !IsDigits(rest[1]))) // "jaws 2" is not "jaws"
+      return false;
+   return SuffixAgrees(n, g, game);
 }
 
 bool LibraryIndex::Contains(const Game& game) const
@@ -516,7 +597,7 @@ bool LibraryIndex::Contains(const Game& game) const
       return false;
    if (m_exact.contains(g))
       return true;
-   return std::any_of(m_names.begin(), m_names.end(), [&](const std::string& n) { return Matches(n, g); });
+   return std::any_of(m_names.begin(), m_names.end(), [&](const std::string& n) { return Matches(n, game); });
 }
 
 std::string LibraryIndex::FindPath(const Game& game) const
@@ -528,7 +609,7 @@ std::string LibraryIndex::FindPath(const Game& game) const
       if (!m_paths[i].empty() && m_names[i] == g)
          return m_paths[i];
    for (size_t i = 0; i < m_names.size(); i++)
-      if (!m_paths[i].empty() && Matches(m_names[i], g))
+      if (!m_paths[i].empty() && Matches(m_names[i], game))
          return m_paths[i];
    return {};
 }
