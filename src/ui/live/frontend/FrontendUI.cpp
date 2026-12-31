@@ -613,12 +613,14 @@ void FrontendUI::LaunchSession(const Player::PlayMode playMode, const std::files
       if (const std::optional<VPX::TableHealth::Report> cached = VPX::TableHealth::CachedReport(entry->tablePath))
          report = *cached;
       else
+      {
          const VPX::TableHealth::Folders folders = VPX::TableHealth::FoldersFor(entry->tablePath);
          const VPX::TableHealth::RomHosting hosting = VPX::TableHealth::HostingFromCatalog();
          VPX::TableHealth::AuditOptions o;
          o.hosting = &hosting;
          o.tableTitle = PathToUTF8(entry->tablePath.stem());
          report = VPX::TableHealth::Audit(folders, o);
+      }
       const VPX::TableHealth::LaunchPrompt prompt = VPX::TableHealth::LaunchCheck(report, true);
       if (prompt.ask)
       {

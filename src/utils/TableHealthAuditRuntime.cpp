@@ -5,7 +5,6 @@
 
 #include "core/FileLocator.h"
 #include "core/VPApp.h"
-#include "core/Settings_properties.h"
 #include "utils/TableBrowserService.h"
 
 #ifdef _WIN32
