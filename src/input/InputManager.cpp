@@ -1358,7 +1358,7 @@ void InputManager::CreateInputActions()
                // The frontend gets its back requests first (to close its modals); when it does
                // not consume them the exit button quits the application like the chrome's QUIT tab
                if (!m_player->m_liveUI->m_frontendUI.OnNavigateBack())
-                  m_player->SetCloseState(Player::CS_CLOSE_APP);
+                  m_player->m_liveUI->RequestExit(Player::CS_CLOSE_APP, "Exit / Esc");
             }
             else if (isPressed && !m_player->m_liveUI->IsOpened())
             {

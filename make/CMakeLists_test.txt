@@ -36,6 +36,7 @@ set(VPX_TEST_SOURCES
    tests/core/test-usermessagetext.cpp
    tests/core/test-collectionsmodel.cpp
    tests/core/test-collectionsnav.cpp
+   tests/core/test-exitfeedback.cpp
    tests/core/test-tableorganizer.cpp
    tests/core/test-tableprovenance.cpp
    tests/core/test-tablehealthaudit.cpp
