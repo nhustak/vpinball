@@ -23,6 +23,11 @@
 #include "utils/TableProvenance.h"
 #include "utils/VpsCatalog.h"
 
+// The QOI implementation in Texture.cpp / H264F4VEncoder.cpp is compiled with QOI_API static,
+// so it is not exported. Compile a private copy here, as those files do.
+#define QOI_API static
+#define QOI_IMPLEMENTATION
+#define QOI_NO_STDIO
 #include "qoi/qoi.h"
 
 #include <algorithm>
