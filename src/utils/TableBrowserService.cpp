@@ -1062,7 +1062,7 @@ void TableBrowserService::LoadTrackingAndResume(const WatchConfig& config)
          f.modifiedMs = std::chrono::duration_cast<std::chrono::milliseconds>(sys.time_since_epoch()).count();
          files.push_back(std::move(f));
       }
-   const DownloadTracking::ResumePlan plan = DownloadTracking::PlanResume(state, files);
+   DownloadTracking::ResumePlan plan = DownloadTracking::PlanResume(state, files);
 
    // Older files (downloaded before the tracking started) that clearly belong to a tracked table, e.g. its ROM
    if (!state.entries.empty() && !config.downloadsFolder.empty())

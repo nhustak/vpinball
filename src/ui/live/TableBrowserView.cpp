@@ -1592,7 +1592,6 @@ void TableBrowserView::RenderStatusLines(const std::vector<StatusLine>& lines)
    }
 }
 
-}
 
 // Downloads dialog: Check Downloads / Import now, Assign to table ------------------------------------------
 
@@ -1923,3 +1922,4 @@ void TableBrowserView::RenderUnrecognized(float dpi)
    }
 }
 
+}
