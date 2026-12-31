@@ -96,6 +96,16 @@ struct Pick
 // game name (word aligned) or one of its ROM names. Most recent pick wins. nullopt when none matches.
 std::optional<size_t> MatchPick(std::string_view downloadFileName, const std::vector<Pick>& picks);
 
+struct PickMatch
+{
+   std::optional<size_t> pick;    // The matched pick (strong, unambiguous)
+   bool ambiguous = false;        // Several different games match equally well: left for the user
+   std::vector<size_t> candidates; // The tied picks when ambiguous
+};
+
+// MatchPick with the names inside the archive as a fallback, and ambiguity reported instead of guessed
+PickMatch MatchPickDetailed(std::string_view downloadFileName, const std::vector<std::string>& archiveEntries, const std::vector<Pick>& picks);
+
 // Most recent pick made at most maxAgeMs before nowMs (pack downloads rarely carry the game name)
 std::optional<size_t> MostRecentPick(const std::vector<Pick>& picks, int64_t nowMs, int64_t maxAgeMs);
 

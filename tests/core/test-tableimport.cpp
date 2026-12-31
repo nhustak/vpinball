@@ -225,7 +225,7 @@ TEST_CASE("TableImport: matching downloads with browser picks")
    CHECK(MatchPick("mm_109c.zip", picks) == std::optional<size_t>(0)); // ROM name
    CHECK(MatchPick("AFM_113B.zip", picks) == std::optional<size_t>(1));
    CHECK_FALSE(MatchPick("Twilight Zone.zip", picks).has_value());
-   CHECK_FALSE(MatchPick("MedievalMadness.zip", picks).has_value()); // Word aligned
+   CHECK(MatchPick("MedievalMadness.zip", picks) == std::optional<size_t>(0)); // Same name without separators
    CHECK_FALSE(MatchPick("anything.zip", {}).has_value());
    // Most recent pick wins when both match
    picks.push_back(MakePick("Medieval Madness", "Medieval Madness Remake", {}, 30));
