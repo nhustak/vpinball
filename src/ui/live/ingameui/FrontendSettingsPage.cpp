@@ -10,6 +10,7 @@
 #include "core/VPApp.h"
 #include "renderer/Window.h"
 #include "ui/live/LiveUI.h"
+#include "utils/TableHealthAuditRuntime.h"
 #include "utils/TableFoldersList.h"
 
 namespace VPX::InGameUI
@@ -95,6 +96,14 @@ void FrontendSettingsPage::BuildPage()
       Settings::m_propFrontend_AuditBeforeLaunch, //
       []() { return g_settingsService.GetActiveSettings().GetFrontend_AuditBeforeLaunch(); }, //
       [](bool v) { g_settingsService.GetActiveSettings().SetFrontend_AuditBeforeLaunch(v, false); }));
+   AddItem(std::make_unique<InGameUIItem>( //
+      Settings::m_propFrontend_AuditShowIgnored, //
+      []() { return g_settingsService.GetActiveSettings().GetFrontend_AuditShowIgnored(); }, //
+      [](bool v)
+      {
+         g_settingsService.GetActiveSettings().SetFrontend_AuditShowIgnored(v, false);
+         VPX::TableHealth::SharedCache().NotifyFilterChanged(); // Views showing an audit rebuild
+      }));
    AddItem(std::make_unique<InGameUIItem>( //
       Settings::m_propFrontend_KeepSelectionCentered, //
       []() { return g_settingsService.GetActiveSettings().GetFrontend_KeepSelectionCentered(); }, //

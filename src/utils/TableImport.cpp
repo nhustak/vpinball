@@ -305,6 +305,9 @@ PickMatch MatchPickDetailed(std::string_view downloadFileName, const std::vector
       t.romNames = p.romNames;
       t.installedTableFolder = p.installedTableFolder;
       t.pickedAtMs = p.pickedAtMs;
+      t.allowTitlePrefix = true; // Picks are tables the user is getting: "Big Trouble 1.7-DOF.vpx" is "Big Trouble in Little China"
+      t.hints = p.hints;
+      t.version = p.version;
       targets.push_back(std::move(t));
    }
    const VPX::DownloadMatch::Result r = VPX::DownloadMatch::Match(downloadFileName, archiveEntries, targets, false);

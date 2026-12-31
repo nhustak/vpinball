@@ -1264,6 +1264,12 @@
     <ClCompile Include="$(SolutionDir)/../../src/utils/CollectionsMouse.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../src/utils/TableMerge.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../src/utils/AuditIgnore.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="$(SolutionDir)/../../src/utils/FrontendNotices.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
@@ -2640,6 +2646,8 @@
     <ClInclude Include="$(SolutionDir)/../../src/utils/UserMessageText.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/CollectionsModel.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/CollectionsMouse.h" />
+    <ClInclude Include="$(SolutionDir)/../../src/utils/TableMerge.h" />
+    <ClInclude Include="$(SolutionDir)/../../src/utils/AuditIgnore.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/FrontendNotices.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/CollectionsNav.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/TableOrganizer.h" />

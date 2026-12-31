@@ -127,6 +127,81 @@ RomHosting HostingFromCatalog()
    return h;
 }
 
+namespace
+{
+std::mutex g_ignoreMutex;
+std::shared_ptr<const IgnoreList> g_ignores; // Loaded from the ini on first use
+
+std::shared_ptr<const IgnoreList> CurrentIgnores()
+{
+   std::lock_guard lock(g_ignoreMutex);
+   if (!g_ignores)
+      g_ignores = std::make_shared<const IgnoreList>(IgnoreList::Parse(g_settingsService.GetActiveSettings().GetFrontend_AuditIgnored()));
+   return g_ignores;
+}
+}
+
+IgnoreList GetIgnoreList() { return *CurrentIgnores(); }
+
+void SetIgnoreList(const IgnoreList& list)
+{
+   {
+      std::lock_guard lock(g_ignoreMutex);
+      g_ignores = std::make_shared<const IgnoreList>(list);
+   }
+   g_settingsService.GetActiveSettings().SetFrontend_AuditIgnored(list.Serialize(), false);
+   g_settingsService.GetAppSettings().Save();
+   PLOGI << "Table audit: ignored issues now '" << list.Serialize() << "'";
+   SharedCache().NotifyFilterChanged();
+}
+
+bool ShowIgnoredIssues() { return g_settingsService.GetActiveSettings().GetFrontend_AuditShowIgnored(); }
+
+void SetShowIgnoredIssues(bool show)
+{
+   g_settingsService.GetActiveSettings().SetFrontend_AuditShowIgnored(show, false);
+   g_settingsService.GetAppSettings().Save();
+   SharedCache().NotifyFilterChanged();
+}
+
+std::string RunIgnoreAction(const std::filesystem::path& table, const Finding& action)
+{
+   IgnoreList list = GetIgnoreList();
+   std::string message;
+   bool changed = false;
+   switch (action.action)
+   {
+   case Action::Ignore:
+      changed = list.Ignore(table, action);
+      message = "Ignored: " + action.summary;
+      break;
+   case Action::IgnoreAll:
+      changed = list.IgnoreAll(table);
+      message = "Ignoring every issue of this table";
+      break;
+   case Action::Unignore:
+      changed = list.Unignore(table, action);
+      message = "Showing again: " + action.summary;
+      break;
+   case Action::UnignoreAll:
+      changed = list.UnignoreAll(table);
+      message = "Showing every issue of this table again";
+      break;
+   case Action::ToggleShowIgnored:
+      SetShowIgnoredIssues(!ShowIgnoredIssues());
+      return ShowIgnoredIssues() ? "Showing ignored issues" : "Hiding ignored issues";
+   case Action::None:
+   case Action::FindInBrowser:
+   case Action::OpenFolder:
+   case Action::OpenRomsFolder:
+   case Action::Recheck:
+   case Action::GetTableFile: return {};
+   }
+   if (changed)
+      SetIgnoreList(list);
+   return message;
+}
+
 AuditCache& SharedCache()
 {
    static AuditCache cache(
@@ -139,6 +214,12 @@ AuditCache& SharedCache()
          o.tableTitle = PathToUTF8(table.stem());
          return Audit(folders, o);
       });
+   static const bool filtered = []()
+   {
+      cache.SetFilter([](Report report) { return ApplyIgnores(std::move(report), *CurrentIgnores()); });
+      return true;
+   }();
+   (void)filtered;
    return cache;
 }
 

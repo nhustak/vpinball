@@ -4,6 +4,7 @@
 #include "TableBrowserService.h"
 #include "ExitGuard.h"
 #include "ImportTransaction.h"
+#include "TableMerge.h"
 
 #include "core/SettingsService.h"
 #include "core/VPApp.h"
@@ -882,7 +883,8 @@ void TableBrowserService::HandleDownload(const std::filesystem::path& folder, co
 {
    const std::filesystem::path path = folder / PathFromUTF8(name);
    const auto kind = TableImport::ClassifyDownload(name);
-   const std::vector<TableImport::Pick> picks = GetPicks();
+   std::vector<TableImport::Pick> picks = GetPicks();
+   EnrichPicks(picks);
    // Progress toast for the slow cases (archive extraction / big copies)
    const bool slowKind = kind == TableImport::DownloadKind::ZipArchive || kind == TableImport::DownloadKind::SevenZipArchive
       || kind == TableImport::DownloadKind::RarArchive || kind == TableImport::DownloadKind::Table;
@@ -1024,6 +1026,108 @@ void TableBrowserService::SaveTracking()
       PLOGE << "TableBrowser: cannot save " << PathToUTF8(file) << ": " << ec.message();
 }
 
+namespace
+{
+// The VPS table entry a tracked game was fetched with (the game's only table entry when the id is unknown)
+const Vps::FileEntry* FindTrackedTableFile(const Vps::Catalog& catalog, const std::string& gameId, const std::string& tableFileId)
+{
+   for (const Vps::Game& g : catalog.games)
+      if (g.id == gameId)
+      {
+         for (const Vps::FileEntry& f : g.tableFiles)
+            if (!tableFileId.empty() && f.id == tableFileId)
+               return &f;
+         return g.tableFiles.size() == 1 ? &g.tableFiles.front() : nullptr;
+      }
+   return nullptr;
+}
+}
+
+void TableBrowserService::EnrichPicks(std::vector<TableImport::Pick>& picks) const
+{
+   const std::shared_ptr<const Vps::Catalog> catalog = GetCatalog();
+   if (!catalog)
+      return;
+   std::map<std::string, std::string> fileIds;
+   {
+      std::lock_guard lock(m_mutex);
+      for (const auto& e : m_tracking.entries)
+         fileIds[e.gameId] = e.tableFileId;
+      for (const auto& kit : m_kits)
+         if (!kit.list.tableFileId.empty())
+            fileIds[kit.list.gameId] = kit.list.tableFileId;
+   }
+   for (TableImport::Pick& p : picks)
+   {
+      if (!p.hints.empty() || p.gameId.empty())
+         continue;
+      const auto it = fileIds.find(p.gameId);
+      if (const Vps::FileEntry* f = FindTrackedTableFile(*catalog, p.gameId, it != fileIds.end() ? it->second : std::string()))
+      {
+         p.hints = DownloadMatch::TableFileHints(*f);
+         p.version = f->version;
+      }
+   }
+}
+
+void TableBrowserService::MergeSplitTables(const WatchConfig& config, DownloadTracking::State& state)
+{
+   const std::filesystem::path root = config.import.tableRoot;
+   if (root.empty())
+      return;
+   const std::shared_ptr<const Vps::Catalog> catalog = GetCatalog();
+   std::vector<TableMerge::TrackedGame> tracked;
+   for (const auto& e : state.entries)
+   {
+      TableMerge::TrackedGame g;
+      g.gameId = e.gameId;
+      g.gameName = e.gameName;
+      g.folderName = e.displayName;
+      g.installedTableFolder = e.installedTableFolder;
+      g.tableFileId = e.tableFileId;
+      if (catalog)
+         if (const Vps::FileEntry* f = FindTrackedTableFile(*catalog, e.gameId, e.tableFileId))
+         {
+            g.hints = DownloadMatch::TableFileHints(*f);
+            g.version = f->version;
+         }
+      tracked.push_back(std::move(g));
+   }
+   for (const TableMerge::MergePlan& plan : TableMerge::PlanMerges(root, tracked))
+   {
+      PLOGI << "TableBrowser: " << plan.tableFile << " was imported into a folder of its own, merging it into " << PathToUTF8(plan.into) << " (" << plan.reason << ")";
+      const TableMerge::MergeResult res = TableMerge::ExecuteMerge(plan);
+      for (const std::string& l : res.log)
+         PLOGI << "TableBrowser:   " << l;
+      if (!res.merged)
+      {
+         PLOGW << "TableBrowser:   not merged: " << res.error;
+         continue;
+      }
+      for (auto& e : state.entries)
+         if (!plan.gameId.empty() && e.gameId == plan.gameId)
+            e.installedTableFolder = PathToUTF8(plan.into);
+      if (!config.importHistoryFile.empty())
+      {
+         std::error_code ec;
+         if (std::filesystem::exists(config.importHistoryFile, ec))
+         {
+            std::ifstream in(config.importHistoryFile, std::ios::binary);
+            const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            in.close();
+            const std::string updated = TableMerge::RewriteImportHistory(text, PathToUTF8(res.oldTablePath), PathToUTF8(res.newTablePath));
+            if (updated != text)
+            {
+               std::ofstream(config.importHistoryFile, std::ios::binary | std::ios::trunc) << updated;
+               PLOGI << "TableBrowser:   updated the import history (" << PathToUTF8(config.importHistoryFile) << ")";
+            }
+         }
+      }
+      std::lock_guard lock(m_mutex);
+      m_libraryChanged = true;
+   }
+}
+
 void TableBrowserService::LoadTrackingAndResume(const WatchConfig& config)
 {
    const std::filesystem::path file = CacheFolderFromSettings() / DownloadTracking::kStateFileName;
@@ -1050,6 +1154,7 @@ void TableBrowserService::LoadTrackingAndResume(const WatchConfig& config)
    if (const size_t cleared = DownloadTracking::ClearMismatchedInstallFolders(state); cleared > 0)
       PLOGI << "TableBrowser: cleared " << cleared << (cleared == 1 ? " download folder" : " download folders") << " that belonged to a different release of the same title";
    const size_t expired = DownloadTracking::PruneExpired(state, NowMs());
+   MergeSplitTables(config, state);
 
    // Imports cut short by a quit / crash: finish (commit had started) or roll back and import again
    const TableImport::ImportTransaction::Recovery recovery = TableImport::ImportTransaction::Recover(JournalFolderFromSettings());
@@ -1087,6 +1192,7 @@ void TableBrowserService::LoadTrackingAndResume(const WatchConfig& config)
          t.folderName = e.displayName;
          t.romNames = e.romNames;
          t.installedTableFolder = e.installedTableFolder;
+         t.allowTitlePrefix = true; // Tracked Get it tables: "BigTrouble-PupV1.06.zip" is "Big Trouble in Little China"
          tracked.push_back(std::move(t));
       }
       for (const DownloadTracking::DirFile& f : files)
@@ -1667,6 +1773,9 @@ std::vector<DownloadMatch::Target> TableBrowserService::KnownTargets() const
       t.romNames = p.romNames;
       t.installedTableFolder = p.installedTableFolder;
       t.pickedAtMs = p.pickedAtMs;
+      t.allowTitlePrefix = true;
+      t.hints = p.hints;
+      t.version = p.version;
       out.push_back(std::move(t));
    }
    return out;

@@ -1557,6 +1557,7 @@ struct CollectionsState
       case Col::Outcome::OpenSource: OpenSource(r.table); return false;
       case Col::Outcome::CheckNewer: CheckNewer(r.table); return false;
       case Col::Outcome::Audit: OpenAudit(r.table); return true;
+      case Col::Outcome::IgnoreIssues: OpenAudit(r.table, true); return true;
       case Col::Outcome::CheckDownloads: BeginCheckDownloads(r.table); return true;
       case Col::Outcome::MoveTable: BeginMoveTable(r.table); return true;
       case Col::Outcome::ToggleUtility: BeginToggleUtility(r.table); return true;
@@ -1583,9 +1584,14 @@ struct CollectionsState
       auditActions.clear();
       if (auditTable >= 0 && auditTable < static_cast<int>(tablePaths.size()))
          if (const std::optional<Health::Report> rep = Health::CachedReport(tablePaths[auditTable]))
+         {
             for (const Health::Finding &f : rep->findings)
                if (f.action != Health::Action::None && f.action != Health::Action::Recheck)
                   auditActions.push_back(f);
+            // Ignore this issue / Ignore all / Unignore / Show ignored issues
+            for (Health::Finding &f : Health::IgnoreActions(*rep, Health::ShowIgnoredIssues(), Health::GetIgnoreList().RuleCount(tablePaths[auditTable]) > 0))
+               auditActions.push_back(std::move(f));
+         }
       Health::Finding recheck;
       recheck.action = Health::Action::Recheck;
       recheck.summary = "Re-check";
@@ -1597,7 +1603,8 @@ struct CollectionsState
       auditIndex = std::clamp(auditIndex, 0, static_cast<int>(auditActions.size()) - 1);
    }
 
-   void OpenAudit(int table)
+   // atIgnore: focus the first "Ignore this issue" row (details panel "Ignore Issues")
+   void OpenAudit(int table, bool atIgnore = false)
    {
       if (table < 0 || table >= static_cast<int>(tablePaths.size()))
          return;
@@ -1605,6 +1612,14 @@ struct CollectionsState
       auditIndex = 0;
       Health::RequestAudit(tablePaths[table]);
       BuildAuditActions();
+      if (atIgnore)
+      {
+         const auto it = std::find_if(auditActions.begin(), auditActions.end(), [](const Health::Finding &f) { return Health::IsIgnoreAction(f.action); });
+         if (it != auditActions.end())
+            auditIndex = static_cast<int>(it - auditActions.begin());
+         else
+            Notify(FN::Kind::ActionUnavailable, "No issues to ignore for this table", 2500);
+      }
       modal = Modal::Audit;
       tracker.Block();
    }
@@ -1645,6 +1660,16 @@ struct CollectionsState
       case Health::Action::Recheck:
          Health::RecheckTable(tablePaths[auditTable]);
          Notify(FN::Kind::Rescan, "Checking the table again...", 2000);
+         break;
+      case Health::Action::Ignore:
+      case Health::Action::IgnoreAll:
+      case Health::Action::Unignore:
+      case Health::Action::UnignoreAll:
+      case Health::Action::ToggleShowIgnored:
+         if (const string message = Health::RunIgnoreAction(tablePaths[auditTable], f); !message.empty())
+            Notify(FN::Kind::ActionDone, message, 2500);
+         dirty = true; // Badges and the tables needing attention
+         BuildAuditActions();
          break;
       case Health::Action::None:
       default:
@@ -2502,6 +2527,17 @@ void FrontendUI::DrawCollectionsHome()
                line(reasons[i], i == 0 ? col : kTextDim);
             y += fsSmall * 0.3f;
          }
+         // Ignored issues: counted, and listed when "Show ignored issues" is on
+         if (*focusedTable < static_cast<int>(st.tablePaths.size()))
+            if (const std::optional<Health::Report> rep = Health::CachedReport(st.tablePaths[*focusedTable]); rep && !rep->ignored.empty())
+            {
+               if (Health::ShowIgnoredIssues())
+                  for (const Health::Finding &f : rep->ignored)
+                     line("Ignored: " + f.summary, kTextDim);
+               else
+                  line(Health::IgnoredSummary(*rep) + " (Ignore Issues to show)", kTextDim);
+               y += fsSmall * 0.3f;
+            }
          const string mfr = Col::EffectiveManufacturer(t);
          const int year = Col::EffectiveYear(t);
          line(mfr + (year > 0 ? "  " + std::to_string(year) : string()) + "  -  " + Col::EraName(Col::EraOf(t)), kText);
@@ -2625,9 +2661,23 @@ void FrontendUI::DrawCollectionsHome()
             if (rep->findings.empty())
                for (const string &n : rep->notes)
                   y += DrawWrapped(dl, font, fsSmall, x, y, kTextDim, n, inner, listTop) + fsSmall * 0.2f;
+            // Ignored issues: listed only when "Show ignored issues" is on, else just counted
+            if (!rep->ignored.empty() && y + fsSmall <= listTop)
+            {
+               if (Health::ShowIgnoredIssues())
+                  for (const Health::Finding &f : rep->ignored)
+                  {
+                     if (y + fsSmall > listTop)
+                        break;
+                     y += DrawWrapped(dl, font, fsSmall, x, y, kTextDim, "Ignored: " + f.summary, inner, listTop) + fsSmall * 0.1f;
+                  }
+               else
+                  y += DrawWrapped(dl, font, fsSmall, x, y, kTextDim, Health::IgnoredSummary(*rep) + " (hidden)", inner, listTop) + fsSmall * 0.2f;
+            }
          }
       }
       // Actions (scrolled so the focused one is visible)
+      const bool showIgnored = Health::ShowIgnoredIssues();
       const int n = static_cast<int>(st.auditActions.size());
       const int fit = std::max(1, static_cast<int>((my + mh - pad - listTop) / (fs * 1.7f)));
       const int first = std::clamp(st.auditIndex - fit + 1, 0, std::max(0, n - fit));
@@ -2644,6 +2694,8 @@ void FrontendUI::DrawCollectionsHome()
             label = "Open ROMs folder";
          else if (f.action == Health::Action::OpenFolder)
             label = "Open folder: " + f.subject;
+         else if (Health::IsIgnoreAction(f.action))
+            label = Health::IgnoreActionLabel(f, showIgnored);
          const bool focused = a == st.auditIndex;
          st.hits.Add({ x, ay, inner, fs * 1.5f }, { mx, my, mw, mh }, { Col::HitKind::DialogRow, a });
          dl->AddRectFilled(V(x, ay), V(x + inner, ay + fs * 1.5f), focused ? IM_COL32(60, 52, 20, 255) : kTile, corner);

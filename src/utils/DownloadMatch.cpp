@@ -11,6 +11,7 @@
 #include <cctype>
 #include <map>
 #include <optional>
+#include <set>
 
 namespace VPX::DownloadMatch
 {
@@ -290,6 +291,202 @@ Candidate ScoreName(std::string_view name, const Target& target, bool loose)
    return best;
 }
 
+std::string SplitCamelCase(std::string_view text)
+{
+   const auto ascii = [](char ch) { return static_cast<unsigned char>(ch) < 128; };
+   const auto upper = [&](char ch) { return ascii(ch) && std::isupper(static_cast<unsigned char>(ch)) != 0; };
+   const auto lower = [&](char ch) { return ascii(ch) && std::islower(static_cast<unsigned char>(ch)) != 0; };
+   std::string out;
+   out.reserve(text.size() + 8);
+   for (size_t i = 0; i < text.size(); i++)
+   {
+      if (i > 0 && upper(text[i]) && (lower(text[i - 1]) || (upper(text[i - 1]) && i + 1 < text.size() && lower(text[i + 1]))))
+         out.push_back(' ');
+      out.push_back(text[i]);
+   }
+   return out;
+}
+
+std::string VersionKey(std::string_view version)
+{
+   size_t i = 0;
+   while (i < version.size() && !(version[i] >= '0' && version[i] <= '9'))
+      i++;
+   std::vector<std::string> parts;
+   std::string cur;
+   for (; i < version.size(); i++)
+   {
+      const char c = version[i];
+      if (c >= '0' && c <= '9')
+         cur.push_back(c);
+      else if (c == '.' && !cur.empty())
+      {
+         parts.push_back(cur);
+         cur.clear();
+      }
+      else
+         break;
+   }
+   if (!cur.empty())
+      parts.push_back(cur);
+   std::string key;
+   for (size_t p = 0; p < parts.size(); p++)
+   {
+      std::string n = parts[p];
+      while (n.size() > 1 && n.front() == '0')
+         n.erase(n.begin());
+      if (p > 0 && n == "0")
+         continue;
+      if (!key.empty())
+         key.push_back('.');
+      key += n;
+   }
+   return key;
+}
+
+std::vector<std::string> VersionsIn(std::string_view name)
+{
+   std::vector<std::string> out;
+   for (size_t i = 0; i < name.size();)
+   {
+      if (!(name[i] >= '0' && name[i] <= '9') || (i > 0 && name[i - 1] >= '0' && name[i - 1] <= '9'))
+      {
+         i++;
+         continue;
+      }
+      size_t j = i;
+      bool dotted = false;
+      while (j < name.size() && ((name[j] >= '0' && name[j] <= '9') || (name[j] == '.' && j + 1 < name.size() && name[j + 1] >= '0' && name[j + 1] <= '9')))
+      {
+         dotted = dotted || name[j] == '.';
+         j++;
+      }
+      if (dotted)
+         if (std::string key = VersionKey(name.substr(i, j - i)); !key.empty() && std::find(out.begin(), out.end(), key) == out.end())
+            out.push_back(std::move(key));
+      i = j;
+   }
+   return out;
+}
+
+namespace
+{
+   bool IsYearWord(const std::string& w) { return w.size() == 4 && AllDigits(w) && std::stoi(w) >= 1930 && std::stoi(w) <= 2039; }
+}
+
+int YearOfDisplayName(std::string_view displayName)
+{
+   const size_t open = displayName.rfind('(');
+   if (open == std::string_view::npos)
+      return 0;
+   int year = 0;
+   for (const std::string& w : Words(displayName.substr(open)))
+      if (IsYearWord(w))
+         year = std::stoi(w);
+   return year;
+}
+
+std::optional<PrefixScore> ScoreTitlePrefix(std::string_view name, const Target& target)
+{
+   std::vector<std::string> sw = Words(SplitCamelCase(StripDuplicateSuffix(StemOf(name))));
+   std::string title = target.gameName;
+   if (title.find_first_not_of(' ') == std::string::npos)
+      title = target.folderName.substr(0, target.folderName.find(" ("));
+   std::vector<std::string> tw = Words(title);
+   if (!sw.empty() && sw.front() == "the")
+      sw.erase(sw.begin());
+   if (!tw.empty() && tw.front() == "the")
+      tw.erase(tw.begin());
+   if (sw.empty() || tw.size() < 2)
+      return std::nullopt;
+   const std::set<std::string> titleWords(tw.begin(), tw.end());
+
+   // Another release of the title ("BTILC 2026" is not the 2022 table)
+   if (const int targetYear = YearOfDisplayName(target.folderName); targetYear > 0)
+   {
+      bool anyYear = false, sameYear = false;
+      for (const std::string& w : sw)
+         if (IsYearWord(w) && !titleWords.contains(w))
+         {
+            anyYear = true;
+            sameYear = sameYear || std::stoi(w) == targetYear;
+         }
+      if (anyYear && !sameYear)
+         return std::nullopt;
+   }
+
+   PrefixScore s;
+   size_t used = 0;
+   size_t k = 0, letters = 0;
+   while (k < sw.size() && k < tw.size() && sw[k] == tw[k])
+      letters += tw[k++].size();
+   if (k >= 2 && letters >= 8)
+   {
+      s.score = 10 * static_cast<int>(k);
+      s.reason = "start of the name";
+      used = k;
+   }
+   else
+   {
+      std::string initials;
+      for (const std::string& w : tw)
+         if (!AllDigits(w) && w != "a" && w != "of" && w != "and")
+            initials.push_back(w[0]);
+      if (initials.size() < 4 || sw.front() != initials)
+         return std::nullopt;
+      s.score = 20;
+      s.reason = "initials " + initials;
+      used = 1;
+   }
+
+   std::set<std::string> hintWords;
+   for (const std::string& h : target.hints)
+      for (std::string& w : Words(SplitCamelCase(h)))
+         hintWords.insert(std::move(w));
+   std::set<std::string> counted;
+   for (size_t i = used; i < sw.size(); i++)
+   {
+      const std::string& w = sw[i];
+      if (w.size() < 3 || AllDigits(w) || IsNoiseWord(w) || titleWords.contains(w) || counted.contains(w) || !hintWords.contains(w))
+         continue;
+      counted.insert(w);
+      s.score += 3;
+   }
+   if (const std::string key = VersionKey(target.version); !key.empty())
+   {
+      const std::vector<std::string> versions = VersionsIn(StripDuplicateSuffix(StemOf(name)));
+      if (std::find(versions.begin(), versions.end(), key) != versions.end())
+      {
+         s.score += 5;
+         s.reason += ", version " + target.version;
+      }
+   }
+   return s;
+}
+
+std::vector<std::string> TableFileHints(const Vps::FileEntry& file)
+{
+   std::vector<std::string> out;
+   for (const std::string& f : file.features)
+      out.push_back(f);
+   for (const std::string& a : file.authors)
+      out.push_back(a);
+   if (!file.comment.empty())
+      out.push_back(file.comment);
+   if (!file.gameFileName.empty())
+      out.push_back(file.gameFileName);
+   for (const Vps::Url& u : file.urls)
+   {
+      std::string_view url = u.url;
+      while (!url.empty() && url.back() == '/')
+         url.remove_suffix(1);
+      const size_t slash = url.find_last_of('/');
+      if (slash != std::string_view::npos && slash + 1 < url.size())
+         out.emplace_back(url.substr(slash + 1)); // "18909-big-trouble-in-little-china-with-dof-nfozzy-scorbit"
+   }
+   return out;
+}
+
 Result Match(std::string_view fileName, const std::vector<std::string>& archiveEntries, const std::vector<Target>& targets, bool loose)
 {
    Result r;
@@ -321,6 +518,63 @@ Result Match(std::string_view fileName, const std::vector<std::string>& archiveE
       }
       if (c.strength != Strength::None)
          scored.push_back(std::move(c));
+   }
+   // Nothing matches strongly: the title start / initials of the tracked tables
+   if (std::none_of(scored.begin(), scored.end(), [](const Candidate& c) { return c.strength == Strength::Strong; }))
+   {
+      std::vector<std::pair<Candidate, int>> prefix;
+      for (size_t i = 0; i < targets.size(); i++)
+      {
+         if (!targets[i].allowTitlePrefix)
+            continue;
+         std::optional<PrefixScore> ps = ScoreTitlePrefix(fileName, targets[i]);
+         std::string reason = ps ? ps->reason : std::string();
+         if (!ps)
+            for (const auto& raw : archiveEntries)
+            {
+               const std::string ext = ExtensionOf(raw);
+               const std::string_view entry = BaseName(raw);
+               if ((ext != ".vpx" && ext != ".directb2s") || entry.starts_with("._") || raw.find("__MACOSX") != std::string::npos)
+                  continue;
+               if ((ps = ScoreTitlePrefix(entry, targets[i])))
+               {
+                  reason = "inside the archive: " + std::string(entry) + " (" + ps->reason + ")";
+                  break;
+               }
+            }
+         if (!ps)
+            continue;
+         Candidate c;
+         c.target = i;
+         c.strength = Strength::Strong;
+         c.reason = reason;
+         prefix.emplace_back(std::move(c), ps->score);
+      }
+      if (!prefix.empty())
+      {
+         std::stable_sort(prefix.begin(), prefix.end(),
+            [&](const auto& a, const auto& b)
+            {
+               if (a.second != b.second)
+                  return a.second > b.second;
+               return targets[a.first.target].pickedAtMs > targets[b.first.target].pickedAtMs;
+            });
+         const int top = prefix.front().second;
+         const size_t chosen = prefix.front().first.target;
+         r.strength = Strength::Strong;
+         const bool tie = std::any_of(prefix.begin(), prefix.end(), [&](const auto& p) { return p.second == top && targets[p.first.target].gameId != targets[chosen].gameId; });
+         for (const auto& p : prefix)
+            if (!tie || p.second == top)
+               r.candidates.push_back(p.first);
+         if (tie)
+         {
+            r.decision = Decision::Ambiguous;
+            return r;
+         }
+         r.decision = Decision::Match;
+         r.target = chosen;
+         return r;
+      }
    }
    std::stable_sort(scored.begin(), scored.end(),
       [&](const Candidate& a, const Candidate& b)
