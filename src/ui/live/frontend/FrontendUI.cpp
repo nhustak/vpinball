@@ -633,6 +633,8 @@ void FrontendUI::LaunchSession(const Player::PlayMode playMode, const std::files
          m_auditPromptMode = playMode;
          m_auditPromptStartFocused = false; // Cancel is the default
          m_auditPromptArmed = false;
+         m_auditPromptHits.Clear();
+         m_auditPromptMouse.Block(); // The click that launched the table must be released first
          m_buttonDispatcher.Block();
          return;
       }
@@ -642,6 +644,10 @@ void FrontendUI::LaunchSession(const Player::PlayMode playMode, const std::files
    // Keep the VR state when playing from an XR frontend; edit sessions stay on the desktop as the
    // live editor is not available inside the headset
    const Player::VROverride vr = m_player->IsVR() && playMode == Player::PlayMode::Play ? Player::VROverride::ForceOn : Player::VROverride::Auto;
+   // The cursor shown for the mouse on the frontend is hidden again for play (the edit modes keep it)
+   const bool editMode = playMode == Player::PlayMode::EditPOV || playMode == Player::PlayMode::LiveEdit || playMode == Player::PlayMode::FullEdit;
+   if (VPX::Collections::CursorOnLaunch(editMode, m_player->ShouldHideDesktopCursor()) == VPX::Collections::LaunchCursor::Hide)
+      SDL_HideCursor();
    BeginTableLoad(*entry, playMode, vr);
 }
 
@@ -1022,28 +1028,62 @@ void FrontendUI::HandleAuditPromptInput()
    const bool accept = input.IsPressed(input.GetStartActionId()) || input.IsPressed(input.GetLaunchBallActionId()) || ImGui::IsKeyDown(ImGuiKey_Enter) || ImGui::IsKeyDown(ImGuiKey_Space);
    const bool cancel = input.IsPressed(input.GetExitGameActionId()) || ImGui::IsKeyDown(ImGuiKey_Escape) || ImGui::IsKeyDown(ImGuiKey_Backspace);
    const bool any = left || right || accept || cancel;
-   if (!m_auditPromptArmed)
-   {
-      // The press that launched the table must be released first
-      if (!any)
-         m_auditPromptArmed = true;
-      m_auditPromptLeftWas = left;
-      m_auditPromptRightWas = right;
-      m_auditPromptAcceptWas = accept;
-      m_auditPromptCancelWas = cancel;
-      return;
-   }
-   if ((left && !m_auditPromptLeftWas) || (right && !m_auditPromptRightWas))
-      m_auditPromptStartFocused = !m_auditPromptStartFocused;
    bool close = false, start = false;
-   if (cancel && !m_auditPromptCancelWas)
-      close = true;
-   if (accept && !m_auditPromptAcceptWas)
+
+   // Mouse: hover focuses a button, a click presses it, a right click / mouse back cancels
    {
-      if (m_auditPromptStartFocused)
-         start = true;
-      else
+      const ImGuiIO &io = ImGui::GetIO();
+      VPX::Collections::MouseFrame mf;
+      mf.valid = m_frontendWindowHovered && ImGui::IsMousePosValid(&io.MousePos);
+      mf.x = io.MousePos.x;
+      mf.y = io.MousePos.y;
+      mf.left = io.MouseDown[ImGuiMouseButton_Left];
+      mf.right = io.MouseDown[ImGuiMouseButton_Right];
+      mf.back = io.MouseDown[3];
+      for (const VPX::Collections::MouseEvent &e : m_auditPromptMouse.Update(mf, m_auditPromptHits, SDL_GetTicks()))
+      {
+         const bool onButton = e.hit.kind == VPX::Collections::HitKind::DialogButton;
+         switch (e.action)
+         {
+         case VPX::Collections::MouseAction::Hover:
+            if (onButton)
+               m_auditPromptStartFocused = e.hit.index == 1;
+            break;
+         case VPX::Collections::MouseAction::Click:
+         case VPX::Collections::MouseAction::DoubleClick:
+            if (onButton)
+               (e.hit.index == 1 ? start : close) = true;
+            break;
+         case VPX::Collections::MouseAction::Back: close = true; break;
+         default: break;
+         }
+      }
+   }
+
+   if (!start && !close)
+   {
+      if (!m_auditPromptArmed)
+      {
+         // The press that launched the table must be released first
+         if (!any)
+            m_auditPromptArmed = true;
+         m_auditPromptLeftWas = left;
+         m_auditPromptRightWas = right;
+         m_auditPromptAcceptWas = accept;
+         m_auditPromptCancelWas = cancel;
+         return;
+      }
+      if ((left && !m_auditPromptLeftWas) || (right && !m_auditPromptRightWas))
+         m_auditPromptStartFocused = !m_auditPromptStartFocused;
+      if (cancel && !m_auditPromptCancelWas)
          close = true;
+      if (accept && !m_auditPromptAcceptWas)
+      {
+         if (m_auditPromptStartFocused)
+            start = true;
+         else
+            close = true;
+      }
    }
    m_auditPromptLeftWas = left;
    m_auditPromptRightWas = right;
@@ -2055,6 +2095,7 @@ void FrontendUI::Update()
    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.02f, 0.02f, 0.04f, 1.f));
    ImGui::Begin(
       "##Frontend", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoBringToFrontOnFocus);
+   m_frontendWindowHovered = ImGui::IsWindowHovered(); // Mouse hit testing (next frame's input) only over this window
 
    const TableCatalog::Entry *const selected = GetSelected();
 
@@ -2185,6 +2226,8 @@ void FrontendUI::Update()
       const float fsz = ImGui::GetFontSize();
       const float dpi = m_liveUI.GetDPI();
       dl->AddRectFilled(ImVec2(0.f, 0.f), io.DisplaySize, IM_COL32(0, 0, 0, 180));
+      m_auditPromptHits.Clear();
+      m_auditPromptHits.Add({ 0.f, 0.f, io.DisplaySize.x, io.DisplaySize.y }, { VPX::Collections::HitKind::Blocker, -1 });
       const float w = std::min(io.DisplaySize.x - 40.f * dpi, fsz * 40.f);
       const float x = (io.DisplaySize.x - w) * 0.5f;
       vector<string> lines = m_auditPromptLines;
@@ -2210,12 +2253,13 @@ void FrontendUI::Update()
       {
          const float bx = x + 16.f * dpi + static_cast<float>(b) * (bw + 16.f * dpi);
          const bool focused = (b == 1) == m_auditPromptStartFocused;
+         m_auditPromptHits.Add({ bx, ty, bw, fsz * 1.8f }, { VPX::Collections::HitKind::DialogButton, b });
          dl->AddRectFilled(ImVec2(bx, ty), ImVec2(bx + bw, ty + fsz * 1.8f), b == 1 ? IM_COL32(90, 30, 28, 255) : IM_COL32(34, 38, 50, 255), 4.f * dpi);
          dl->AddText(font, fsz, ImVec2(bx + 10.f * dpi, ty + fsz * 0.4f), IM_COL32(236, 238, 244, 255), labels[b]);
          if (focused)
             dl->AddRect(ImVec2(bx, ty), ImVec2(bx + bw, ty + fsz * 1.8f), IM_COL32(255, 196, 0, 255), 4.f * dpi, 0, 2.5f * dpi);
       }
-      const string hint = "Flippers / MagnaSaves / arrows: choose    Start / Enter: select    Esc / Exit: cancel";
+      const string hint = "Flippers / MagnaSaves / arrows: choose    Start / Enter / click: select    Esc / Exit / right-click: cancel";
       dl->AddText(font, fsz * 0.75f, ImVec2(x + 16.f * dpi, ty + fsz * 2.1f), IM_COL32(170, 176, 190, 255), hint.c_str());
    }
 

@@ -177,6 +177,7 @@ public:
    void Close() { m_open = false; }
    bool IsOpen() const { return m_open; }
    int Index() const { return m_index; }
+   void SetIndex(int index) { m_index = index < 0 ? 0 : index >= CellCount() ? CellCount() - 1 : index; } // Mouse: clamped
    void Move(int delta);    // Wraps
    void MoveRow(int delta); // Wraps by kColumns
    // Applies the focused cell to the query; returns true when the picker should close (Done)

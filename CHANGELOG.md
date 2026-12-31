@@ -4,6 +4,18 @@ Changes made in this fork (Visual Pinball X, Windows x64 BGFX builds). Upstream 
 
 The release workflow (`.github/workflows/fork-release.yml`) uses the section of the version being released as its release notes, so add a section here before cutting a release.
 
+## [v10.9.0-nh.39] - 2026-12-31
+
+### Added
+- **Mouse support in the Collections home.** Moving the mouse shows the cursor and highlights the tile under it; a tile takes the focus once the pointer rests on it (sweeping across tiles on the way to the details panel keeps the selection). A click opens a collection or selects a table, a double-click plays the table, and a click on a details panel button (Play, Favorite, Table Actions, Open Source Page, Check for Newer Version, Audit Table, Check Downloads, Move to Group, ...) presses it. The mouse wheel scrolls the grid / list by rows (or steps through the details buttons when over them). A right-click or the mouse back button goes back one level (details panel, quick filter, parent collection); it never quits VPX, which stays on Exit / Esc.
+- The dialogs work with the mouse too: Audit Table actions, Check Downloads (tick files, Import selected, Cancel), Move to Group, delete / utility confirmations (Cancel / Confirm), messages (OK), the name entry and quick filter letter pickers, and the "This table looks broken" launch prompt (Cancel / Start anyway). Hovering focuses a row or button, a click runs it, the wheel scrolls lists, a right-click cancels. Clicks behind an open dialog are ignored.
+- The mouse and the keyboard / cabinet controls share one focus: a key or button press owns the focus until the mouse moves again, so a resting pointer never pulls the selection back. Hit testing uses exactly what was drawn on screen, so it is right on DPI-scaled, rotated and offset windows (for example a 3840x2160 window on a 7680x2160 desktop).
+- No mouse input reaches a launched table: clicks and double-clicks act on release, the cursor is hidden again when a table starts in play mode (edit modes keep it), and while a table loads, plays or VPX is exiting the frontend ignores the mouse until every button is released.
+
+### Fixed
+- The Audit Table dialog no longer has an empty dialog panel and a second dark overlay drawn over it.
+- Unit tests: window-to-UI mapping for every rotation, offset windows on a larger desktop and DPI scaling, hit testing on the real layout (1080p, 4K, 8K, 32:9, portrait, list view) with clipping and the dialog blocker, hover dwell and no hover from a resting pointer, keyboard / mouse focus sharing, click on release, double-click timing and distance, the swallowed second click after opening a collection, right-click / back button mapping that never quits, wheel scrolling of the grid and lists, Block requiring a release, the navigator's mouse actions, and launch with every button up and nothing acting while a table loads.
+
 ## [v10.9.0-nh.38] - 2026-12-31
 
 ### Changed
