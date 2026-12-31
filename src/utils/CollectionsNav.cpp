@@ -230,7 +230,7 @@ std::vector<Input> InputTracker::Update(const Down& down, uint64_t nowMs)
 
 // Details panel ----------------------------------------------------------------------------------
 
-const char* DetailButtonLabel(DetailButton button, bool favorite, bool listView)
+const char* DetailButtonLabel(DetailButton button, bool favorite, bool listView, bool utility)
 {
    switch (button)
    {
@@ -242,6 +242,7 @@ const char* DetailButtonLabel(DetailButton button, bool favorite, bool listView)
    case DetailButton::Audit: return "Audit Table";
    case DetailButton::CheckDownloads: return "Check Downloads / Import now";
    case DetailButton::MoveTable: return "Move to Group";
+   case DetailButton::ToggleUtility: return utility ? "Unmark as Utility" : "Mark as Utility";
    case DetailButton::DeleteTable: return "Delete Table";
    case DetailButton::OpenGroup: return "Open";
    case DetailButton::NewGroup: return "New Group";
@@ -261,7 +262,7 @@ std::vector<DetailButton> DetailButtonsFor(ItemKind kind, bool canCreateGroup)
    switch (kind)
    {
    case ItemKind::Table:
-      b = { DetailButton::Launch, DetailButton::Favorite, DetailButton::TableActions, DetailButton::OpenSource, DetailButton::CheckNewer, DetailButton::Audit, DetailButton::CheckDownloads, DetailButton::MoveTable, DetailButton::DeleteTable, DetailButton::OpenFolder };
+      b = { DetailButton::Launch, DetailButton::Favorite, DetailButton::TableActions, DetailButton::OpenSource, DetailButton::CheckNewer, DetailButton::Audit, DetailButton::CheckDownloads, DetailButton::MoveTable, DetailButton::ToggleUtility, DetailButton::DeleteTable, DetailButton::OpenFolder };
       break;
    case ItemKind::Group: b = { DetailButton::OpenGroup, DetailButton::RenameGroup, DetailButton::DeleteGroup, DetailButton::OpenFolder }; break;
    case ItemKind::RootGroup: b = { DetailButton::OpenGroup, DetailButton::OpenFolder }; break;
@@ -498,6 +499,7 @@ Result Navigator::RunButton(DetailButton button, uint64_t nowMs)
    case DetailButton::Audit: return table ? Result { Outcome::Audit, *table } : Result {};
    case DetailButton::CheckDownloads: return table ? Result { Outcome::CheckDownloads, *table } : Result {};
    case DetailButton::MoveTable: return table ? Result { Outcome::MoveTable, *table } : Result {};
+   case DetailButton::ToggleUtility: return table ? Result { Outcome::ToggleUtility, *table } : Result {};
    case DetailButton::DeleteTable: return table ? Result { Outcome::DeleteTable, *table } : Result {};
    case DetailButton::OpenGroup:
       m_pane = Pane::Items;

@@ -379,7 +379,7 @@ TEST_CASE("CollectionsNav: details panel buttons per item kind")
 {
    CHECK(DetailButtonsFor(ItemKind::Table, true)
       == std::vector<DetailButton> { DetailButton::Launch, DetailButton::Favorite, DetailButton::TableActions, DetailButton::OpenSource, DetailButton::CheckNewer, DetailButton::Audit, DetailButton::CheckDownloads,
-         DetailButton::MoveTable, DetailButton::DeleteTable, DetailButton::OpenFolder, DetailButton::NewGroup, DetailButton::Refresh, DetailButton::TableBrowser, DetailButton::ToggleView });
+         DetailButton::MoveTable, DetailButton::ToggleUtility, DetailButton::DeleteTable, DetailButton::OpenFolder, DetailButton::NewGroup, DetailButton::Refresh, DetailButton::TableBrowser, DetailButton::ToggleView });
    CHECK(DetailButtonsFor(ItemKind::Group, false)
       == std::vector<DetailButton> { DetailButton::OpenGroup, DetailButton::RenameGroup, DetailButton::DeleteGroup, DetailButton::OpenFolder, DetailButton::Refresh,
          DetailButton::TableBrowser, DetailButton::ToggleView });
@@ -391,6 +391,8 @@ TEST_CASE("CollectionsNav: details panel buttons per item kind")
    CHECK(std::find(virt.begin(), virt.end(), DetailButton::NewGroup) == virt.end());
    CHECK(std::string(DetailButtonLabel(DetailButton::Favorite, true, false)) == "Unfavorite");
    CHECK(std::string(DetailButtonLabel(DetailButton::ToggleView, false, true)) == "Grid View");
+   CHECK(std::string(DetailButtonLabel(DetailButton::ToggleUtility, false, false)) == "Mark as Utility");
+   CHECK(std::string(DetailButtonLabel(DetailButton::ToggleUtility, false, false, true)) == "Unmark as Utility");
 }
 
 TEST_CASE("CollectionsNav: every table action reachable with the keyboard only and with the cabinet only")
@@ -433,7 +435,7 @@ TEST_CASE("CollectionsNav: every table action reachable with the keyboard only a
          if (nav.GetPane() == Pane::Details)
             CHECK(press(Input::Escape, Input::Exit).outcome == Outcome::PaneChanged);
       }
-      for (const Outcome o : { Outcome::Launch, Outcome::ToggleFavorite, Outcome::OpenActions, Outcome::OpenSource, Outcome::CheckNewer, Outcome::MoveTable, Outcome::DeleteTable, Outcome::OpenFolder,
+      for (const Outcome o : { Outcome::Launch, Outcome::ToggleFavorite, Outcome::OpenActions, Outcome::OpenSource, Outcome::CheckNewer, Outcome::MoveTable, Outcome::ToggleUtility, Outcome::DeleteTable, Outcome::OpenFolder,
               Outcome::NewGroup, Outcome::Refresh, Outcome::OpenBrowser, Outcome::ViewChanged })
          CHECK(seen.count(o) == 1);
       CHECK(groups == std::set<std::string> { "folder:c:\\t\\group" }); // New Group goes into the open group

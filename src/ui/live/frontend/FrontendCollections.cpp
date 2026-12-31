@@ -213,6 +213,10 @@ struct CollectionsState
    uint64_t lastCheck = 0;
    bool dirty = true;
    int newDownloadsDays = -1;
+   // Utility tables
+   int showUtility = -1;
+   string utilityFolderName, utilityList;
+   vector<char> utility; // Indexed like tables
    bool catalogRequested = false;
    const void *scannedCatalog = nullptr;
 
@@ -774,6 +778,15 @@ struct CollectionsState
          newDownloadsDays = days;
          dirty = true;
       }
+      const Settings &settings = g_settingsService.GetActiveSettings();
+      const int show = settings.GetFrontend_ShowUtilityTables() ? 1 : 0;
+      if (show != showUtility || settings.GetFrontend_UtilityFolderName() != utilityFolderName || settings.GetFrontend_UtilityTables() != utilityList)
+      {
+         showUtility = show;
+         utilityFolderName = settings.GetFrontend_UtilityFolderName();
+         utilityList = settings.GetFrontend_UtilityTables();
+         dirty = true;
+      }
    }
 
    void Rebuild()
@@ -845,11 +858,28 @@ struct CollectionsState
       Col::Options options;
       options.nowDays = TodayDays();
       options.newDownloadsDays = std::max(1, newDownloadsDays);
+      const Settings &settings = g_settingsService.GetActiveSettings();
+      options.showUtilityTables = settings.GetFrontend_ShowUtilityTables();
+      options.utilityFolderName = settings.GetFrontend_UtilityFolderName();
+      options.utilityTables = Col::ParseUtilityList(settings.GetFrontend_UtilityTables());
+      vector<string> rootPaths;
+      for (const Col::Root &r : rootsNow)
+         rootPaths.push_back(r.path);
+      utility.assign(tables.size(), 0);
+      for (size_t i = 0; i < tables.size(); i++)
+      {
+         tables[i].utility = Col::IsUtilityTable(tables[i].path, rootPaths, options.utilityFolderName, options.utilityTables);
+         utility[i] = tables[i].utility ? 1 : 0;
+      }
+      const bool hideUtility = !options.showUtilityTables;
       vector<Col::Collection> built = Col::BuildCollections(tables, rootsNow, options, folders);
-      // Tables that need attention: broken or warning audits (including incomplete folders)
+      // Tables that need attention: broken or warning audits (including incomplete folders). Hidden utility
+      // tables are not counted.
       vector<int> attention;
       for (size_t i = 0; i < tablePaths.size(); i++)
       {
+         if (hideUtility && tables[i].utility)
+            continue;
          const Health::Status hs = Health::SharedCache().StatusOf(tablePaths[i]);
          if (hs == Health::Status::Broken || hs == Health::Status::Warning)
             attention.push_back(static_cast<int>(i));
@@ -1181,6 +1211,99 @@ struct CollectionsState
          });
    }
 
+   // Mark as utility / Unmark: moves the table (with its companion files, through the organizer) into the
+   // utility folder of its root, or back to the root. A table made utility by the Frontend/UtilityTables list
+   // is unmarked by removing it from that list.
+   void BeginToggleUtility(int table)
+   {
+      if (table < 0 || table >= static_cast<int>(tables.size()))
+         return;
+      const TableCatalog::Entry *const entry = EntryOf(table);
+      const bool incomplete = incompleteTables.contains(static_cast<size_t>(table));
+      if (entry == nullptr && !incomplete)
+         return;
+      const string path = tables[table].path, title = tables[table].title, folder = Col::ParentFolder(path);
+      const bool isPack = entry != nullptr && entry->isPack;
+      const Org::Context ctx = MakeContext(table, entry);
+      const Settings &settings = g_settingsService.GetActiveSettings();
+      const string folderName = settings.GetFrontend_UtilityFolderName();
+      const string list = settings.GetFrontend_UtilityTables();
+      const Col::UtilityMoveTarget target = Col::UtilityTargetOf(path, ctx.roots, folderName, Col::ParseUtilityList(list), folders);
+      if (target.root.empty())
+      {
+         ShowMessage("Cannot change " + title, { "The table is not inside a configured table folder." });
+         return;
+      }
+      const bool isUtility = table < static_cast<int>(utility.size()) && utility[table] != 0;
+      const string fileName = Org::FileName(path);
+      if (isUtility && !target.inUtilityFolder)
+      {
+         // Listed only: unmark by editing the list, nothing moves
+         const string updated = Col::RemoveFromUtilityList(list, fileName);
+         ShowConfirm("Unmark " + title + " as utility?", { "Removes " + fileName + " from the utility table list (Frontend/UtilityTables).", "The files stay where they are." },
+            string(), "Unmark",
+            [this, updated, title]()
+            {
+               g_settingsService.GetActiveSettings().SetFrontend_UtilityTables(updated, false);
+               g_settingsService.GetAppSettings().Save();
+               Notify("Unmarked " + title + " as utility");
+               dirty = true;
+            });
+         return;
+      }
+      const bool mark = !isUtility;
+      const string destination = mark ? target.utilityFolder : target.root;
+      const string updatedList = target.listed ? Col::RemoveFromUtilityList(list, fileName) : list;
+      RunJob("Checking the move...", true,
+         [this, path, title, folder, isPack, ctx, destination, mark, updatedList, target]() -> std::function<void()>
+         {
+            if (mark && !Org::PathExists(destination))
+            {
+               std::error_code ec;
+               std::filesystem::create_directories(PathFromUTF8(destination), ec);
+            }
+            const bool reachable = Org::PathExists(destination);
+            const Org::MovePlan plan = Org::PlanMoveTable(path, isPack, Org::ListFolder(folder), destination, reachable, ctx, Org::PathExists);
+            return [this, plan, title, mark, updatedList, target]()
+            {
+               if (!plan.CanRun())
+               {
+                  ShowMessage(string("Cannot ") + (mark ? "mark " : "unmark ") + title, plan.blockers);
+                  return;
+               }
+               vector<string> lines = plan.lines;
+               for (const string &w : plan.warnings)
+                  lines.push_back("Note: " + w);
+               if (!mark && target.listed)
+                  lines.push_back("Also removes it from the utility table list (Frontend/UtilityTables).");
+               if (mark)
+                  lines.push_back("Utility tables are hidden from the other collections unless Show Utility Tables is on; they stay in the Utility collection.");
+               const string warning = plan.crossVolume ? "Another drive: the files are copied, verified, then removed from the old place." : string();
+               ShowConfirm((mark ? "Mark " : "Unmark ") + title + (mark ? " as utility?" : " as utility?"), lines, warning, mark ? "Mark as Utility" : "Unmark",
+                  [this, plan, title, mark, updatedList, target]()
+                  {
+                     RunJob("Moving " + title + "...", true,
+                        [this, plan, title, mark, updatedList, target]() -> std::function<void()>
+                        {
+                           const Org::OpResult result = Org::ExecuteMove(plan);
+                           return [this, result, title, mark, updatedList, target, to = plan.destinationFolder]()
+                           {
+                              if (result.ok && !mark && target.listed)
+                              {
+                                 g_settingsService.GetActiveSettings().SetFrontend_UtilityTables(updatedList, false);
+                                 g_settingsService.GetAppSettings().Save();
+                              }
+                              Notify(result.ok ? (mark ? "Marked " + title + " as utility: moved to " : "Unmarked " + title + " as utility: moved to ") + to
+                                               : "Move failed: " + result.message,
+                                 4000);
+                              AfterDiskChange();
+                           };
+                        });
+                  });
+            };
+         });
+   }
+
    void BeginMoveTable(int table)
    {
       const TableCatalog::Entry *const entry = EntryOf(table);
@@ -1395,6 +1518,7 @@ struct CollectionsState
       case Col::Outcome::Audit: OpenAudit(r.table); return true;
       case Col::Outcome::CheckDownloads: BeginCheckDownloads(r.table); return true;
       case Col::Outcome::MoveTable: BeginMoveTable(r.table); return true;
+      case Col::Outcome::ToggleUtility: BeginToggleUtility(r.table); return true;
       case Col::Outcome::DeleteTable: BeginDeleteTable(r.table); return true;
       case Col::Outcome::NewGroup: BeginNewGroup(r.groupId); return true;
       case Col::Outcome::RenameGroup: BeginRenameGroup(r.groupId); return true;
@@ -2172,7 +2296,8 @@ void FrontendUI::DrawCollectionsHome()
          const float by = by0 + static_cast<float>(b - first) * (bh + pad * 0.4f);
          const bool focusedB = !itemsFocused && b == focusedButton;
          dl->AddRectFilled(V(x, by), V(x + w, by + bh), focusedB ? IM_COL32(60, 52, 20, 255) : kTile, corner);
-         DrawLabel(dl, font, fs, x + pad, by + (bh - fs) * 0.5f, kText, Col::DetailButtonLabel(buttons[b], favorite, st.nav.ListView()), w - 2.f * pad);
+         const bool utilityTable = focusedTable && *focusedTable < static_cast<int>(st.utility.size()) && st.utility[*focusedTable] != 0;
+         DrawLabel(dl, font, fs, x + pad, by + (bh - fs) * 0.5f, kText, Col::DetailButtonLabel(buttons[b], favorite, st.nav.ListView(), utilityTable), w - 2.f * pad);
          if (focusedB)
             dl->AddRect(V(x, by), V(x + w, by + bh), kAccent, corner, 0, outline);
       }

@@ -107,7 +107,7 @@ void FrontendSettingsPage::BuildPage()
    AddItem(std::make_unique<InGameUIItem>( //
       Settings::m_propFrontend_AuditBeforeLaunch, //
       []() { return g_settingsService.GetActiveSettings().GetFrontend_AuditBeforeLaunch(); }, //
-      [](bool, bool v) { g_settingsService.GetActiveSettings().SetFrontend_AuditBeforeLaunch(v, false); }));
+      [](bool v) { g_settingsService.GetActiveSettings().SetFrontend_AuditBeforeLaunch(v, false); }));
    AddItem(std::make_unique<InGameUIItem>( //
       Settings::m_propFrontend_NewDownloadsDays, "%d days"s, //
       []() { return g_settingsService.GetActiveSettings().GetFrontend_NewDownloadsDays(); }, //
@@ -120,6 +120,14 @@ void FrontendSettingsPage::BuildPage()
       Settings::m_propFrontend_CollectionsDownloadArt, //
       []() { return g_settingsService.GetActiveSettings().GetFrontend_CollectionsDownloadArt(); }, //
       [](bool v) { g_settingsService.GetActiveSettings().SetFrontend_CollectionsDownloadArt(v, false); }));
+   AddItem(std::make_unique<InGameUIItem>( //
+      Settings::m_propFrontend_ShowUtilityTables, //
+      []() { return g_settingsService.GetActiveSettings().GetFrontend_ShowUtilityTables(); }, //
+      [](bool v) { g_settingsService.GetActiveSettings().SetFrontend_ShowUtilityTables(v, false); }));
+   AddItem(std::make_unique<InGameUIItem>( //
+      Settings::m_propFrontend_UtilityFolderName, //
+      [this]() { return g_settingsService.GetActiveSettings().GetFrontend_UtilityFolderName(); }, //
+      [this](const string&, const string& v) { g_settingsService.GetActiveSettings().SetFrontend_UtilityFolderName(v, false); }));
 
    AddItem(std::make_unique<InGameUIItem>(InGameUIItem::LabelType::Header, "Display"s));
    {

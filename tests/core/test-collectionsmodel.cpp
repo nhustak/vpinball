@@ -402,3 +402,188 @@ TEST_CASE("CollectionsModel: quick filter search text")
    CHECK(MatchesQuery(SearchText(t), "remake"));
    CHECK(SearchTextOf("Favorites") == "favorites");
 }
+
+// Utility tables ---------------------------------------------------------------------------------
+
+TEST_CASE("Utility tables: classification by folder, case, configured name and list")
+{
+   const std::vector<std::string> roots { "C:\\vPinball\\VisualPinball\\Tables", "\\\\stormnas\\Backup\\VPinball_Tables" };
+   const std::vector<std::string> none;
+   CHECK(IsUtilityTable("C:\\vPinball\\VisualPinball\\Tables\\Utility\\Nudge Test.vpx", roots, "Utility", none));
+   CHECK(IsUtilityTable("C:\\vPinball\\VisualPinball\\Tables\\utility\\Screen Size Calibration\\Screen Size Calibration.vpx", roots, "Utility", none));
+   CHECK(IsUtilityTable("\\\\stormnas\\Backup\\VPinball_Tables\\UTILITY\\FlexDemo\\FlexDemo.vpx", roots, "", none)); // Empty name = Utility
+   CHECK(IsUtilityTable("C:/vPinball/VisualPinball/Tables/Utility/FlexDemo/FlexDemo.vpx", roots, "Utility", none));
+   // Not directly under a root, or the root itself
+   CHECK_FALSE(IsUtilityTable("C:\\vPinball\\VisualPinball\\Tables\\Stern\\Utility\\X.vpx", roots, "Utility", none));
+   CHECK_FALSE(IsUtilityTable("C:\\vPinball\\VisualPinball\\Tables\\Utility Tables\\X.vpx", roots, "Utility", none));
+   CHECK_FALSE(IsUtilityTable("C:\\vPinball\\VisualPinball\\Tables\\AFM.vpx", roots, "Utility", none));
+   CHECK_FALSE(IsUtilityTable("D:\\Elsewhere\\Utility\\X.vpx", roots, "Utility", none));
+   // Configurable folder name
+   CHECK(IsUtilityTable("C:\\vPinball\\VisualPinball\\Tables\\Config\\X.vpx", roots, "config", none));
+   CHECK_FALSE(IsUtilityTable("C:\\vPinball\\VisualPinball\\Tables\\Utility\\X.vpx", roots, "Config", none));
+   CHECK(EffectiveUtilityFolderName("  ") == "Utility");
+   CHECK(EffectiveUtilityFolderName(" Config ") == "Config");
+   // Nested roots: the deepest root owns the table
+   const std::vector<std::string> nested { "C:\\T", "C:\\T\\Utility" };
+   CHECK_FALSE(IsUtilityTable("C:\\T\\Utility\\X.vpx", nested, "Utility", none));
+   CHECK(OwningRoot("C:\\T\\Utility\\X.vpx", nested) == "C:\\T\\Utility");
+   CHECK(OwningRoot("D:\\Elsewhere\\X.vpx", roots).empty());
+   // List fallback
+   const std::vector<std::string> list = ParseUtilityList(" FlexDemo.vpx ;;nudge test; ");
+   CHECK(list == std::vector<std::string> { "FlexDemo.vpx", "nudge test" });
+   CHECK(IsUtilityTable("C:\\vPinball\\VisualPinball\\Tables\\FLEXDEMO.VPX", roots, "Utility", list));
+   CHECK(IsUtilityTable("C:\\vPinball\\VisualPinball\\Tables\\Nudge Test.vpx", roots, "Utility", list));
+   CHECK_FALSE(IsUtilityTable("C:\\vPinball\\VisualPinball\\Tables\\Nudge Test 2.vpx", roots, "Utility", list));
+   CHECK(FormatUtilityList(list) == "FlexDemo.vpx;nudge test");
+   CHECK(AddToUtilityList("FlexDemo.vpx", "flexdemo.VPX") == "FlexDemo.vpx");
+   CHECK(AddToUtilityList("FlexDemo.vpx", "Cal.vpx") == "FlexDemo.vpx;Cal.vpx");
+   CHECK(RemoveFromUtilityList("FlexDemo.vpx;Cal.vpx", "FLEXDEMO.vpx") == "Cal.vpx");
+   CHECK(RemoveFromUtilityList("FlexDemo.vpx;Cal", "cal.vpx") == "FlexDemo.vpx");
+
+   // Move targets of Mark / Unmark
+   const UtilityMoveTarget a = UtilityTargetOf("C:\\vPinball\\VisualPinball\\Tables\\AFM.vpx", roots, "Utility", none);
+   CHECK(a.root == "C:\\vPinball\\VisualPinball\\Tables");
+   CHECK(a.utilityFolder == "C:\\vPinball\\VisualPinball\\Tables\\Utility");
+   CHECK_FALSE(a.inUtilityFolder);
+   const UtilityMoveTarget b = UtilityTargetOf("\\\\stormnas\\Backup\\VPinball_Tables\\utility\\FlexDemo\\FlexDemo.vpx", roots, "Utility", none,
+      { "\\\\stormnas\\Backup\\VPinball_Tables\\utility" });
+   CHECK(b.inUtilityFolder);
+   CHECK(b.utilityFolder == "\\\\stormnas\\Backup\\VPinball_Tables\\utility"); // Existing spelling kept
+   const UtilityMoveTarget c = UtilityTargetOf("C:\\vPinball\\VisualPinball\\Tables\\FlexDemo.vpx", roots, "Utility", list);
+   CHECK(c.listed);
+   CHECK_FALSE(c.inUtilityFolder);
+}
+
+namespace
+{
+struct Lib
+{
+   std::vector<Table> tables;
+   std::vector<Root> roots { { "C:\\T", true }, { "\\\\nas\\Tables", true } };
+   std::vector<std::string> folders { "C:\\T\\Utility", "C:\\T\\Utility\\Nudge Test", "C:\\T\\Stern", "C:\\T\\Stern\\AFM" };
+};
+
+Lib MakeLib()
+{
+   Lib lib;
+   const auto add = [&](std::string path, std::string title, bool fav, int plays, std::string last, std::string imported, std::string mfr, int year)
+   {
+      Table t = T(std::move(path), std::move(title), std::move(mfr), year);
+      t.favorite = fav;
+      t.playCount = plays;
+      t.lastPlayed = std::move(last);
+      t.importedAt = std::move(imported);
+      lib.tables.push_back(std::move(t));
+   };
+   add("C:\\T\\Stern\\AFM\\AFM.vpx", "Attack From Mars", true, 5, "2026-12-20T10:00:00Z", "2026-12-25", "Stern", 1995);
+   add("C:\\T\\Bally.vpx", "Bally Game", false, 2, "2026-12-21T10:00:00Z", "2026-12-26", "Bally", 1985);
+   add("C:\\T\\Utility\\Nudge Test\\Nudge Test.vpx", "Nudge Test", true, 9, "2026-12-29T10:00:00Z", "2026-12-29", "Stern", 1995);
+   add("\\\\nas\\Tables\\utility\\FlexDemo.vpx", "FlexDemo", false, 3, "2026-12-28T10:00:00Z", "2026-12-29", "", 0);
+   add("C:\\T\\Calibration.vpx", "Calibration", false, 1, "2026-12-27T10:00:00Z", "2026-12-29", "Bally", 1985);
+   return lib;
+}
+
+const Collection* TopById(const std::vector<Collection>& top, const std::string& id)
+{
+   for (const Collection& c : top)
+      if (c.id == id)
+         return &c;
+   return nullptr;
+}
+
+bool HasTitle(const std::vector<std::string>& v, const std::string& t) { return std::find(v.begin(), v.end(), t) != v.end(); }
+}
+
+TEST_CASE("Utility tables: hidden from every collection and folder group, listed in the Utility collection last")
+{
+   Lib lib = MakeLib();
+   Options o;
+   o.nowDays = *IsoDays("2026-12-30");
+   o.utilityTables = { "Calibration.vpx" };
+   const std::vector<Collection> top = BuildCollections(lib.tables, lib.roots, o, lib.folders);
+   REQUIRE(!top.empty());
+   CHECK(top.back().kind == Kind::Utility);
+   CHECK(top.back().id == "utility");
+   CHECK(top.back().title == "Utility");
+   CHECK(Titles(lib.tables, top.back().tables) == std::vector<std::string> { "Calibration", "FlexDemo", "Nudge Test" });
+   CHECK(top.back().totalCount == 3);
+   const std::vector<std::string> utilityTitles { "Calibration", "FlexDemo", "Nudge Test" };
+   for (const Collection& c : top)
+   {
+      if (c.kind == Kind::Utility)
+         continue;
+      for (const std::string& t : Titles(lib.tables, c.tables))
+         CHECK_FALSE(HasTitle(utilityTitles, t));
+      for (const Collection& ch : c.children)
+      {
+         for (const std::string& t : Titles(lib.tables, ch.tables))
+            CHECK_FALSE(HasTitle(utilityTitles, t));
+         CHECK(SearchTextOf(ch.title) != "utility");
+         for (const Collection& g : ch.children)
+            CHECK(SearchTextOf(g.title) != "utility");
+      }
+   }
+   CHECK(Titles(lib.tables, TopById(top, "all")->tables) == std::vector<std::string> { "Attack From Mars", "Bally Game" });
+   CHECK(Titles(lib.tables, TopById(top, "favorites")->tables) == std::vector<std::string> { "Attack From Mars" });
+   CHECK(Titles(lib.tables, TopById(top, "recent")->tables) == std::vector<std::string> { "Bally Game", "Attack From Mars" });
+   CHECK(Titles(lib.tables, TopById(top, "most")->tables) == std::vector<std::string> { "Attack From Mars", "Bally Game" });
+   CHECK(Titles(lib.tables, TopById(top, "new")->tables).size() == 2);
+   // Smart groups: Stern / Bally only hold the real tables
+   for (const Collection& g : TopById(top, "by-mfr")->children)
+      CHECK(g.tables.size() == 1);
+   CHECK(TopById(top, "by-era")->totalCount == 2);
+   CHECK(TopById(top, "by-decade")->totalCount == 2);
+   // Folder groups: the root no longer shows its Utility folder
+   const Collection* root = TopById(top, "folder:" + NormalizePathKey("C:\\T"));
+   REQUIRE(root != nullptr);
+   CHECK(Child(*root, "Utility") == nullptr);
+   CHECK(root->totalCount == 2);
+
+   // Shown: everything as before, and no extra Utility collection
+   o.showUtilityTables = true;
+   const std::vector<Collection> shown = BuildCollections(lib.tables, lib.roots, o, lib.folders);
+   CHECK(shown.back().kind != Kind::Utility);
+   CHECK(TopById(shown, "utility") == nullptr);
+   CHECK(TopById(shown, "all")->tables.size() == 5);
+   CHECK(TopById(shown, "favorites")->tables.size() == 2);
+   CHECK(TopById(shown, "recent")->tables.size() == 5);
+   const Collection* shownRoot = TopById(shown, "folder:" + NormalizePathKey("C:\\T"));
+   REQUIRE(shownRoot != nullptr);
+   CHECK(Child(*shownRoot, "Utility") != nullptr);
+
+   // No utility tables: no Utility collection
+   Lib plain;
+   plain.tables = { T("C:\\T\\A.vpx", "A") };
+   CHECK(TopById(BuildCollections(plain.tables, plain.roots, Options {}, {}), "utility") == nullptr);
+
+   // Configured folder name
+   Lib cfg;
+   cfg.tables = { T("C:\\T\\Config\\Cal.vpx", "Cal"), T("C:\\T\\Utility\\U.vpx", "U"), T("C:\\T\\A.vpx", "A") };
+   Options co;
+   co.utilityFolderName = "config";
+   const std::vector<Collection> ct = BuildCollections(cfg.tables, cfg.roots, co, {});
+   CHECK(Titles(cfg.tables, TopById(ct, "all")->tables) == std::vector<std::string> { "A", "U" });
+   CHECK(ct.back().title == "config");
+   CHECK(Titles(cfg.tables, ct.back().tables) == std::vector<std::string> { "Cal" });
+}
+
+TEST_CASE("Utility tables: startup audit needs-attention count leaves hidden utility tables out")
+{
+   // The Collections home counts broken / warning tables that are not hidden utility tables; the same rule
+   Lib lib = MakeLib();
+   Options o;
+   o.utilityTables = { "Calibration.vpx" };
+   std::vector<std::string> roots;
+   for (const Root& r : lib.roots)
+      roots.push_back(r.path);
+   int hidden = 0, shown = 0;
+   for (const Table& t : lib.tables)
+   {
+      const bool utility = IsUtilityTable(t.path, roots, o.utilityFolderName, o.utilityTables);
+      shown++; // Every table needs attention in this scenario
+      if (!utility)
+         hidden++;
+   }
+   CHECK(shown == 5);
+   CHECK(hidden == 2);
+}

@@ -385,3 +385,47 @@ TEST_CASE("Organizer: executor on real folders (move with assets, stats travel, 
    CHECK_FALSE(ExecuteDelete(DeletePlan {}).ok);
    CHECK_FALSE(ListFolder(tmp.Path("nope")).reachable);
 }
+
+TEST_CASE("Utility tables: Mark as utility and Unmark move the table and its companions with the organizer")
+{
+   namespace Col = VPX::Collections;
+   TempDir tmp;
+   tmp.File("Tables/Nudge Test/Nudge Test.vpx", "table");
+   tmp.File("Tables/Nudge Test/Nudge Test.directb2s", "b2s");
+   tmp.File("Tables/Nudge Test/Nudge Test.ini", "ini");
+   tmp.File("Tables/Nudge Test/pinmame/roms/nudge.zip", "rom");
+   tmp.File("Tables/AFM/AFM.vpx", "afm");
+   const std::string root = tmp.Path("Tables");
+   const std::vector<std::string> roots { root };
+   Context ctx;
+   ctx.roots = roots;
+
+   // Mark: into <root>/Utility (created when missing)
+   Col::UtilityMoveTarget target = Col::UtilityTargetOf(tmp.Path("Tables/Nudge Test/Nudge Test.vpx"), roots, "Utility", {});
+   CHECK(target.root == root);
+   CHECK_FALSE(target.inUtilityFolder);
+   fs::create_directories(target.utilityFolder);
+   MovePlan mark = PlanMoveTable(tmp.Path("Tables/Nudge Test/Nudge Test.vpx"), false, ListFolder(tmp.Path("Tables/Nudge Test")), target.utilityFolder, PathExists(target.utilityFolder), ctx, PathExists);
+   REQUIRE(mark.CanRun());
+   CHECK(ExecuteMove(mark).ok);
+   CHECK(tmp.Exists("Tables/Utility/Nudge Test/Nudge Test.vpx"));
+   CHECK(tmp.Exists("Tables/Utility/Nudge Test/Nudge Test.directb2s"));
+   CHECK(tmp.Exists("Tables/Utility/Nudge Test/Nudge Test.ini"));
+   CHECK(tmp.Exists("Tables/Utility/Nudge Test/pinmame/roms/nudge.zip"));
+   CHECK_FALSE(tmp.Exists("Tables/Nudge Test"));
+   CHECK(Col::IsUtilityTable(mark.newTablePath, roots, "Utility", {}));
+
+   // Unmark: back to the root
+   target = Col::UtilityTargetOf(mark.newTablePath, roots, "Utility", {}, ListGroupFolders(roots));
+   CHECK(target.inUtilityFolder);
+   CHECK(target.utilityFolder == tmp.Path("Tables/Utility"));
+   MovePlan unmark = PlanMoveTable(mark.newTablePath, false, ListFolder(tmp.Path("Tables/Utility/Nudge Test")), target.root, true, ctx, PathExists);
+   REQUIRE(unmark.CanRun());
+   CHECK(ExecuteMove(unmark).ok);
+   CHECK(tmp.Exists("Tables/Nudge Test/Nudge Test.vpx"));
+   CHECK(tmp.Exists("Tables/Nudge Test/Nudge Test.directb2s"));
+   CHECK(tmp.Exists("Tables/Nudge Test/pinmame/roms/nudge.zip"));
+   CHECK_FALSE(tmp.Exists("Tables/Utility/Nudge Test"));
+   CHECK_FALSE(Col::IsUtilityTable(unmark.newTablePath, roots, "Utility", {}));
+   CHECK(tmp.Exists("Tables/AFM/AFM.vpx"));
+}
