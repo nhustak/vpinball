@@ -545,7 +545,7 @@ Result Navigator::Activate(uint64_t nowMs)
    return { Outcome::Entered };
 }
 
-Result Navigator::Back(uint64_t nowMs)
+Result Navigator::Back()
 {
    if (m_pane == Pane::Details)
    {
@@ -568,19 +568,13 @@ Result Navigator::Back(uint64_t nowMs)
       m_button = 0;
       return { Outcome::Exited };
    }
-   if (QuitArmed(nowMs))
-   {
-      m_quitArmedAt = 0;
-      return { Outcome::Quit };
-   }
-   m_quitArmedAt = nowMs == 0 ? 1 : nowMs;
-   return { Outcome::QuitArmed };
+   // Top level: a single Exit / Esc quits at once (the frontend shows "Exiting VPX..." while it closes). The former
+   // press-again-within-3s guard only showed a short toast, so the first press looked ignored.
+   return { Outcome::Quit };
 }
 
 Result Navigator::Apply(Command command, uint64_t nowMs, char letter)
 {
-   if (command != Command::Back && command != Command::None)
-      m_quitArmedAt = 0;
    const int n = static_cast<int>(m_items.size());
    const int cols = Columns();
    const auto moved = [](bool m) { return m ? Result { Outcome::Moved } : Result {}; };
@@ -602,7 +596,7 @@ Result Navigator::Apply(Command command, uint64_t nowMs, char letter)
       case Command::PageDown: return MoveButton(buttons, false);
       case Command::Activate: return RunButton(FocusedButton(), nowMs);
       case Command::SwitchPane:
-      case Command::Back: return Back(nowMs);
+      case Command::Back: return Back();
       default: break; // Other commands act like in the items pane
       }
    }
@@ -647,7 +641,7 @@ Result Navigator::Apply(Command command, uint64_t nowMs, char letter)
       return {};
    }
    case Command::Activate: return Activate(nowMs);
-   case Command::Back: return Back(nowMs);
+   case Command::Back: return Back();
    case Command::ToggleFavorite:
    {
       const std::optional<int> t = FocusedTable();

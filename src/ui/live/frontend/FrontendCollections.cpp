@@ -1527,9 +1527,8 @@ struct CollectionsState
          Notify("Rescanning the table folders...", 2000);
          AfterDiskChange();
          return false;
-      case Col::Outcome::QuitArmed: Notify("Press Exit again to quit", static_cast<int>(Col::Navigator::kQuitConfirmMs)); return false;
       case Col::Outcome::Quit:
-         ui.m_player->SetCloseState(Player::CS_CLOSE_APP);
+         ui.m_liveUI.RequestExit(Player::CS_CLOSE_APP, "frontend Back");
          return true;
       case Col::Outcome::ViewChanged: g_settingsService.GetActiveSettings().SetFrontend_CollectionsListView(nav.ListView(), false); return false;
       default: return false;
@@ -1839,8 +1838,16 @@ bool FrontendUI::OnCollectionsBack()
    }
    const Col::Result result = st.nav.Apply(Col::Command::Back, NowTicks());
    st.filterText = st.nav.Filter();
+   switch (result.outcome)
+   {
+   case Col::Outcome::PaneChanged: PLOGI << "Collections: Exit / Esc left the details panel"; break;
+   case Col::Outcome::FilterChanged: PLOGI << "Collections: Exit / Esc cleared the quick filter"; break;
+   case Col::Outcome::Exited: PLOGI << "Collections: Exit / Esc went up one collection (depth " << st.nav.Depth() << ')'; break;
+   case Col::Outcome::Quit: PLOGI << "Collections: Exit / Esc at the top level: quitting"; break;
+   default: break;
+   }
    if (result.outcome == Col::Outcome::Quit)
-      return false; // Closes the application
+      return false; // Closes the application (with the "Exiting VPX..." overlay)
    st.ApplyResult(result);
    return true;
 }
@@ -1914,6 +1921,8 @@ void FrontendUI::HandleCollectionsInput(bool leftFlipper, bool rightFlipper, con
          st.nav.SetFilter(st.filterText);
          continue;
       }
+      if (in == In::Backspace && st.nav.BackWouldQuit())
+         continue; // Quitting takes Exit / Esc: a stray Backspace (e.g. typing in the filter) never closes VPX
       const Col::Command command = Col::MapInput(in, actions);
       if (command == Col::Command::None)
          continue;

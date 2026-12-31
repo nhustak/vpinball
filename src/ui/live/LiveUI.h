@@ -18,6 +18,7 @@
 #include "BallControl.h"
 #include "DebuggerUI.h"
 #include "TableBrowserView.h"
+#include "utils/ExitFeedback.h"
 #include "utils/ExitGuard.h"
 #include "utils/InputLayers.h"
 #include "utils/UpdateInstallFlow.h"
@@ -100,6 +101,10 @@ public:
    // this file / Force quit) instead. Returns true when the quit is held by the dialog (Player::SetCloseState).
    bool GuardQuit(int closeState);
    bool IsQuitGuardOpen() const { return m_exitGuard.IsOpen(); }
+   // Quits with visible feedback: shows "Exiting VPX..." on the active display at once and applies the close once that
+   // overlay was presented (bounded by VPX::ExitFeedback::kMaxHoldMs). A table install still asks first (GuardQuit).
+   void RequestExit(int closeState, const char *source);
+   bool IsExitPending() const { return m_exitFeedback.IsPending(); }
    // Cabinet buttons routed by InputManager while the quit guard dialog owns input
    void OnQuitGuardInput(VPX::InputLayers::PromptCommand command);
    // Cabinet buttons routed by InputManager while the "Update available" prompt owns input
@@ -258,6 +263,8 @@ private:
    VPX::InputLayers::PromptCommand m_updatePromptPendingCommand = VPX::InputLayers::PromptCommand::None;
    // Quit guard while a table install runs
    VPX::ExitGuard m_exitGuard;
+   VPX::ExitFeedback m_exitFeedback;
+   void UpdateExitFeedback();
    int m_quitGuardCloseState = 0; // Player::CloseState held by the dialog
    VPX::InputLayers::PromptCommand m_quitGuardPendingCommand = VPX::InputLayers::PromptCommand::None;
    void UpdateQuitGuard();

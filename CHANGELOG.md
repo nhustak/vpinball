@@ -4,6 +4,14 @@ Changes made in this fork (Visual Pinball X, Windows x64 BGFX builds). Upstream 
 
 The release workflow (`.github/workflows/fork-release.yml`) uses the section of the version being released as its release notes, so add a section here before cutting a release.
 
+## [v10.9.0-nh.37] - 2026-12-31
+
+### Fixed
+- **Esc / Exit on the frontend quits on the first press, with feedback.** On the Collections home, the first Exit or Esc at the top level only armed a quit and showed a small "Press Exit again to quit" toast for 3 seconds, so the press looked ignored and it took two or three presses to leave VPX. A single Exit / Esc (keyboard or the cabinet Exit button) at the top level now quits at once. A centered "Exiting VPX..." panel appears immediately on the active display, on top of everything and sized for 8K and 32:9 screens, and stays on screen while VPX closes. Inside a collection, in the details panel or with a quick filter, Esc still steps back one level first, as the on-screen hints say. Backspace never quits.
+- The close is applied once the "Exiting VPX..." panel has been shown (2 frames and at least 120 ms, never more than 500 ms). A table install in progress still asks first. Extra presses while exiting change nothing.
+- vpinball.log now records each Exit / Esc on the Collections home (left the details panel, cleared the filter, went up a collection, or quitting) and the time from the exit request to the close.
+- Unit tests: the exit feedback timing (frame and time minimums, the hold limit, repeated presses, cancel, clock going backwards, the log line) and the single-press quit at the top level after the filter, collection and details panel steps, with the keyboard and the cabinet controls.
+
 ## [v10.9.0-nh.35] - 2026-12-31
 
 ### Fixed
