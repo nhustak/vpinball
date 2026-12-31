@@ -1,6 +1,7 @@
 // license:GPLv3+
 
 #include "McpTools.h"
+#include "CollectionsModel.h"
 
 #include <miniz/miniz.h>
 
@@ -165,7 +166,7 @@ Json ToJson(const TableInfo& t)
       if (!v->empty())
          prov[k] = *v;
    return Json { { "path", t.path }, { "name", t.name }, { "folder", t.folder }, { "group", t.group }, { "vps_id", t.vpsId }, { "is_pack", t.isPack },
-      { "provenance", prov }, { "audit", Json { { "status", t.auditStatus }, { "summary", t.auditSummary } } } };
+      { "provenance", prov }, { "audit", Json { { "status", t.auditStatus }, { "summary", t.auditSummary } } }, { "utility", t.utility } };
 }
 
 TableRef RefFrom(const Json& args)
@@ -567,13 +568,20 @@ void RegisterTools(Server& server, Backend& backend)
          "folder":{"type":"string","description":"Only tables in this folder / group (path or part of it)"},
          "audit":{"type":"string","enum":["any","ok","warning","broken","unknown","problems"],"description":"Audit state filter"},
          "refresh":{"type":"boolean","description":"Rescan the table folders first"},
+         "include_utility":{"type":"boolean","description":"Also list hidden utility tables (calibration, tests, demos). Default: only when Show Utility Tables is on"},
          "limit":{"type":"integer","minimum":1,"maximum":2000,"description":"Default 200"},
          "offset":{"type":"integer","minimum":0}},"additionalProperties":false})J"),
       true, false,
       [b](const Json& args)
       {
          TableFilter f { args.value("filter", std::string()), args.value("folder", std::string()), args.value("audit", std::string()) };
-         const std::vector<TableInfo> all = b->ListTables(args.value("refresh", false));
+         std::vector<TableInfo> all = b->ListTables(args.value("refresh", false));
+         const bool hidden = std::ranges::any_of(all, [](const TableInfo& t) { return t.utilityHidden; });
+         size_t utilityCount = 0;
+         if (hidden && !args.value("include_utility", false))
+         {
+            std::erase_if(all, [&](const TableInfo& t) { if (t.utility) utilityCount++; return t.utility; });
+         }
          std::vector<const TableInfo*> hits;
          std::set<std::string> groups;
          for (const TableInfo& t : all)
@@ -592,7 +600,7 @@ void RegisterTools(Server& server, Backend& backend)
          Json audit = Json::object();
          for (const auto& [k, v] : counts)
             audit[k] = v;
-         return ToolResult::Object(Json { { "total_installed", all.size() }, { "matched", hits.size() }, { "offset", offset }, { "returned", tables.size() },
+         return ToolResult::Object(Json { { "total_installed", all.size() }, { "utility_hidden", utilityCount }, { "matched", hits.size() }, { "offset", offset }, { "returned", tables.size() },
             { "audit_counts", audit }, { "groups", Strings(std::vector<std::string>(groups.begin(), groups.end())) }, { "tables", tables } });
       } });
 
@@ -613,7 +621,8 @@ void RegisterTools(Server& server, Backend& backend)
          if (all)
          {
             for (const TableInfo& t : b->ListTables(false))
-               paths.push_back(t.path);
+               if (!t.utilityHidden || !t.utility)
+                  paths.push_back(t.path);
          }
          else
             for (const Json& p : args["paths"])

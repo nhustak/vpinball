@@ -269,6 +269,160 @@ std::optional<std::vector<std::string>> RelativeComponents(std::string_view root
    return parts;
 }
 
+
+// Utility tables ---------------------------------------------------------------------------------
+
+namespace
+{
+std::string FileNameOf(std::string_view path)
+{
+   size_t i = path.size();
+   while (i > 0 && !IsSep(path[i - 1]))
+      i--;
+   return std::string(path.substr(i));
+}
+
+std::string StemOf(std::string_view name)
+{
+   const size_t dot = name.find_last_of('.');
+   return dot == std::string_view::npos || dot == 0 ? std::string(name) : std::string(name.substr(0, dot));
+}
+
+std::string JoinUtility(const std::string& base, const std::string& part)
+{
+   if (base.empty())
+      return part;
+   const char* sep = base.find('\\') == std::string::npos && base.find('/') != std::string::npos ? "/" : "\\";
+   return base + (IsSep(base.back()) ? "" : sep) + part;
+}
+
+// Index of the deepest root containing folder, -1 when none
+int DeepestRoot(std::string_view folder, const std::vector<std::string>& roots)
+{
+   int owner = -1;
+   size_t ownerLen = 0;
+   for (size_t r = 0; r < roots.size(); r++)
+   {
+      const size_t len = NormalizePathKey(roots[r]).size();
+      if (RelativeComponents(roots[r], folder) && (owner < 0 || len > ownerLen))
+      {
+         owner = static_cast<int>(r);
+         ownerLen = len;
+      }
+   }
+   return owner;
+}
+}
+
+std::string EffectiveUtilityFolderName(std::string_view configured)
+{
+   const std::string t = Trim(configured);
+   return t.empty() ? std::string("Utility") : t;
+}
+
+std::vector<std::string> ParseUtilityList(std::string_view list)
+{
+   std::vector<std::string> out;
+   size_t start = 0;
+   while (start <= list.size())
+   {
+      size_t end = list.find(';', start);
+      if (end == std::string_view::npos)
+         end = list.size();
+      const std::string item = Trim(list.substr(start, end - start));
+      if (!item.empty() && !UtilityListContains(out, item))
+         out.push_back(item);
+      if (end == list.size())
+         break;
+      start = end + 1;
+   }
+   return out;
+}
+
+std::string FormatUtilityList(const std::vector<std::string>& names)
+{
+   std::string out;
+   for (const std::string& n : names)
+   {
+      if (!out.empty())
+         out += ';';
+      out += n;
+   }
+   return out;
+}
+
+bool UtilityListContains(const std::vector<std::string>& names, std::string_view fileName)
+{
+   const std::string f = Lower(Trim(fileName));
+   const std::string stem = Lower(StemOf(Trim(fileName)));
+   for (const std::string& n : names)
+   {
+      const std::string l = Lower(Trim(n));
+      if (l == f || l == stem || Lower(StemOf(l)) == f)
+         return true;
+   }
+   return false;
+}
+
+std::string AddToUtilityList(std::string_view list, std::string_view fileName)
+{
+   std::vector<std::string> names = ParseUtilityList(list);
+   if (!UtilityListContains(names, fileName))
+      names.push_back(std::string(Trim(fileName)));
+   return FormatUtilityList(names);
+}
+
+std::string RemoveFromUtilityList(std::string_view list, std::string_view fileName)
+{
+   std::vector<std::string> names = ParseUtilityList(list);
+   std::erase_if(names, [&](const std::string& n) { return UtilityListContains({ n }, fileName); });
+   return FormatUtilityList(names);
+}
+
+std::string OwningRoot(std::string_view tablePath, const std::vector<std::string>& roots)
+{
+   const int r = DeepestRoot(ParentFolder(tablePath), roots);
+   return r < 0 ? std::string() : roots[static_cast<size_t>(r)];
+}
+
+bool IsInUtilityFolder(std::string_view tablePath, const std::vector<std::string>& roots, std::string_view folderName)
+{
+   const std::string folder = ParentFolder(tablePath);
+   const int r = DeepestRoot(folder, roots);
+   if (r < 0)
+      return false;
+   const std::optional<std::vector<std::string>> rel = RelativeComponents(roots[static_cast<size_t>(r)], folder);
+   return rel && !rel->empty() && Lower((*rel)[0]) == Lower(EffectiveUtilityFolderName(folderName));
+}
+
+bool IsUtilityTable(std::string_view tablePath, const std::vector<std::string>& roots, std::string_view folderName, const std::vector<std::string>& utilityList)
+{
+   return IsInUtilityFolder(tablePath, roots, folderName) || UtilityListContains(utilityList, FileNameOf(tablePath));
+}
+
+UtilityMoveTarget UtilityTargetOf(std::string_view tablePath, const std::vector<std::string>& roots, std::string_view folderName, const std::vector<std::string>& utilityList,
+   const std::vector<std::string>& folders)
+{
+   UtilityMoveTarget t;
+   t.root = OwningRoot(tablePath, roots);
+   t.listed = UtilityListContains(utilityList, FileNameOf(tablePath));
+   if (t.root.empty())
+      return t;
+   const std::string name = EffectiveUtilityFolderName(folderName);
+   t.utilityFolder = JoinUtility(t.root, name);
+   for (const std::string& f : folders)
+   {
+      const std::optional<std::vector<std::string>> rel = RelativeComponents(t.root, f);
+      if (rel && rel->size() == 1 && Lower((*rel)[0]) == Lower(name))
+      {
+         t.utilityFolder = f;
+         break;
+      }
+   }
+   t.inUtilityFolder = IsInUtilityFolder(tablePath, roots, folderName);
+   return t;
+}
+
 // Collections ------------------------------------------------------------------------------------
 
 std::vector<int> SortedByTitle(const std::vector<Table>& tables, std::vector<int> indices)
@@ -277,11 +431,11 @@ std::vector<int> SortedByTitle(const std::vector<Table>& tables, std::vector<int
    return indices;
 }
 
-std::vector<int> RecentlyPlayed(const std::vector<Table>& tables, size_t limit)
+std::vector<int> RecentlyPlayed(const std::vector<Table>& tables, size_t limit, bool hideUtility)
 {
    std::vector<int> out;
    for (int i = 0; i < static_cast<int>(tables.size()); i++)
-      if (!tables[i].lastPlayed.empty())
+      if (!tables[i].lastPlayed.empty() && !(hideUtility && tables[i].utility))
          out.push_back(i);
    std::sort(out.begin(), out.end(),
       [&](int a, int b)
@@ -295,11 +449,11 @@ std::vector<int> RecentlyPlayed(const std::vector<Table>& tables, size_t limit)
    return out;
 }
 
-std::vector<int> MostPlayed(const std::vector<Table>& tables, size_t limit)
+std::vector<int> MostPlayed(const std::vector<Table>& tables, size_t limit, bool hideUtility)
 {
    std::vector<int> out;
    for (int i = 0; i < static_cast<int>(tables.size()); i++)
-      if (tables[i].playCount > 0)
+      if (tables[i].playCount > 0 && !(hideUtility && tables[i].utility))
          out.push_back(i);
    std::sort(out.begin(), out.end(),
       [&](int a, int b)
@@ -315,7 +469,7 @@ std::vector<int> MostPlayed(const std::vector<Table>& tables, size_t limit)
    return out;
 }
 
-std::vector<int> NewDownloads(const std::vector<Table>& tables, int64_t nowDays, int windowDays)
+std::vector<int> NewDownloads(const std::vector<Table>& tables, int64_t nowDays, int windowDays, bool hideUtility)
 {
    std::vector<int> out;
    if (windowDays <= 0)
@@ -324,7 +478,7 @@ std::vector<int> NewDownloads(const std::vector<Table>& tables, int64_t nowDays,
    {
       const std::optional<int64_t> days = IsoDays(tables[i].importedAt);
       // A date slightly in the future (clock skew) still counts as new
-      if (days && nowDays - *days < windowDays)
+      if (days && nowDays - *days < windowDays && !(hideUtility && tables[i].utility))
          out.push_back(i);
    }
    std::sort(out.begin(), out.end(),
@@ -382,7 +536,8 @@ bool IsAssetFolderName(std::string_view name)
    return std::any_of(std::begin(kAssets), std::end(kAssets), [&n](const char* a) { return n == a; });
 }
 
-std::vector<Collection> FolderTree(const std::vector<Table>& tables, const std::vector<Root>& roots, const std::vector<std::string>& folders)
+std::vector<Collection> FolderTree(const std::vector<Table>& tables, const std::vector<Root>& roots, const std::vector<std::string>& folders, bool hideUtility,
+   std::string_view utilityFolderName)
 {
    std::vector<Collection> out;
    // Folders directly holding a table file: each is a table (or, holding several, a group of loose tables)
@@ -391,8 +546,18 @@ std::vector<Collection> FolderTree(const std::vector<Table>& tables, const std::
    for (size_t t = 0; t < tables.size(); t++)
    {
       tableFolder[t] = ParentFolder(tables[t].path);
-      tablesPerFolder[NormalizePathKey(tableFolder[t])]++;
+      if (!(hideUtility && tables[t].utility))
+         tablesPerFolder[NormalizePathKey(tableFolder[t])]++;
    }
+   const std::string utilityName = Lower(EffectiveUtilityFolderName(utilityFolderName));
+   // Hidden utility tables: the utility folder directly under a root is not a group
+   const auto isUtilityGroup = [&](size_t r, const std::string& folder) -> bool
+   {
+      if (!hideUtility)
+         return false;
+      const std::optional<std::vector<std::string>> rel = RelativeComponents(roots[r].path, folder);
+      return rel && !rel->empty() && Lower((*rel)[0]) == utilityName;
+   };
    // Each table / folder belongs to the deepest root containing it (nested roots are allowed)
    const auto ownerRoot = [&roots](const std::string& folder) -> int
    {
@@ -452,11 +617,13 @@ std::vector<Collection> FolderTree(const std::vector<Table>& tables, const std::
          return node;
       };
       for (const std::string& folder : folders)
-         if (ownerRoot(folder) == static_cast<int>(r))
+         if (ownerRoot(folder) == static_cast<int>(r) && !isUtilityGroup(r, folder))
             walk(folder, true);
       for (size_t t = 0; t < tables.size(); t++)
       {
          if (ownerRoot(tableFolder[t]) != static_cast<int>(r))
+            continue;
+         if (hideUtility && tables[t].utility)
             continue;
          const auto tf = tablesPerFolder.find(NormalizePathKey(tableFolder[t]));
          // A table alone in its folder belongs to the group above that folder; several tables sharing
@@ -495,12 +662,14 @@ std::vector<std::pair<const Collection*, int>> FlattenGroups(const std::vector<C
    return out;
 }
 
-std::vector<Collection> GroupByManufacturer(const std::vector<Table>& tables)
+std::vector<Collection> GroupByManufacturer(const std::vector<Table>& tables, bool hideUtility)
 {
    std::map<std::string, std::pair<std::string, std::vector<int>>> groups; // lower -> (label, tables)
    std::vector<int> unknown;
    for (int i = 0; i < static_cast<int>(tables.size()); i++)
    {
+      if (hideUtility && tables[i].utility)
+         continue;
       const std::string m = EffectiveManufacturer(tables[i]);
       if (m.empty())
       {
@@ -520,12 +689,14 @@ std::vector<Collection> GroupByManufacturer(const std::vector<Table>& tables)
    return out;
 }
 
-std::vector<Collection> GroupByDecade(const std::vector<Table>& tables)
+std::vector<Collection> GroupByDecade(const std::vector<Table>& tables, bool hideUtility)
 {
    std::map<int, std::vector<int>> groups;
    std::vector<int> unknown;
    for (int i = 0; i < static_cast<int>(tables.size()); i++)
    {
+      if (hideUtility && tables[i].utility)
+         continue;
       const int y = EffectiveYear(tables[i]);
       if (y < 1000)
          unknown.push_back(i);
@@ -540,11 +711,15 @@ std::vector<Collection> GroupByDecade(const std::vector<Table>& tables)
    return out;
 }
 
-std::vector<Collection> GroupByEra(const std::vector<Table>& tables)
+std::vector<Collection> GroupByEra(const std::vector<Table>& tables, bool hideUtility)
 {
    std::vector<int> groups[5];
    for (int i = 0; i < static_cast<int>(tables.size()); i++)
+   {
+      if (hideUtility && tables[i].utility)
+         continue;
       groups[static_cast<int>(EraOf(tables[i]))].push_back(i);
+   }
    static constexpr const char* kIds[5] = { "era:em", "era:ss", "era:dmd", "era:modern", "era:unknown" };
    std::vector<Collection> out;
    for (int e = 0; e < 5; e++)
@@ -557,9 +732,17 @@ std::vector<Collection> GroupByEra(const std::vector<Table>& tables)
    return out;
 }
 
-std::vector<Collection> BuildCollections(const std::vector<Table>& tables, const std::vector<Root>& roots, const Options& options, const std::vector<std::string>& folders)
+std::vector<Collection> BuildCollections(const std::vector<Table>& inTables, const std::vector<Root>& roots, const Options& options, const std::vector<std::string>& folders)
 {
    std::vector<Collection> top;
+   std::vector<Table> classified = inTables;
+   std::vector<std::string> rootPaths;
+   for (const Root& r : roots)
+      rootPaths.push_back(r.path);
+   for (Table& t : classified)
+      t.utility = t.utility || IsUtilityTable(t.path, rootPaths, options.utilityFolderName, options.utilityTables);
+   const std::vector<Table>& tables = classified;
+   const bool hideUtility = !options.showUtilityTables;
    const auto add = [&top](Kind kind, std::string id, std::string title, std::vector<int> list, bool alphabetical)
    {
       Collection c;
@@ -574,17 +757,19 @@ std::vector<Collection> BuildCollections(const std::vector<Table>& tables, const
    std::vector<int> favorites, all;
    for (int i = 0; i < static_cast<int>(tables.size()); i++)
    {
+      if (hideUtility && tables[i].utility)
+         continue;
       all.push_back(i);
       if (tables[i].favorite)
          favorites.push_back(i);
    }
    add(Kind::Favorites, "favorites", "Favorites", SortedByTitle(tables, favorites), true);
-   add(Kind::RecentlyPlayed, "recent", "Recently Played", RecentlyPlayed(tables, options.recentLimit), false);
-   add(Kind::MostPlayed, "most", "Most Played", MostPlayed(tables, options.mostPlayedLimit), false);
-   add(Kind::NewDownloads, "new", "New Downloads", NewDownloads(tables, options.nowDays, options.newDownloadsDays), false);
+   add(Kind::RecentlyPlayed, "recent", "Recently Played", RecentlyPlayed(tables, options.recentLimit, hideUtility), false);
+   add(Kind::MostPlayed, "most", "Most Played", MostPlayed(tables, options.mostPlayedLimit, hideUtility), false);
+   add(Kind::NewDownloads, "new", "New Downloads", NewDownloads(tables, options.nowDays, options.newDownloadsDays, hideUtility), false);
    top.back().subtitle = "Imported in the last " + std::to_string(options.newDownloadsDays) + " days";
    add(Kind::AllTables, "all", "All Tables", SortedByTitle(tables, all), true);
-   for (Collection& folder : FolderTree(tables, roots, folders))
+   for (Collection& folder : FolderTree(tables, roots, folders, hideUtility, options.utilityFolderName))
       top.push_back(std::move(folder));
    const auto addSmart = [&top](Kind kind, std::string id, std::string title, std::vector<Collection> groups)
    {
@@ -596,9 +781,27 @@ std::vector<Collection> BuildCollections(const std::vector<Table>& tables, const
       ComputeTotals(c);
       top.push_back(std::move(c));
    };
-   addSmart(Kind::ByManufacturer, "by-mfr", "By Manufacturer", GroupByManufacturer(tables));
-   addSmart(Kind::ByDecade, "by-decade", "By Decade", GroupByDecade(tables));
-   addSmart(Kind::ByEra, "by-era", "By Era", GroupByEra(tables));
+   addSmart(Kind::ByManufacturer, "by-mfr", "By Manufacturer", GroupByManufacturer(tables, hideUtility));
+   addSmart(Kind::ByDecade, "by-decade", "By Decade", GroupByDecade(tables, hideUtility));
+   addSmart(Kind::ByEra, "by-era", "By Era", GroupByEra(tables, hideUtility));
+   if (hideUtility)
+   {
+      std::vector<int> utility;
+      for (int i = 0; i < static_cast<int>(tables.size()); i++)
+         if (tables[i].utility)
+            utility.push_back(i);
+      if (!utility.empty())
+      {
+         Collection c;
+         c.kind = Kind::Utility;
+         c.id = "utility";
+         c.title = EffectiveUtilityFolderName(options.utilityFolderName);
+         c.subtitle = "Calibration, test and demo tables (hidden from the other collections)";
+         c.tables = SortedByTitle(tables, utility);
+         c.totalCount = static_cast<int>(c.tables.size());
+         top.push_back(std::move(c));
+      }
+   }
    return top;
 }
 
