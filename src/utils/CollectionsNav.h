@@ -118,6 +118,7 @@ enum class DetailButton : uint8_t
    TableActions,
    OpenSource,    // The table's source page (where it was downloaded from)
    CheckNewer,    // Compare the installed version with the VPS catalog
+   Audit,         // Table health audit: findings and their fix actions
    MoveTable,
    DeleteTable,
    OpenGroup,
@@ -173,6 +174,7 @@ enum class Outcome : uint8_t
    RenameGroup,   // Name entry for groupId
    DeleteGroup,   // Delete confirmation for groupId
    Refresh,       // Rescan the table folders
+   Audit,         // Open the table health audit of the table
    QuitArmed,     // Back at the top level: press again to quit
    Quit,
 };

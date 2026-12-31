@@ -2,6 +2,7 @@
 
 #include "core/stdafx.h"
 #include "TableBrowserView.h"
+#include "utils/TableHealthAuditRuntime.h"
 
 #include "core/player.h"
 #include "core/SettingsService.h"
@@ -183,6 +184,16 @@ void TableBrowserView::Open(const std::string& returnPage, bool downloadsView)
    auto& service = TableBrowserService::GetInstance();
    service.RequestCatalog(false);
    service.RequestLibraryScan();
+}
+
+void TableBrowserView::ShowQuery(const std::string& query)
+{
+   m_query = query;
+   m_hideInstalled = false; // The table is installed: it must stay listed
+   m_downloadsOnly = false;
+   m_list.selected = 0;
+   m_scrollListToSelected = true;
+   RefreshFilter();
 }
 
 void TableBrowserView::Close()
@@ -1006,6 +1017,21 @@ void TableBrowserView::RenderList(float width, float height)
             const bool inLibrary = service.IsInLibrary(g);
             // Long names end with "..." inside the list column (full name in the details pane)
             const string name = TableBrowserLayout::Ellipsize(g.DisplayName(), rowWidth - (inLibrary ? libraryIconW : 0.f), kMeasure);
+            string healthBadge;
+            ImU32 healthColor = 0;
+            if (inLibrary)
+            {
+               const string path = TableBrowserService::GetInstance().InstalledTablePath(g);
+               if (!path.empty())
+               {
+                  const VPX::TableHealth::Status hs = VPX::TableHealth::SharedCache().StatusOf(PathFromUTF8OrString(path));
+                  if (const char* b = VPX::TableHealth::BadgeText(hs); b[0] != '\0')
+                  {
+                     healthBadge = string("  ") + b;
+                     healthColor = hs == VPX::TableHealth::Status::Broken ? IM_COL32(240, 112, 100, 255) : hs == VPX::TableHealth::Status::Warning ? IM_COL32(240, 190, 80, 255) : IM_COL32(130, 214, 158, 255);
+                  }
+               }
+            }
             const string label = std::format("{}{}###row", name, inLibrary ? "  " ICON_LC_FOLDER : "");
             if (ImGui::Selectable(label.c_str(), selected))
             {
@@ -1014,6 +1040,12 @@ void TableBrowserView::RenderList(float width, float height)
             }
             if (inLibrary && m_lastInput.ShowTooltips() && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
                ImGui::SetTooltip("Already in your table library");
+            if (!healthBadge.empty())
+            {
+               const ImVec2 mn = ImGui::GetItemRectMin(), mx = ImGui::GetItemRectMax();
+               const float bw = ImGui::CalcTextSize(healthBadge.c_str()).x;
+               ImGui::GetWindowDrawList()->AddText(ImVec2(mx.x - bw - 4.f, mn.y + (mx.y - mn.y - ImGui::GetTextLineHeight()) * 0.5f), healthColor, healthBadge.c_str());
+            }
             if (selected && listFocused)
                ImGui::GetWindowDrawList()->AddRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), kFocusColor, 3.f, 0, 2.5f * m_liveUI.GetDPI());
             if (selected && m_scrollListToSelected)
@@ -1050,6 +1082,7 @@ void TableBrowserView::RenderDetails(const Vps::Game& game, float dpi)
    RenderChecklist(game, checklistTable);
    ImGui::Separator();
    RenderSource(game);
+   RenderAudit(game);
 
    const auto ranked = Vps::RankTableFiles(game, m_vpxOnly);
    ImGui::Text("Tables (%d)", static_cast<int>(ranked.size()));
@@ -1319,6 +1352,72 @@ void TableBrowserView::RenderChecklist(const Vps::Game& game, size_t tableIndex)
       ImGui::PopID();
    }
    ImGui::EndTable();
+}
+
+
+void TableBrowserView::RenderAudit(const Vps::Game& game)
+{
+   namespace Health = VPX::TableHealth;
+   const string installed = TableBrowserService::GetInstance().InstalledTablePath(game);
+   if (installed.empty())
+      return;
+   const std::filesystem::path table = PathFromUTF8OrString(installed);
+   // Debounce: audit once the selection has settled for 300 ms
+   static string s_focus;
+   static uint64_t s_since = 0;
+   const uint64_t now = SDL_GetTicks();
+   if (s_focus != installed)
+   {
+      s_focus = installed;
+      s_since = now;
+      return;
+   }
+   if (now - s_since >= 300)
+      Health::RequestAudit(table);
+   const Health::Status status = Health::SharedCache().StatusOf(table);
+   const std::optional<Health::Report> rep = Health::CachedReport(table);
+   const char* badge = Health::BadgeText(status);
+   ImGui::Text("Audit of the installed table");
+   ImGui::SameLine();
+   if (badge[0] != '\0')
+      Badge(status == Health::Status::Broken ? "BROKEN" : status == Health::Status::Warning ? "WARNING" : "OK",
+         status == Health::Status::Broken ? IM_COL32(170, 30, 30, 255) : status == Health::Status::Warning ? IM_COL32(190, 130, 20, 255) : IM_COL32(30, 120, 60, 255));
+   else
+      ImGui::TextDisabled("checking...");
+   if (rep)
+   {
+      ImGui::PushTextWrapPos(0.f);
+      const std::vector<string> lines = rep->Lines();
+      for (size_t i = 1; i < lines.size(); i++)
+         ImGui::TextDisabled("%s", lines[i].c_str());
+      ImGui::PopTextWrapPos();
+      int k = 0;
+      for (const Health::Finding& f : rep->findings)
+      {
+         k++;
+         if (f.action == Health::Action::OpenRomsFolder || f.action == Health::Action::OpenFolder)
+         {
+            const std::filesystem::path folder = f.folder;
+            const string label = (f.action == Health::Action::OpenRomsFolder ? ICON_LC_FOLDER_OPEN " Open ROMs folder"s : ICON_LC_FOLDER_OPEN " Open folder"s) + "##audit" + std::to_string(k);
+            if (Control(Kind::ChecklistOpen, 200000 + k, true, ImGui::SmallButton(label.c_str())))
+               Health::OpenFolderInShell(folder);
+            ImGui::SameLine();
+            ImGui::TextDisabled("%s", f.summary.c_str());
+         }
+         else if (f.action == Health::Action::FindInBrowser)
+         {
+            const string query = f.browserQuery;
+            const string label = ICON_LC_SEARCH " Find in Table Browser##audit" + std::to_string(k);
+            if (Control(Kind::ChecklistOpen, 200000 + k, true, ImGui::SmallButton(label.c_str())))
+               ShowQuery(query);
+            ImGui::SameLine();
+            ImGui::TextDisabled("%s", f.summary.c_str());
+         }
+      }
+   }
+   if (Control(Kind::ChecklistOpen, 200000, true, ImGui::SmallButton(ICON_LC_REFRESH_CW " Re-check")))
+      Health::RecheckTable(table);
+   ImGui::Separator();
 }
 
 void TableBrowserView::RenderSource(const Vps::Game& game)

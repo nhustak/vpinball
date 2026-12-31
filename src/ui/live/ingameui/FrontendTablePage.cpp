@@ -41,6 +41,7 @@ void FrontendTablePage::BuildPage()
                m_player->m_liveUI->PushNotification(error, 5000);
          }));
    }
+   AddItem(std::make_unique<InGameUIItem>("Table Audit"s, "Check the selected table for a missing ROM, missing scripts or a missing backglass."s, "table/audit"s));
    AddItem(std::make_unique<InGameUIItem>("Rescan tables"s, ""s,
       [this, &frontend]()
       {

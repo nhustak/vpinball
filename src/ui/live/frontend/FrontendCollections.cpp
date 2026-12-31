@@ -21,6 +21,7 @@
 #include "utils/TableOrganizer.h"
 #include "utils/TableProvenance.h"
 #include "utils/VpsCatalog.h"
+#include "utils/TableHealthAuditRuntime.h"
 
 #include <atomic>
 #include <cctype>
@@ -38,6 +39,8 @@
 
 namespace VPX::Frontend
 {
+namespace Health = VPX::TableHealth;
+
 
 namespace Col = VPX::Collections;
 namespace Org = VPX::Organizer;
@@ -176,6 +179,7 @@ struct CollectionsState
       PickGroup,
       NameEntry,
       Filter,
+      Audit,
    };
 
    struct PickItem
@@ -235,6 +239,13 @@ struct CollectionsState
    std::function<bool(const string &)> onName;
    string filterText;
    bool comboWasDown = false;
+
+   // Table health audit
+   int auditTable = -1;
+   int auditIndex = 0;
+   std::vector<Health::Finding> auditActions; // One action per finding, then Re-check and Close
+   std::string auditFocusKey;
+   uint64_t auditFocusSince = 0;
 
    // Drawing
    int firstRow = 0;
@@ -928,6 +939,7 @@ struct CollectionsState
          return false;
       case Col::Outcome::OpenSource: OpenSource(r.table); return false;
       case Col::Outcome::CheckNewer: CheckNewer(r.table); return false;
+      case Col::Outcome::Audit: OpenAudit(r.table); return true;
       case Col::Outcome::MoveTable: BeginMoveTable(r.table); return true;
       case Col::Outcome::DeleteTable: BeginDeleteTable(r.table); return true;
       case Col::Outcome::NewGroup: BeginNewGroup(r.groupId); return true;
@@ -946,6 +958,82 @@ struct CollectionsState
       }
    }
 
+
+   // Table health audit dialog ---------------------------------------------------------------------------
+   void BuildAuditActions()
+   {
+      auditActions.clear();
+      if (auditTable >= 0 && auditTable < static_cast<int>(tablePaths.size()))
+         if (const std::optional<Health::Report> rep = Health::CachedReport(tablePaths[auditTable]))
+            for (const Health::Finding &f : rep->findings)
+               if (f.action != Health::Action::None && f.action != Health::Action::Recheck)
+                  auditActions.push_back(f);
+      Health::Finding recheck;
+      recheck.action = Health::Action::Recheck;
+      recheck.summary = "Re-check";
+      auditActions.push_back(recheck);
+      Health::Finding close;
+      close.action = Health::Action::None;
+      close.summary = "Close";
+      auditActions.push_back(close);
+      auditIndex = std::clamp(auditIndex, 0, static_cast<int>(auditActions.size()) - 1);
+   }
+
+   void OpenAudit(int table)
+   {
+      if (table < 0 || table >= static_cast<int>(tablePaths.size()))
+         return;
+      auditTable = table;
+      auditIndex = 0;
+      Health::RequestAudit(tablePaths[table]);
+      BuildAuditActions();
+      modal = Modal::Audit;
+      tracker.Block();
+   }
+
+   void FindInBrowser(const string &query)
+   {
+      ui.m_liveUI.OpenTableBrowser();
+      ui.m_liveUI.m_tableBrowserView.ShowQuery(query);
+   }
+
+   void ApplyAuditInput(Col::Input in)
+   {
+      using In = Col::Input;
+      BuildAuditActions();
+      const int n = static_cast<int>(auditActions.size());
+      switch (in)
+      {
+      case In::Up: case In::LeftFlipper: case In::Left: auditIndex = (auditIndex + n - 1) % n; return;
+      case In::Down: case In::RightFlipper: case In::Right: auditIndex = (auditIndex + 1) % n; return;
+      case In::Escape: case In::Backspace: case In::Exit: modal = Modal::None; return;
+      case In::Enter: case In::Space: case In::StartTap: case In::LaunchBallTap: break;
+      default: return;
+      }
+      if (auditIndex < 0 || auditIndex >= n || auditTable < 0 || auditTable >= static_cast<int>(tablePaths.size()))
+         return;
+      const Health::Finding f = auditActions[auditIndex];
+      switch (f.action)
+      {
+      case Health::Action::FindInBrowser:
+         modal = Modal::None;
+         FindInBrowser(f.browserQuery);
+         break;
+      case Health::Action::OpenFolder:
+      case Health::Action::OpenRomsFolder:
+         Health::OpenFolderInShell(f.folder);
+         break;
+      case Health::Action::Recheck:
+         Health::RecheckTable(tablePaths[auditTable]);
+         Notify("Checking the table again...", 2000);
+         break;
+      case Health::Action::None:
+      default:
+         modal = Modal::None;
+         break;
+      }
+   }
+
    // Input in a dialog (always consumed)
    void ApplyModalInput(Col::Input in)
    {
@@ -954,6 +1042,7 @@ struct CollectionsState
       {
       case Modal::None:
       case Modal::Busy: return;
+      case Modal::Audit: ApplyAuditInput(in); return;
       case Modal::Message:
          if (in == In::Enter || in == In::Space || in == In::StartTap || in == In::LaunchBallTap || in == In::Escape || in == In::Backspace)
             modal = Modal::None;
@@ -1107,6 +1196,19 @@ void FrontendUI::UpdateCollectionsHome()
       st.StartScan();
    if (st.dirty)
       st.Rebuild();
+
+   // Audit the focused table once the focus has settled (debounced), in the background
+   if (const std::optional<int> t = st.nav.FocusedTable(); t && *t < static_cast<int>(st.tablePaths.size()))
+   {
+      const string key = PathToUTF8(st.tablePaths[*t]);
+      if (key != st.auditFocusKey)
+      {
+         st.auditFocusKey = key;
+         st.auditFocusSince = now;
+      }
+      else if (now - st.auditFocusSince >= 300)
+         Health::RequestAudit(st.tablePaths[*t]);
+   }
 }
 
 bool FrontendUI::OnCollectionsBack()
@@ -1245,6 +1347,22 @@ void FrontendUI::HandleCollectionsInput(bool leftFlipper, bool rightFlipper, con
 }
 
 // Drawing ------------------------------------------------------------------------------------------------------
+
+
+// Health badge on a tile / row: OK (green), ! (amber, warnings), BROKEN (red)
+void DrawHealthBadge(ImDrawList *dl, ImFont *font, float fs, float right, float y, const std::filesystem::path &table)
+{
+   const Health::Status status = Health::SharedCache().StatusOf(table);
+   const char *text = Health::BadgeText(status);
+   if (text[0] == '\0')
+      return;
+   const float size = fs * 0.72f;
+   const ImVec2 ts = font->CalcTextSizeA(size, FLT_MAX, 0.f, text);
+   const float padX = size * 0.35f, padY = size * 0.15f;
+   const ImU32 bg = status == Health::Status::Broken ? IM_COL32(170, 30, 30, 235) : status == Health::Status::Warning ? IM_COL32(190, 130, 20, 235) : IM_COL32(30, 120, 60, 200);
+   dl->AddRectFilled(V(right - ts.x - 2.f * padX, y), V(right, y + ts.y + 2.f * padY), bg, size * 0.3f);
+   dl->AddText(font, size, V(right - ts.x - padX, y + padY), IM_COL32(255, 255, 255, 255), text);
+}
 
 void FrontendUI::DrawCollectionsHome()
 {
@@ -1386,6 +1504,13 @@ void FrontendUI::DrawCollectionsHome()
             }
             if (table && table->favorite)
                dl->AddText(font, fs, V(c.Right() - fs * 1.3f, c.y + pad * 0.4f), kAccent, ICON_LC_STAR);
+            if (table && item.index < static_cast<int>(st.tablePaths.size()))
+            {
+               Health::RequestAudit(st.tablePaths[item.index]); // Cached: cheap once audited
+               const float badgeY = st.nav.ListView() ? c.y + (c.h - fs * 0.72f) * 0.5f : c.y + pad * 0.4f;
+               const float badgeRight = c.Right() - pad * 0.4f - (table->favorite ? fs * 1.4f : 0.f);
+               DrawHealthBadge(dl, bold, fs, badgeRight, badgeY, st.tablePaths[item.index]);
+            }
             dl->PopClipRect();
             if (focused)
                dl->AddRect(V(c.x + outline * 0.5f, c.y + outline * 0.5f), V(c.Right() - outline * 0.5f, c.Bottom() - outline * 0.5f), itemsFocused ? kAccent : kAccentDim, corner, 0,
@@ -1459,6 +1584,24 @@ void FrontendUI::DrawCollectionsHome()
             line(lines[i], i == 0 ? (source.origin == Prov::Origin::Unknown ? kTextDim : kGood) : kTextDim);
          if (const auto newer = st.newerMessages.find(st.tableKeys[*focusedTable]); newer != st.newerMessages.end())
             line(newer->second, newer->second.rfind("Newer", 0) == 0 ? kWarning : kGood);
+         // Audit
+         if (*focusedTable < static_cast<int>(st.tablePaths.size()))
+         {
+            y += fsSmall * 0.3f;
+            const std::filesystem::path &tp = st.tablePaths[*focusedTable];
+            const std::optional<Health::Report> rep = Health::CachedReport(tp);
+            if (!rep)
+               line(Health::SharedCache().StatusOf(tp) == Health::Status::Checking ? "Audit: checking..." : "Audit: not checked yet", kTextDim);
+            else
+            {
+               const ImU32 col = rep->status == Health::Status::Broken ? kWarning : rep->status == Health::Status::Warning ? IM_COL32(240, 190, 80, 255) : kGood;
+               const vector<string> auditLines = rep->Lines();
+               for (size_t i = 0; i < auditLines.size(); i++)
+                  line(auditLines[i], i == 0 ? col : kTextDim);
+               if (!rep->findings.empty())
+                  line("Audit Table lists the fixes.", kTextDim);
+            }
+         }
       }
       else if (focusedColl)
       {
@@ -1490,6 +1633,73 @@ void FrontendUI::DrawCollectionsHome()
       }
       dl->PopClipRect();
    }
+
+   // Table health audit dialog
+   if (st.modal == CollectionsState::Modal::Audit)
+   {
+      st.BuildAuditActions();
+      dl->AddRectFilled(V(0.f, 0.f), io.DisplaySize, kOverlay);
+      const float mw = std::min(io.DisplaySize.x - 4.f * pad, fs * 52.f);
+      const float mh = std::min(L.hints.y - 4.f * pad, fs * 30.f);
+      const float mx = (io.DisplaySize.x - mw) * 0.5f;
+      const float my = std::max(pad, (L.hints.y - mh) * 0.5f);
+      dl->AddRectFilled(V(mx, my), V(mx + mw, my + mh), kPanel, corner);
+      dl->AddRect(V(mx, my), V(mx + mw, my + mh), kAccentDim, corner, 0, 1.5f);
+      dl->PushClipRect(V(mx, my), V(mx + mw, my + mh), true);
+      const float x = mx + pad, inner = mw - 2.f * pad;
+      float y = my + pad;
+      const string title = st.auditTable >= 0 && st.auditTable < static_cast<int>(st.tables.size()) ? "Audit: " + st.tables[st.auditTable].title : string("Audit");
+      DrawLabel(dl, bold, fs * 1.2f, x, y, kText, title, inner);
+      y += fs * 1.6f;
+      const float listTop = my + mh - pad - std::min(static_cast<float>(st.auditActions.size()), 6.f) * fs * 1.7f;
+      if (st.auditTable >= 0 && st.auditTable < static_cast<int>(st.tablePaths.size()))
+      {
+         const std::optional<Health::Report> rep = Health::CachedReport(st.tablePaths[st.auditTable]);
+         if (!rep)
+            DrawLabel(dl, font, fs, x, y, kTextDim, "Checking the table...", inner);
+         else
+         {
+            const ImU32 col = rep->status == Health::Status::Broken ? kWarning : rep->status == Health::Status::Warning ? IM_COL32(240, 190, 80, 255) : kGood;
+            y += DrawWrapped(dl, bold, fs, x, y, col, rep->Summary(), inner, listTop) + fs * 0.3f;
+            for (const Health::Finding &f : rep->findings)
+            {
+               if (y + fsSmall > listTop)
+                  break;
+               const char *tag = f.severity == Health::Severity::Broken ? "Broken: " : f.severity == Health::Severity::Warning ? "Warning: " : "Note: ";
+               const ImU32 fc = f.severity == Health::Severity::Broken ? kWarning : f.severity == Health::Severity::Warning ? IM_COL32(240, 190, 80, 255) : kText;
+               y += DrawWrapped(dl, font, fsSmall, x, y, fc, string(tag) + f.summary, inner, listTop) + fsSmall * 0.1f;
+               if (!f.hint.empty() && y + fsSmall <= listTop)
+                  y += DrawWrapped(dl, font, fsSmall, x + pad, y, kTextDim, f.hint, inner - pad, listTop) + fsSmall * 0.25f;
+            }
+            if (rep->findings.empty())
+               for (const string &n : rep->notes)
+                  y += DrawWrapped(dl, font, fsSmall, x, y, kTextDim, n, inner, listTop) + fsSmall * 0.2f;
+         }
+      }
+      // Actions (scrolled so the focused one is visible)
+      const int n = static_cast<int>(st.auditActions.size());
+      const int fit = std::max(1, static_cast<int>((my + mh - pad - listTop) / (fs * 1.7f)));
+      const int first = std::clamp(st.auditIndex - fit + 1, 0, std::max(0, n - fit));
+      for (int a = first; a < std::min(n, first + fit); a++)
+      {
+         const Health::Finding &f = st.auditActions[a];
+         const float ay = listTop + static_cast<float>(a - first) * fs * 1.7f;
+         string label = f.summary;
+         if (f.action == Health::Action::FindInBrowser)
+            label = "Find in Table Browser: " + f.summary;
+         else if (f.action == Health::Action::OpenRomsFolder)
+            label = "Open ROMs folder";
+         else if (f.action == Health::Action::OpenFolder)
+            label = "Open folder: " + f.subject;
+         const bool focused = a == st.auditIndex;
+         dl->AddRectFilled(V(x, ay), V(x + inner, ay + fs * 1.5f), focused ? IM_COL32(60, 52, 20, 255) : kTile, corner);
+         DrawLabel(dl, font, fs, x + pad, ay + fs * 0.25f, kText, label, inner - 2.f * pad);
+         if (focused)
+            dl->AddRect(V(x, ay), V(x + inner, ay + fs * 1.5f), kAccent, corner, 0, outline);
+      }
+      dl->PopClipRect();
+   }
+
 
    // Dialogs
    vector<std::pair<string, string>> chips;

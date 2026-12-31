@@ -25,6 +25,8 @@
 #include "ui/VPXFileFeedback.h"
 #include "utils/TableFoldersList.h"
 #include "utils/ForkVersionDisplay.h"
+#include "utils/TableHealthAuditRuntime.h"
+#include "ui/live/TableBrowserView.h"
 
 #include <fstream>
 #include <optional>
@@ -604,6 +606,35 @@ void FrontendUI::LaunchSession(const Player::PlayMode playMode, const std::files
       return;
    }
 
+   // Table health audit at launch: hold a broken table for a confirmation (Cancel by default)
+   if (!m_auditLaunchBypass && playMode == Player::PlayMode::Play && g_settingsService.GetActiveSettings().GetFrontend_AuditBeforeLaunch())
+   {
+      VPX::TableHealth::Report report;
+      if (const std::optional<VPX::TableHealth::Report> cached = VPX::TableHealth::CachedReport(entry->tablePath))
+         report = *cached;
+      else
+         const VPX::TableHealth::Folders folders = VPX::TableHealth::FoldersFor(entry->tablePath);
+         const VPX::TableHealth::RomHosting hosting = VPX::TableHealth::HostingFromCatalog();
+         VPX::TableHealth::AuditOptions o;
+         o.hosting = &hosting;
+         o.tableTitle = PathToUTF8(entry->tablePath.stem());
+         report = VPX::TableHealth::Audit(folders, o);
+      const VPX::TableHealth::LaunchPrompt prompt = VPX::TableHealth::LaunchCheck(report, true);
+      if (prompt.ask)
+      {
+         m_auditPromptOpen = true;
+         m_auditPromptTitle = entry->title;
+         m_auditPromptLines = prompt.lines;
+         m_auditPromptPath = entry->tablePath;
+         m_auditPromptMode = playMode;
+         m_auditPromptStartFocused = false; // Cancel is the default
+         m_auditPromptArmed = false;
+         m_buttonDispatcher.Block();
+         return;
+      }
+   }
+   m_auditLaunchBypass = false;
+
    // Keep the VR state when playing from an XR frontend; edit sessions stay on the desktop as the
    // live editor is not available inside the headset
    const Player::VROverride vr = m_player->IsVR() && playMode == Player::PlayMode::Play ? Player::VROverride::ForceOn : Player::VROverride::Auto;
@@ -978,8 +1009,66 @@ void FrontendUI::ApplyWheelDrag(const float deltaX, const float pxPerCell)
    m_wheelNavSince = 0;
 }
 
+
+void FrontendUI::HandleAuditPromptInput()
+{
+   InputManager &input = m_player->m_pininput;
+   const bool left = input.IsPressed(input.GetLeftFlipperActionId()) || ImGui::IsKeyDown(ImGuiKey_LeftArrow) || ImGui::IsKeyDown(ImGuiKey_UpArrow);
+   const bool right = input.IsPressed(input.GetRightFlipperActionId()) || ImGui::IsKeyDown(ImGuiKey_RightArrow) || ImGui::IsKeyDown(ImGuiKey_DownArrow);
+   const bool accept = input.IsPressed(input.GetStartActionId()) || input.IsPressed(input.GetLaunchBallActionId()) || ImGui::IsKeyDown(ImGuiKey_Enter) || ImGui::IsKeyDown(ImGuiKey_Space);
+   const bool cancel = input.IsPressed(input.GetExitGameActionId()) || ImGui::IsKeyDown(ImGuiKey_Escape) || ImGui::IsKeyDown(ImGuiKey_Backspace);
+   const bool any = left || right || accept || cancel;
+   if (!m_auditPromptArmed)
+   {
+      // The press that launched the table must be released first
+      if (!any)
+         m_auditPromptArmed = true;
+      m_auditPromptLeftWas = left;
+      m_auditPromptRightWas = right;
+      m_auditPromptAcceptWas = accept;
+      m_auditPromptCancelWas = cancel;
+      return;
+   }
+   if ((left && !m_auditPromptLeftWas) || (right && !m_auditPromptRightWas))
+      m_auditPromptStartFocused = !m_auditPromptStartFocused;
+   bool close = false, start = false;
+   if (cancel && !m_auditPromptCancelWas)
+      close = true;
+   if (accept && !m_auditPromptAcceptWas)
+   {
+      if (m_auditPromptStartFocused)
+         start = true;
+      else
+         close = true;
+   }
+   m_auditPromptLeftWas = left;
+   m_auditPromptRightWas = right;
+   m_auditPromptAcceptWas = accept;
+   m_auditPromptCancelWas = cancel;
+   if (start)
+   {
+      m_auditPromptOpen = false;
+      m_auditLaunchBypass = true;
+      const std::filesystem::path path = m_auditPromptPath;
+      LaunchSession(m_auditPromptMode, path);
+      m_auditLaunchBypass = false;
+   }
+   else if (close)
+   {
+      m_auditPromptOpen = false;
+      m_buttonDispatcher.Block();
+      BlockCollectionsInput();
+   }
+}
+
 void FrontendUI::HandleInput()
 {
+   if (m_auditPromptOpen)
+   {
+      HandleAuditPromptInput();
+      return;
+   }
+
    // Strict input isolation: whenever Settings, Startup Wizard, Editor, Auto-Updater prompt,
    // or any modal/text-input owns input, suppress all Frontend navigation and table launch triggers
    // and keep edge latches held (true) so keys pressed/held when closing an overlay never leak through.
@@ -1988,6 +2077,108 @@ void FrontendUI::Update()
    {
       m_navigationSaveAt = 0;
       g_settingsService.GetAppSettings().Save();
+   }
+
+   // Classic wheel: health badge and audit summary of the selected table (the Collections home draws its own)
+   if (!IsCollectionsHome() && selected != nullptr && !m_liveUI.IsInGameUIOpened() && !m_liveUI.IsTableBrowserOpen() && m_tableLoad == nullptr)
+   {
+      static std::filesystem::path s_focusPath;
+      static uint32_t s_focusSince = 0;
+      if (selected->tablePath != s_focusPath)
+      {
+         s_focusPath = selected->tablePath;
+         s_focusSince = FrontendTimeMs();
+      }
+      else if (FrontendTimeMs() - s_focusSince >= 300)
+         VPX::TableHealth::RequestAudit(selected->tablePath);
+      const VPX::TableHealth::Status status = VPX::TableHealth::SharedCache().StatusOf(selected->tablePath);
+      const std::optional<VPX::TableHealth::Report> rep = VPX::TableHealth::CachedReport(selected->tablePath);
+      ImDrawList *const dl = ImGui::GetWindowDrawList();
+      ImFont *const font = ImGui::GetFont();
+      const float fsz = ImGui::GetFontSize();
+      const float dpi = m_liveUI.GetDPI();
+      const float margin = 12.f * dpi;
+      float y = margin + fsz + 14.f * dpi; // Under the version badge
+      const char *badge = VPX::TableHealth::BadgeText(status);
+      if (badge[0] != '\0')
+      {
+         const string text = status == VPX::TableHealth::Status::Ok ? "Audit: OK"s : status == VPX::TableHealth::Status::Broken ? "Audit: BROKEN"s : "Audit: warning"s;
+         const ImVec2 ts = font->CalcTextSizeA(fsz, FLT_MAX, 0.f, text.c_str());
+         const ImVec2 mx(io.DisplaySize.x - margin, y + ts.y + 8.f * dpi);
+         const ImVec2 mn(mx.x - ts.x - 16.f * dpi, y);
+         const ImU32 bg = status == VPX::TableHealth::Status::Broken ? IM_COL32(170, 30, 30, 230) : status == VPX::TableHealth::Status::Warning ? IM_COL32(190, 130, 20, 230) : IM_COL32(30, 120, 60, 200);
+         dl->AddRectFilled(mn, mx, bg, 4.f * dpi);
+         dl->AddText(font, fsz, ImVec2(mn.x + 8.f * dpi, mn.y + 4.f * dpi), IM_COL32(255, 255, 255, 255), text.c_str());
+         y = mx.y + 4.f * dpi;
+      }
+      if (rep && !rep->findings.empty())
+      {
+         const float w = std::min(io.DisplaySize.x * 0.32f, fsz * 30.f);
+         const float x = io.DisplaySize.x - margin - w;
+         float ty = y + 4.f * dpi;
+         const float top = ty;
+         vector<string> lines;
+         for (const VPX::TableHealth::Finding &f : rep->findings)
+         {
+            lines.push_back(f.summary);
+            if (!f.hint.empty())
+               lines.push_back("  " + f.hint);
+         }
+         lines.push_back("Details: Table Actions > Table Audit");
+         float h = 8.f * dpi;
+         for (const string &l : lines)
+            h += font->CalcTextSizeA(fsz * 0.85f, FLT_MAX, w - 16.f * dpi, l.c_str()).y + 2.f * dpi;
+         dl->AddRectFilled(ImVec2(x, top), ImVec2(x + w, top + h), IM_COL32(10, 12, 18, 225), 4.f * dpi);
+         ty += 4.f * dpi;
+         for (size_t i = 0; i < lines.size(); i++)
+         {
+            const ImU32 col = i + 1 == lines.size() ? IM_COL32(170, 176, 190, 255) : IM_COL32(236, 238, 244, 255);
+            dl->AddText(font, fsz * 0.85f, ImVec2(x + 8.f * dpi, ty), col, lines[i].c_str(), nullptr, w - 16.f * dpi);
+            ty += font->CalcTextSizeA(fsz * 0.85f, FLT_MAX, w - 16.f * dpi, lines[i].c_str()).y + 2.f * dpi;
+         }
+      }
+   }
+
+   // Launch audit prompt
+   if (m_auditPromptOpen)
+   {
+      ImDrawList *const dl = ImGui::GetWindowDrawList();
+      ImFont *const font = ImGui::GetFont();
+      const float fsz = ImGui::GetFontSize();
+      const float dpi = m_liveUI.GetDPI();
+      dl->AddRectFilled(ImVec2(0.f, 0.f), io.DisplaySize, IM_COL32(0, 0, 0, 180));
+      const float w = std::min(io.DisplaySize.x - 40.f * dpi, fsz * 40.f);
+      const float x = (io.DisplaySize.x - w) * 0.5f;
+      vector<string> lines = m_auditPromptLines;
+      float h = fsz * 2.2f + fsz * 3.2f + 24.f * dpi;
+      for (const string &l : lines)
+         h += font->CalcTextSizeA(fsz * 0.9f, FLT_MAX, w - 32.f * dpi, l.c_str()).y + 3.f * dpi;
+      const float y0 = std::max(10.f * dpi, (io.DisplaySize.y - h) * 0.5f);
+      dl->AddRectFilled(ImVec2(x, y0), ImVec2(x + w, y0 + h), IM_COL32(24, 27, 36, 255), 6.f * dpi);
+      dl->AddRect(ImVec2(x, y0), ImVec2(x + w, y0 + h), IM_COL32(240, 112, 100, 255), 6.f * dpi, 0, 2.f * dpi);
+      float ty = y0 + 12.f * dpi;
+      const string title = "This table looks broken: " + m_auditPromptTitle;
+      dl->AddText(font, fsz * 1.15f, ImVec2(x + 16.f * dpi, ty), IM_COL32(240, 112, 100, 255), title.c_str(), nullptr, w - 32.f * dpi);
+      ty += fsz * 1.8f;
+      for (const string &l : lines)
+      {
+         dl->AddText(font, fsz * 0.9f, ImVec2(x + 16.f * dpi, ty), IM_COL32(236, 238, 244, 255), l.c_str(), nullptr, w - 32.f * dpi);
+         ty += font->CalcTextSizeA(fsz * 0.9f, FLT_MAX, w - 32.f * dpi, l.c_str()).y + 3.f * dpi;
+      }
+      ty += 8.f * dpi;
+      const float bw = (w - 48.f * dpi) * 0.5f;
+      const char *labels[2] = { "Cancel", "Start anyway" };
+      for (int b = 0; b < 2; b++)
+      {
+         const float bx = x + 16.f * dpi + static_cast<float>(b) * (bw + 16.f * dpi);
+         const bool focused = (b == 1) == m_auditPromptStartFocused;
+         dl->AddRectFilled(ImVec2(bx, ty), ImVec2(bx + bw, ty + fsz * 1.8f), b == 1 ? IM_COL32(90, 30, 28, 255) : IM_COL32(34, 38, 50, 255), 4.f * dpi);
+         dl->AddText(font, fsz, ImVec2(bx + 10.f * dpi, ty + fsz * 0.4f), IM_COL32(236, 238, 244, 255), labels[b]);
+         if (focused)
+            dl->AddRect(ImVec2(bx, ty), ImVec2(bx + bw, ty + fsz * 1.8f), IM_COL32(255, 196, 0, 255), 4.f * dpi, 0, 2.5f * dpi);
+      }
+      const string hint = "Flippers / arrows: choose    Start / Enter: select    Esc / Exit: cancel";
+      dl->AddText(font, fsz * 0.75f, ImVec2(x + 16.f * dpi, ty + fsz * 2.1f), IM_COL32(170, 176, 190, 255), hint.c_str());
    }
 
    DrawVRToggle();
