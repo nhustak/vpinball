@@ -4,6 +4,15 @@ Changes made in this fork (Visual Pinball X, Windows x64 BGFX builds). Upstream 
 
 The release workflow (`.github/workflows/fork-release.yml`) uses the section of the version being released as its release notes, so add a section here before cutting a release.
 
+## [v10.9.0-nh.33] - 2026-12-30
+
+### Added
+- **Utility tables.** Calibration, physics test and demo tables can be kept but hidden. A folder named `Utility` (case insensitive, configurable as **Utility Folder Name**) directly under a table folder marks its tables as utility tables, as does the hidden `Frontend/UtilityTables` list of file names.
+  - **Show Utility Tables** (Settings > Frontend Settings > Home screen, off by default): when off, utility tables are left out of All Tables, Favorites, Recently / Most Played, New Downloads, the smart groups, the folder groups, the classic wheel and the "needs attention" count. They stay reachable in a single **Utility** collection placed last on the Collections home.
+  - **Mark as Utility** / **Unmark as Utility** in the Collections detail panel moves the table with its companion files into or out of its table folder's Utility folder (through the organizer, with shared-asset protection and rollback). Works with the keyboard and the cabinet controls.
+  - MCP `list_tables` leaves hidden utility tables out unless `include_utility` is true and reports `utility` per table; `audit_tables` skips them when auditing everything.
+- Unit tests: classification, filtering in every collection, the Utility collection last, the settings toggle, and mark / unmark moves.
+
 ## [v10.9.0-nh.32] - 2026-12-30
 
 ### Added

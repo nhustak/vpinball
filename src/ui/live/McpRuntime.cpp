@@ -22,6 +22,7 @@
 #include "utils/TableOrganizer.h"
 #include "utils/TableProvenance.h"
 #include "utils/VpsCatalog.h"
+#include "utils/CollectionsModel.h"
 
 // The QOI implementation in Texture.cpp / H264F4VEncoder.cpp is compiled with QOI_API static,
 // so it is not exported. Compile a private copy here, as those files do.
@@ -298,8 +299,17 @@ public:
          m_tablesAt = now;
       }
       std::vector<TableInfo> out = m_tables;
+      const Settings& settings = g_settingsService.GetActiveSettings();
+      const bool utilityHidden = !settings.GetFrontend_ShowUtilityTables();
+      const std::string utilityFolder = settings.GetFrontend_UtilityFolderName();
+      const std::vector<std::string> utilityList = VPX::Collections::ParseUtilityList(settings.GetFrontend_UtilityTables());
+      std::vector<std::string> utilityRoots;
+      for (const auto& r : VPX::Frontend::GetTableFolderRoots())
+         utilityRoots.push_back(U(r));
       for (TableInfo& t : out)
       {
+         t.utility = VPX::Collections::IsUtilityTable(t.path, utilityRoots, utilityFolder, utilityList);
+         t.utilityHidden = utilityHidden;
          const std::filesystem::path p = P(t.path);
          t.auditStatus = AuditStatusName(TH::SharedCache().StatusOf(p));
          if (const std::optional<TH::Report> r = TH::CachedReport(p))
