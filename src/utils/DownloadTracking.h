@@ -108,4 +108,9 @@ std::string DownloadsLabel(size_t tracked, size_t importing);
 // One line summary after a startup resume; empty when nothing happened
 std::string ResumeSummary(size_t resumedTracking, size_t importedWhileClosed, size_t stillDownloading, size_t expired);
 
+
+// Drop installedTableFolder when that folder is the same title but a different year or manufacturer
+// than the tracked game (saved before same-name tables were kept apart). Returns how many were cleared.
+size_t ClearMismatchedInstallFolders(State& state);
+
 }

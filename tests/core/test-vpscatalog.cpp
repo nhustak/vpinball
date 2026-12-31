@@ -376,6 +376,98 @@ TEST_CASE("VpsCatalog: library matching")
    CHECK_FALSE(lib.Contains(Find(c, "tz")));
 }
 
+
+TEST_CASE("VpsCatalog: same title, different year or manufacturer stays separate")
+{
+   auto game = [](const char* id, const char* name, const char* manufacturer, int year) {
+      Game g;
+      g.id = id;
+      g.name = name;
+      g.manufacturer = manufacturer;
+      g.year = year;
+      return g;
+   };
+   const Game bt2020 = game("bt2020", "Big Trouble in Little China", "Original", 2020);
+   const Game bt2022 = game("bt2022", "Big Trouble in Little China", "Original", 2022);
+   const Game bt2026 = game("bt2026", "Big Trouble in Little China ", "Original", 2026);
+
+   LibraryIndex folder2022;
+   folder2022.Add("Big Trouble in Little China (Original 2022)", "tables/Big Trouble in Little China (Original 2022)/Big Trouble in Little China (Original 2022).vpx");
+   CHECK(folder2022.Contains(bt2022));
+   CHECK_FALSE(folder2022.Contains(bt2026));
+   CHECK_FALSE(folder2022.Contains(bt2020));
+   CHECK(folder2022.FindPath(bt2022).find("Original 2022") != std::string::npos);
+   CHECK(folder2022.FindPath(bt2026).empty());
+   CHECK(folder2022.FindPath(bt2020).empty());
+
+   LibraryIndex folder2026;
+   folder2026.Add("Big Trouble in Little China (Original 2026)");
+   CHECK(folder2026.Contains(bt2026));
+   CHECK_FALSE(folder2026.Contains(bt2022));
+   CHECK_FALSE(folder2026.Contains(bt2020));
+
+   // Author in the folder name is not a manufacturer, the year still decides
+   LibraryIndex author;
+   author.Add("Big Trouble In Little China (balutito 2022)");
+   CHECK(author.Contains(bt2022));
+   CHECK_FALSE(author.Contains(bt2026));
+
+   // No year in the local name: still matches each same-title game
+   LibraryIndex plain;
+   plain.Add("Big Trouble in Little China");
+   CHECK(plain.Contains(bt2022));
+   CHECK(plain.Contains(bt2026));
+
+   // Version numbers are not years. "1.7" must not be read as a release year.
+   LibraryIndex versioned;
+   versioned.Add("Big Trouble in Little China 1.7-DOF-nFozzy-Scorbit");
+   CHECK(versioned.Contains(bt2022));
+   CHECK(versioned.Contains(bt2026));
+   LibraryIndex dotted;
+   dotted.Add("Big Trouble in Little China (Original 2022) 1.0.7");
+   CHECK(dotted.Contains(bt2022));
+   CHECK_FALSE(dotted.Contains(bt2026));
+
+   // A year that is part of the title is not a discriminator
+   const Game bk2000 = game("bk2k", "Black Knight 2000", "Williams", 1989);
+   LibraryIndex knight;
+   knight.Add("Black Knight 2000 (Williams 1989)");
+   CHECK(knight.Contains(bk2000));
+
+   // Same title and year, different manufacturer
+   const Game batmanDE = game("bmde", "Batman", "Data East", 1991);
+   const Game batmanStern = game("bmst", "Batman", "Stern", 1991);
+   LibraryIndex stern;
+   stern.Add("Batman (Stern 1991)");
+   CHECK(stern.Contains(batmanStern));
+   CHECK_FALSE(stern.Contains(batmanDE));
+   LibraryIndex dataEast;
+   dataEast.Add("Batman (Data East 1991)");
+   CHECK(dataEast.Contains(batmanDE));
+   CHECK_FALSE(dataEast.Contains(batmanStern));
+
+   // Unknown game year: a year in the folder cannot contradict it
+   const Game unknownYear = game("btx", "Big Trouble in Little China", "Original", 0);
+   CHECK(folder2022.Contains(unknownYear));
+}
+
+TEST_CASE("VpsCatalog: a folder of another year is a different release")
+{
+   Game y2026;
+   y2026.name = "Big Trouble in Little China ";
+   y2026.manufacturer = "Original";
+   y2026.year = 2026;
+   Game y2022;
+   y2022.name = "Big Trouble in Little China";
+   y2022.manufacturer = "Original";
+   y2022.year = 2022;
+   CHECK(NamesDifferentRelease("Big Trouble in Little China (Original 2022)", y2026));
+   CHECK_FALSE(NamesDifferentRelease("Big Trouble in Little China (Original 2022)", y2022));
+   CHECK_FALSE(NamesDifferentRelease("Big Trouble in Little China (Original 2026)", y2026));
+   CHECK_FALSE(NamesDifferentRelease("Big Trouble 1.7-DOF-nFozzy-Scorbit", y2022));
+   CHECK_FALSE(NamesDifferentRelease("Big Trouble in Little China", y2026));
+}
+
 TEST_CASE("VpsCatalog: date formatting")
 {
    CHECK(FormatDate(0).empty());
