@@ -520,7 +520,30 @@ ScriptFacts AnalyzeScript(std::string_view script)
    };
    facts.mentionsAltSound = inCode("altsound") || inCode("g-sound");
    facts.mentionsAltColor = inCode("altcolor") || inCode("serum") || inCode("pin2dmd");
-   facts.mentionsPup = inCode("pinup") || inCode("pup");
+   // Whole word-ish match so identifiers like dtDropUp do not count as PUP
+   const auto wordInCode = [&](std::string_view needle)
+   {
+      const auto scan = [&](const std::string& text)
+      {
+         size_t pos = 0;
+         while ((pos = text.find(needle, pos)) != std::string::npos)
+         {
+            const bool leftOk = pos == 0 || !std::isalnum(static_cast<unsigned char>(text[pos - 1]));
+            const size_t end = pos + needle.size();
+            const bool rightOk = end >= text.size() || !std::isalpha(static_cast<unsigned char>(text[end]));
+            if (leftOk && rightOk)
+               return true;
+            pos++;
+         }
+         return false;
+      };
+      for (const Statement& st : statements)
+         for (const Token& t : st)
+            if ((t.type == Token::Type::Ident && scan(t.text)) || (t.type == Token::Type::String && scan(Lower(t.text))))
+               return true;
+      return false;
+   };
+   facts.mentionsPup = wordInCode("pinup") || wordInCode("pinupplayer") || wordInCode("pup") || wordInCode("pupvideos");
    return facts;
 }
 
