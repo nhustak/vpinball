@@ -4,13 +4,22 @@ Changes made in this fork (Visual Pinball X, Windows x64 BGFX builds). Upstream 
 
 The release workflow (`.github/workflows/fork-release.yml`) uses the section of the version being released as its release notes, so add a section here before cutting a release.
 
-## [v10.9.0-nh.33] - 2026-12-30
+## [v10.9.0-nh.34] - 2026-12-31
 
 ### Fixed
 - **Crash when opening Settings > Frontend Settings** (for example to change the Home Screen Style from Wheel to Collections). Since nh.31 the menu froze for a moment and VPX closed. The new "Warn Before Starting a Broken Table" item was built with the wrong kind of callback, so the menu read that on/off setting as a list of choices and crashed while building the page. It is now built as an on/off item.
 - Safety net for the settings menus: an item whose setting has a different type than the menu expects, or that is not registered, now shows as "<name> (unavailable)" and is written to vpinball.log, instead of crashing VPX. The call that caused this crash no longer compiles.
 - On a crash, `crash.txt` is written before the memory dump. The dump can take a while on a big session and VPX looks frozen in the meantime, so the report is there even when the dump never finishes.
 - Unit tests: the mismatched getter/setter pair is rejected at compile time, the correct on/off, choice, number and text items still work, and items whose setting has the wrong type or is not registered (choice on an on/off setting, on/off on a choice setting, integer, decimal and text on an on/off setting) become inactive placeholders that never change a setting.
+
+## [v10.9.0-nh.33] - 2026-12-30
+
+### Added
+- **Utility tables.** Calibration, physics test and demo tables can be kept but hidden. A folder named `Utility` (case insensitive, configurable as **Utility Folder Name**) directly under a table folder marks its tables as utility tables, as does the hidden `Frontend/UtilityTables` list of file names.
+  - **Show Utility Tables** (Settings > Frontend Settings > Home screen, off by default): when off, utility tables are left out of All Tables, Favorites, Recently / Most Played, New Downloads, the smart groups, the folder groups, the classic wheel and the "needs attention" count. They stay reachable in a single **Utility** collection placed last on the Collections home.
+  - **Mark as Utility** / **Unmark as Utility** in the Collections detail panel moves the table with its companion files into or out of its table folder's Utility folder (through the organizer, with shared-asset protection and rollback). Works with the keyboard and the cabinet controls.
+  - MCP `list_tables` leaves hidden utility tables out unless `include_utility` is true and reports `utility` per table; `audit_tables` skips them when auditing everything.
+- Unit tests: classification, filtering in every collection, the Utility collection last, the settings toggle, and mark / unmark moves.
 
 ## [v10.9.0-nh.32] - 2026-12-30
 

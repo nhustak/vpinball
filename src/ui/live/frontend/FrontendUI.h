@@ -166,6 +166,9 @@ private:
    bool m_navSortAscending = true;
    bool m_navSortIgnoreThe = false;
    string m_navFilterValue;
+   // Utility tables hidden from the classic wheel (Show Utility Tables off)
+   int m_navShowUtility = -1;
+   string m_navUtilityFolder, m_navUtilityList, m_navUtilityRoots;
 
    // Jukebox mode state machine and wake-only input capture
    void UpdateJukebox();
