@@ -777,7 +777,12 @@ void TableBrowserService::WatchWorker()
             }
          }
       }
-      if (!config.enabled || folder.empty())
+      bool manualPending = false;
+      {
+         std::lock_guard lock(m_mutex);
+         manualPending = !m_manualQueue.empty() || m_rescanRequested;
+      }
+      if ((!config.enabled && !manualPending) || folder.empty())
          continue;
       bool loaded;
       {
@@ -819,6 +824,34 @@ void TableBrowserService::WatchWorker()
          }
          HandleDownload(folder, name, config);
       }
+      for (;;)
+      {
+         ManualImport job;
+         {
+            std::lock_guard lock(m_mutex);
+            if (m_manualQueue.empty())
+               break;
+            job = m_manualQueue.front();
+            m_manualQueue.pop_front();
+         }
+         HandleDownload(folder, job.file, config, &job.table);
+      }
+      bool rescan = false;
+      {
+         std::lock_guard lock(m_mutex);
+         rescan = m_rescanRequested;
+         m_rescanRequested = false;
+      }
+      if (rescan)
+      {
+         size_t n = 0;
+         for (const auto& [name, st] : snapshot)
+         {
+            HandleDownload(folder, name, config);
+            n++;
+         }
+         PushEvent({ Event::Kind::Info, "Rescanned the Downloads folder (" + std::to_string(n) + (n == 1 ? " file)" : " files)"), "downloads:rescan" });
+      }
       for (const std::string& name : detector.Poll(snapshot))
       {
          if (m_quitRequested.load())
@@ -836,7 +869,7 @@ void TableBrowserService::WatchWorker()
    }
 }
 
-void TableBrowserService::HandleDownload(const std::filesystem::path& folder, const std::string& name, const WatchConfig& config)
+void TableBrowserService::HandleDownload(const std::filesystem::path& folder, const std::string& name, const WatchConfig& config, const DownloadMatch::Target* assigned)
 {
    const std::filesystem::path path = folder / PathFromUTF8(name);
    const auto kind = TableImport::ClassifyDownload(name);
@@ -850,6 +883,20 @@ void TableBrowserService::HandleDownload(const std::filesystem::path& folder, co
    TableImport::ImportSettings settings = config.import;
    settings.journalFolder = JournalFolderFromSettings();
    settings.control = &m_importControl;
+   std::vector<TableImport::Pick> assignedPicks;
+   if (assigned != nullptr)
+   {
+      // Assigned by hand: the table is the only pick, so the download goes to its folder
+      TableImport::Pick p;
+      p.gameId = assigned->gameId;
+      p.gameName = assigned->gameName;
+      p.folderName = assigned->folderName.empty() ? assigned->gameName : assigned->folderName;
+      p.romNames = assigned->romNames;
+      p.installedTableFolder = assigned->installedTableFolder;
+      p.pickedAtMs = NowMs();
+      settings.assignPick = p;
+      assignedPicks = picks;
+   }
    {
       std::lock_guard lock(m_mutex);
       m_importName = name;
@@ -857,7 +904,7 @@ void TableBrowserService::HandleDownload(const std::filesystem::path& folder, co
    m_importControl.bytesDone = 0;
    m_importControl.bytesTotal = 0;
    m_importActive = true;
-   const TableImport::ImportResult result = TableImport::ImportDownload(path, settings, picks, NowMs());
+   const TableImport::ImportResult result = TableImport::ImportDownload(path, settings, assigned != nullptr ? assignedPicks : picks, NowMs());
    m_importActive = false;
    {
       std::lock_guard lock(m_mutex);
@@ -1015,7 +1062,40 @@ void TableBrowserService::LoadTrackingAndResume(const WatchConfig& config)
          f.modifiedMs = std::chrono::duration_cast<std::chrono::milliseconds>(sys.time_since_epoch()).count();
          files.push_back(std::move(f));
       }
-   const DownloadTracking::ResumePlan plan = DownloadTracking::PlanResume(state, files);
+   DownloadTracking::ResumePlan plan = DownloadTracking::PlanResume(state, files);
+
+   // Older files (downloaded before the tracking started) that clearly belong to a tracked table, e.g. its ROM
+   if (!state.entries.empty() && !config.downloadsFolder.empty())
+   {
+      std::vector<DownloadMatch::Target> tracked;
+      for (const auto& e : state.entries)
+      {
+         DownloadMatch::Target t;
+         t.gameId = e.gameId;
+         t.gameName = e.gameName;
+         t.folderName = e.displayName;
+         t.romNames = e.romNames;
+         t.installedTableFolder = e.installedTableFolder;
+         tracked.push_back(std::move(t));
+      }
+      for (const DownloadTracking::DirFile& f : files)
+      {
+         if (f.size == 0 || std::find(plan.toImport.begin(), plan.toImport.end(), f.name) != plan.toImport.end())
+            continue;
+         const auto kind = TableImport::ClassifyDownload(f.name);
+         if (kind == TableImport::DownloadKind::Other || kind == TableImport::DownloadKind::Partial)
+            continue;
+         if (std::any_of(state.handledFiles.begin(), state.handledFiles.end(), [&](const std::string& h) { return h.size() == f.name.size() && std::equal(h.begin(), h.end(), f.name.begin(), [](char a, char b) { return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b)); }); }))
+            continue;
+         const std::vector<std::string> entries = DownloadMatch::PeekArchive(config.downloadsFolder / PathFromUTF8(f.name));
+         const DownloadMatch::Result m = DownloadMatch::Match(f.name, entries, tracked, false);
+         if (m.decision == DownloadMatch::Decision::Match && m.strength == DownloadMatch::Strength::Strong)
+         {
+            plan.toImport.push_back(f.name);
+            PLOGI << "TableBrowser: '" << f.name << "' belongs to the tracked table " << tracked[m.target].gameName << " (" << m.candidates.front().reason << "), importing it";
+         }
+      }
+   }
 
    const size_t tracked = state.entries.size();
    {
@@ -1520,4 +1600,134 @@ void TableBrowserService::ImageWorker()
    }
 }
 
+
+// Manual download check / import -------------------------------------------------------------------------
+
+std::filesystem::path TableBrowserService::DownloadsFolder() const
+{
+   const WatchConfig c = GetConfig();
+   return c.downloadsFolder.empty() ? DefaultDownloadsFolder() : c.downloadsFolder;
+}
+
+std::vector<DownloadMatch::DownloadFile> TableBrowserService::ListDownloadFiles() const
+{
+   std::vector<DownloadMatch::DownloadFile> out;
+   const std::filesystem::path folder = DownloadsFolder();
+   std::error_code ec;
+   for (std::filesystem::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec))
+   {
+      std::error_code ec2;
+      if (!it->is_regular_file(ec2))
+         continue;
+      DownloadMatch::DownloadFile f;
+      f.name = PathToUTF8(it->path().filename());
+      const auto kind = TableImport::ClassifyDownload(f.name);
+      if (kind == TableImport::DownloadKind::Other || kind == TableImport::DownloadKind::Partial)
+         continue;
+      f.size = it->file_size(ec2);
+      const auto sys = std::chrono::clock_cast<std::chrono::system_clock>(it->last_write_time(ec2));
+      f.modifiedMs = std::chrono::duration_cast<std::chrono::milliseconds>(sys.time_since_epoch()).count();
+      f.entries = DownloadMatch::PeekArchive(it->path());
+      out.push_back(std::move(f));
+   }
+   return out;
+}
+
+std::vector<DownloadMatch::Target> TableBrowserService::KnownTargets() const
+{
+   std::vector<DownloadMatch::Target> out;
+   std::lock_guard lock(m_mutex);
+   for (const auto& p : m_picks)
+   {
+      DownloadMatch::Target t;
+      t.gameId = p.gameId;
+      t.gameName = p.gameName;
+      t.folderName = p.folderName;
+      t.romNames = p.romNames;
+      t.installedTableFolder = p.installedTableFolder;
+      t.pickedAtMs = p.pickedAtMs;
+      out.push_back(std::move(t));
+   }
+   return out;
+}
+
+std::vector<DownloadMatch::Target> TableBrowserService::CatalogTargets() const
+{
+   std::vector<DownloadMatch::Target> out;
+   const auto catalog = GetCatalog();
+   if (!catalog)
+      return out;
+   for (const auto& g : catalog->games)
+   {
+      DownloadMatch::Target t;
+      t.gameId = g.id;
+      t.gameName = g.name;
+      t.folderName = g.DisplayName();
+      for (const auto& r : g.romFiles)
+         if (const std::string rom = r.RomSetName(); !rom.empty())
+            t.romNames.push_back(rom);
+      for (const auto& f : g.tableFiles)
+         if (!f.gameFileName.empty())
+            t.aliases.push_back(f.gameFileName);
+      out.push_back(std::move(t));
+   }
+   return out;
+}
+
+std::vector<DownloadMatch::TableHit> TableBrowserService::CheckDownloadsFor(const DownloadMatch::Target& table) const
+{
+   std::vector<std::string> handled;
+   {
+      std::lock_guard lock(m_mutex);
+      handled = m_tracking.handledFiles;
+   }
+   return DownloadMatch::FindForTable(ListDownloadFiles(), table, handled);
+}
+
+std::vector<DownloadMatch::Unrecognized> TableBrowserService::UnrecognizedDownloads() const
+{
+   std::vector<std::string> handled;
+   {
+      std::lock_guard lock(m_mutex);
+      handled = m_tracking.handledFiles;
+   }
+   std::vector<DownloadMatch::Target> known = KnownTargets();
+   std::vector<DownloadMatch::Target> catalog = CatalogTargets();
+   const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+   constexpr int64_t kRecentMs = 14ll * 24ll * 3600ll * 1000ll;
+   // A file that belongs to a catalog game but was never tracked is still "unrecognized" by the importer only if
+   // the importer ignored it; catalog matches are listed too so they can be assigned with one step.
+   auto list = DownloadMatch::FindUnrecognized(ListDownloadFiles(), known, catalog, handled, now, kRecentMs);
+   return list;
+}
+
+bool TableBrowserService::ImportAssigned(const std::vector<std::string>& files, const DownloadMatch::Target& table)
+{
+   if (files.empty())
+      return false;
+   bool start = false;
+   {
+      std::lock_guard lock(m_mutex);
+      for (const auto& f : files)
+         m_manualQueue.push_back({ f, table });
+      start = !m_watchThread.joinable();
+   }
+   if (start)
+      m_watchThread = std::thread([this]() { WatchWorker(); });
+   m_watchCv.notify_all();
+   return true;
+}
+
+void TableBrowserService::RescanDownloads()
+{
+   bool start = false;
+   {
+      std::lock_guard lock(m_mutex);
+      m_rescanRequested = true;
+      start = !m_watchThread.joinable();
+   }
+   if (start)
+      m_watchThread = std::thread([this]() { WatchWorker(); });
+   m_watchCv.notify_all();
+}
 }

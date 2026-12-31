@@ -19,6 +19,7 @@
 #include "utils/CollectionsModel.h"
 #include "utils/CollectionsNav.h"
 #include "utils/TableBrowserService.h"
+#include "utils/DownloadMatch.h"
 #include "utils/TableOrganizer.h"
 #include "utils/TableProvenance.h"
 #include "utils/VpsCatalog.h"
@@ -178,6 +179,7 @@ struct CollectionsState
       PickGroup,
       NameEntry,
       Filter,
+      CheckDownloads,
    };
 
    struct PickItem
@@ -267,6 +269,12 @@ struct CollectionsState
    int artPreference = -1;
    bool artDownload = false;
    std::map<string, uint64_t> artDownloadsRequested;
+   // Check Downloads / Import now
+   VPX::DownloadMatch::Target dlTarget;
+   vector<VPX::DownloadMatch::TableHit> dlHits;
+   vector<char> dlChecked;
+   int dlCursor = 0;
+   int dlTable = -1;
 
    // Drawing
    int firstRow = 0;
@@ -951,6 +959,76 @@ struct CollectionsState
 #endif
    }
 
+
+   void BeginCheckDownloads(int table)
+   {
+      if (table < 0 || table >= static_cast<int>(tables.size()))
+         return;
+      auto &service = TableBrowserService::GetInstance();
+      const Col::Table &t = tables[table];
+      VPX::DownloadMatch::Target target;
+      target.gameName = t.title;
+      target.folderName = t.title;
+      if (t.vps)
+      {
+         target.gameId = t.vps->gameId;
+         target.gameName = t.vps->name;
+         target.folderName = t.vps->name;
+      }
+      if (const auto m = vpsMatch.find(tableKeys[table]); m != vpsMatch.end() && target.gameId.empty())
+      {
+         target.gameId = m->second.vpsGameId;
+         if (!m->second.gameName.empty())
+            target.gameName = m->second.gameName;
+      }
+      if (const auto m = provenance.find(tableKeys[table]); m != provenance.end() && target.gameId.empty())
+      {
+         target.gameId = m->second.vpsGameId;
+         if (!m->second.gameName.empty())
+            target.gameName = m->second.gameName;
+      }
+      if (const auto catalog = service.GetCatalog(); catalog && !target.gameId.empty())
+         for (const auto &g : catalog->games)
+            if (g.id == target.gameId)
+            {
+               target.folderName = g.DisplayName();
+               for (const auto &rom : g.romFiles)
+                  if (const string name = rom.RomSetName(); !name.empty())
+                     target.romNames.push_back(name);
+               for (const auto &f : g.tableFiles)
+                  if (!f.gameFileName.empty())
+                     target.aliases.push_back(f.gameFileName);
+            }
+      target.installedTableFolder = PathToUTF8(tablePaths[table].parent_path());
+      target.aliases.push_back(PathToUTF8(tablePaths[table].stem()));
+      dlTarget = target;
+      dlTable = table;
+      dlHits = service.CheckDownloadsFor(dlTarget);
+      dlChecked.assign(dlHits.size(), 0);
+      for (size_t i = 0; i < dlHits.size(); i++)
+         dlChecked[i] = dlHits[i].checked ? 1 : 0;
+      dlCursor = 0;
+      modal = Modal::CheckDownloads;
+      modalTitle = "Check Downloads / Import now: " + tables[table].title;
+      tracker.Block();
+   }
+
+   void ImportCheckedDownloads()
+   {
+      vector<string> chosen;
+      for (size_t i = 0; i < dlHits.size(); i++)
+         if (dlChecked[i])
+            chosen.push_back(dlHits[i].file);
+      modal = Modal::None;
+      if (chosen.empty())
+      {
+         Notify("Tick at least one download to import", 2500);
+         return;
+      }
+      TableBrowserService::GetInstance().ImportAssigned(chosen, dlTarget);
+      Notify("Importing " + std::to_string(chosen.size()) + (chosen.size() == 1 ? " download for " : " downloads for ") + dlTarget.gameName, 3500);
+   }
+
    void OpenSource(int table)
    {
       const Prov::Summary s = SummaryOf(table);
@@ -1242,6 +1320,7 @@ struct CollectionsState
          return false;
       case Col::Outcome::OpenSource: OpenSource(r.table); return false;
       case Col::Outcome::CheckNewer: CheckNewer(r.table); return false;
+      case Col::Outcome::CheckDownloads: BeginCheckDownloads(r.table); return true;
       case Col::Outcome::MoveTable: BeginMoveTable(r.table); return true;
       case Col::Outcome::DeleteTable: BeginDeleteTable(r.table); return true;
       case Col::Outcome::NewGroup: BeginNewGroup(r.groupId); return true;
@@ -1292,6 +1371,29 @@ struct CollectionsState
          default: break;
          }
          return;
+      case Modal::CheckDownloads:
+      {
+         const int files = static_cast<int>(dlHits.size());
+         const int rows = files + 2; // Import selected, Cancel
+         switch (in)
+         {
+         case In::Up: case In::Left: case In::LeftFlipper: dlCursor = (dlCursor + rows - 1) % rows; break;
+         case In::Down: case In::Right: case In::RightFlipper: dlCursor = (dlCursor + 1) % rows; break;
+         case In::PageUp: case In::LeftMagna: dlCursor = std::max(0, dlCursor - 8); break;
+         case In::PageDown: case In::RightMagna: dlCursor = std::min(rows - 1, dlCursor + 8); break;
+         case In::Enter: case In::Space: case In::StartTap: case In::LaunchBallTap:
+            if (dlCursor < files)
+               dlChecked[dlCursor] = dlChecked[dlCursor] ? 0 : 1;
+            else if (dlCursor == files)
+               ImportCheckedDownloads();
+            else
+               modal = Modal::None;
+            break;
+         case In::Escape: case In::Backspace: modal = Modal::None; break;
+         default: break;
+         }
+         return;
+      }
       case Modal::PickGroup:
       {
          const int n = static_cast<int>(pickItems.size());
@@ -1885,6 +1987,7 @@ void FrontendUI::DrawCollectionsHome()
          contentH += fs * 2.6f;
          break;
       case CollectionsState::Modal::PickGroup: contentH += fs * 1.5f * 10.f; break;
+      case CollectionsState::Modal::CheckDownloads: contentH += fs * 1.5f * 10.f; break;
       case CollectionsState::Modal::NameEntry:
       case CollectionsState::Modal::Filter:
          contentH += fs * 2.2f + (fs * 1.8f) * static_cast<float>((VPX::TableBrowserNav::LetterPicker::CellCount() + VPX::TableBrowserNav::LetterPicker::kColumns - 1) / VPX::TableBrowserNav::LetterPicker::kColumns);
@@ -1948,6 +2051,36 @@ void FrontendUI::DrawCollectionsHome()
          }
          break;
       }
+      case CollectionsState::Modal::CheckDownloads:
+      {
+         const float rowH = fs * 1.5f;
+         const int files = static_cast<int>(st.dlHits.size());
+         DrawLabel(dl, font, fsSmall, x, y, kTextDim, files == 0 ? "No download in the Downloads folder looks like this table." : "Enter / Start ticks a file, then choose Import selected.", inner);
+         y += fsSmall * 1.6f;
+         for (int i = 0; i < files + 2; i++)
+         {
+            const float ry = y + static_cast<float>(i) * rowH;
+            if (ry + rowH > m.Bottom() - pad)
+               break;
+            string label;
+            if (i < files)
+            {
+               const auto &h = st.dlHits[i];
+               label = string(st.dlChecked[i] ? "[x]  " : "[ ]  ") + h.file + "  (" + h.reason + ")";
+               if (h.strength == VPX::DownloadMatch::Strength::Weak)
+                  label += "  - possible match";
+            }
+            else
+               label = i == files ? "Import selected" : "Cancel";
+            if (i == st.dlCursor)
+            {
+               dl->AddRectFilled(V(x, ry), V(x + inner, ry + rowH - 2.f), IM_COL32(60, 52, 20, 255), corner);
+               dl->AddRect(V(x, ry), V(x + inner, ry + rowH - 2.f), kAccent, corner, 0, outline);
+            }
+            DrawLabel(dl, font, fs, x + pad, ry + (rowH - fs) * 0.5f, kText, label, inner - 2.f * pad);
+         }
+         break;
+      }
       case CollectionsState::Modal::PickGroup:
       {
          const float rowH = fs * 1.5f;
@@ -2000,6 +2133,9 @@ void FrontendUI::DrawCollectionsHome()
       case CollectionsState::Modal::Confirm: chips = Col::ConfirmHintChips(); break;
       case CollectionsState::Modal::Filter: chips = Col::FilterHintChips(); break;
       case CollectionsState::Modal::Message: chips = { { "Enter / Start / Exit", "close" } }; break;
+      case CollectionsState::Modal::CheckDownloads:
+         chips = { { "Arrows / Flippers", "move" }, { "Enter / Start", "tick / choose" }, { "Esc / Exit", "cancel" } };
+         break;
       case CollectionsState::Modal::PickGroup:
          chips = { { "Arrows / Flippers", "choose" }, { "MagnaSave / PgUp / PgDn", "page" }, { "Enter / Start", "move here" }, { "Esc / Exit", "cancel" } };
          break;

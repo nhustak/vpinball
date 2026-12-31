@@ -118,6 +118,7 @@ enum class DetailButton : uint8_t
    TableActions,
    OpenSource,    // The table's source page (where it was downloaded from)
    CheckNewer,    // Compare the installed version with the VPS catalog
+   CheckDownloads, // Look in the Downloads folder for files of this table and import them
    MoveTable,
    DeleteTable,
    OpenGroup,
@@ -166,6 +167,7 @@ enum class Outcome : uint8_t
    OpenFolder,    // Show the table / group folder in the file manager
    OpenSource,    // Open the table's source page
    CheckNewer,    // Check the VPS catalog for a newer version of the table
+   CheckDownloads, // Check the Downloads folder for files of this table
    FilterChanged, // The quick filter changed (or was cleared)
    MoveTable,     // Pick a target group for the table
    DeleteTable,   // Delete confirmation for the table

@@ -125,6 +125,9 @@
     <ClCompile Include="../../tests/core/test-downloadtracking.cpp">
       <Filter>core</Filter>
     </ClCompile>
+    <ClCompile Include="../../tests/core/test-downloadmatch.cpp">
+      <Filter>core</Filter>
+    </ClCompile>
     <ClCompile Include="../../tests/core/test-exitguard.cpp">
       <Filter>core</Filter>
     </ClCompile>

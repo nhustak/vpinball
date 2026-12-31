@@ -243,7 +243,7 @@ Context TableBrowserView::MakeContext(bool fromKeyboard) const
    Context ctx;
    ctx.zone = m_focus.FocusedZone();
    ctx.searchEditing = m_searchEditing;
-   ctx.letterPickerOpen = m_picker.IsOpen();
+   ctx.letterPickerOpen = m_picker.IsOpen() || m_dlPicker;
    ctx.previewOpen = m_previewOpen;
    ctx.confirmOpen = m_confirmOpen;
    ctx.fromKeyboard = fromKeyboard;
@@ -379,6 +379,11 @@ void TableBrowserView::HandleKeyboard()
          for (int k = ImGuiKey_A; k <= ImGuiKey_Z && !handled; k++)
             if (pressed(static_cast<ImGuiKey>(k), false))
             {
+               if (DownloadsDialogChar(static_cast<char>('a' + (k - ImGuiKey_A))))
+               {
+                  handled = true;
+                  continue;
+               }
                m_query += static_cast<char>('a' + (k - ImGuiKey_A));
                run(Input::OtherChar);
                handled = true;
@@ -386,6 +391,11 @@ void TableBrowserView::HandleKeyboard()
          for (int k = ImGuiKey_0; k <= ImGuiKey_9 && !handled; k++)
             if (pressed(static_cast<ImGuiKey>(k), false))
             {
+               if (DownloadsDialogChar(static_cast<char>('0' + (k - ImGuiKey_0))))
+               {
+                  handled = true;
+                  continue;
+               }
                m_query += static_cast<char>('0' + (k - ImGuiKey_0));
                run(Input::OtherChar);
                handled = true;
@@ -414,6 +424,12 @@ void TableBrowserView::Apply(Command cmd, bool fromCabinet)
 {
    if (!m_open || cmd == Command::None)
       return;
+   if (m_dlDialog != DlDialog::None)
+   {
+      m_lastInput.OnKeyOrButton();
+      ApplyDownloadsDialog(cmd, fromCabinet);
+      return;
+   }
    m_lastInput.OnKeyOrButton();
    auto& service = TableBrowserService::GetInstance();
    const int previousRow = m_list.selected;
@@ -859,6 +875,7 @@ void TableBrowserView::Render()
          else
             ImGui::TextWrapped("Select a game to see its table versions. Get it opens the download pages in your web browser (VPUniverse / VPForums need a free account); "
                                "finished downloads are imported automatically into your table folder.");
+         RenderUnrecognized(dpi);
       }
       ImGui::EndChild();
       ImGui::PopStyleColor();
@@ -874,6 +891,7 @@ void TableBrowserView::Render()
       RenderLetterPicker(dpi);
    if (m_confirmOpen)
       RenderConfirm(dpi);
+   RenderDownloadsDialog(dpi);
 
    // The focus order of this frame is used by the next inputs; a click moves the focus to the clicked control
    m_focus.SetElements(std::move(m_frameElements));
@@ -932,6 +950,13 @@ void TableBrowserView::RenderTopBar(float dpi)
       bool downloadsOnly = m_downloadsOnly;
       if (Control(Kind::DownloadsOnly, 0, true, ImGui::Checkbox(downloadsLabel.c_str(), &downloadsOnly)))
          ToggleDownloadsOnly();
+   }
+   SameLineIfFits(ButtonWidth(ICON_LC_REFRESH_CW " Rescan Downloads"));
+   if (Control(Kind::RescanDownloads, 0, true, ImGui::Button(ICON_LC_REFRESH_CW " Rescan Downloads")))
+   {
+      service.RescanDownloads();
+      m_unrecognizedDirty = true;
+      Notify("Rescanning the Downloads folder"s);
    }
    SameLineIfFits(ButtonWidth(ICON_LC_REFRESH_CW " Refresh"));
    const bool busy = status.state == TableBrowserService::CatalogState::Loading;
@@ -1268,6 +1293,11 @@ void TableBrowserView::RenderChecklist(const Vps::Game& game, size_t tableIndex)
       if (Control(Kind::StopTracking, 0, true, ImGui::Button(ICON_LC_X " Stop tracking  (T)")))
          service.DismissKit(game.id);
    }
+   SameLineIfFits(ButtonWidth(ICON_LC_SEARCH " Check Downloads / Import now"));
+   if (Control(Kind::CheckDownloads, 0, true, ImGui::Button(ICON_LC_SEARCH " Check Downloads / Import now")))
+      OpenCheckDownloads(game);
+   if (m_lastInput.ShowTooltips() && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
+      ImGui::SetTooltip("Look in the Downloads folder for files of this table, including ones that were not recognized, and import the ones you tick");
 
    // Rows: state icon | label and wrapped status / detail | Open button, each in its own column so a long text
    // wraps inside its column instead of running into the button or the next row (row heights follow the text).
@@ -1559,6 +1589,336 @@ void TableBrowserView::RenderStatusLines(const std::vector<StatusLine>& lines)
       ImGui::TextColored(color, "%s", shown.c_str());
       if (shown.size() != line.text.size() && m_lastInput.ShowTooltips() && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
          ImGui::SetTooltip("%s", line.text.c_str());
+   }
+}
+
+
+// Downloads dialog: Check Downloads / Import now, Assign to table ------------------------------------------
+
+namespace
+{
+   VPX::DownloadMatch::Target TargetFromGame(const Vps::Game& game, const std::string& installedPath)
+   {
+      VPX::DownloadMatch::Target t;
+      t.gameId = game.id;
+      t.gameName = game.name;
+      t.folderName = game.DisplayName();
+      for (const auto& r : game.romFiles)
+         if (const std::string rom = r.RomSetName(); !rom.empty())
+            t.romNames.push_back(rom);
+      for (const auto& f : game.tableFiles)
+         if (!f.gameFileName.empty())
+            t.aliases.push_back(f.gameFileName);
+      if (!installedPath.empty())
+      {
+         const std::filesystem::path p = PathFromUTF8(installedPath);
+         t.installedTableFolder = PathToUTF8(p.parent_path());
+         t.aliases.push_back(PathToUTF8(p.stem()));
+      }
+      return t;
+   }
+
+   string SizeLabel(uint64_t size)
+   {
+      if (size >= 1024ull * 1024ull)
+         return std::format("{:.1f} MB", static_cast<double>(size) / (1024.0 * 1024.0));
+      return std::format("{} KB", (size + 1023) / 1024);
+   }
+}
+
+void TableBrowserView::RefreshUnrecognized()
+{
+   m_unrecognized = TableBrowserService::GetInstance().UnrecognizedDownloads();
+   m_unrecognizedDirty = false;
+}
+
+void TableBrowserView::OpenCheckDownloads(const Vps::Game& game)
+{
+   auto& service = TableBrowserService::GetInstance();
+   m_dlTarget = TargetFromGame(game, service.InstalledTablePath(game));
+   m_dlHits = service.CheckDownloadsFor(m_dlTarget);
+   m_dlChecked.assign(m_dlHits.size(), 0);
+   for (size_t i = 0; i < m_dlHits.size(); i++)
+      m_dlChecked[i] = m_dlHits[i].checked ? 1 : 0;
+   m_dlCursor = 0;
+   m_dlDialog = DlDialog::Check;
+   m_dlPicker = false;
+}
+
+void TableBrowserView::OpenAssignDownload(const std::string& file)
+{
+   auto& service = TableBrowserService::GetInstance();
+   m_dlFile = file;
+   m_dlCatalog = service.CatalogTargets();
+   m_dlQuery.clear();
+   m_dlResults.clear();
+   m_dlCursor = 0;
+   m_dlDialog = DlDialog::Assign;
+   m_dlPicker = false;
+   // Suggest the games the file name looks like
+   VPX::DownloadMatch::DownloadFile f;
+   f.name = file;
+   f.entries = VPX::DownloadMatch::PeekArchive(service.DownloadsFolder() / PathFromUTF8(file));
+   const auto m = VPX::DownloadMatch::Match(file, f.entries, m_dlCatalog, true);
+   for (const auto& c : m.candidates)
+      m_dlResults.push_back(c.target);
+}
+
+bool TableBrowserView::DownloadsDialogChar(char c)
+{
+   if (m_dlDialog != DlDialog::Assign || m_dlPicker)
+      return false;
+   m_dlQuery.push_back(c);
+   m_dlResults = VPX::DownloadMatch::SearchTargets(m_dlCatalog, m_dlQuery, 200);
+   m_dlCursor = 0;
+   return true;
+}
+
+void TableBrowserView::ApplyDownloadsDialog(Command cmd, bool fromCabinet)
+{
+   auto& service = TableBrowserService::GetInstance();
+   if (m_dlPicker)
+   {
+      switch (cmd)
+      {
+      case Command::PickerPrev: case Command::MoveLeft: case Command::StepPrev: m_dlLetterPicker.Move(-1); return;
+      case Command::PickerNext: case Command::MoveRight: case Command::StepNext: m_dlLetterPicker.Move(1); return;
+      case Command::PickerPrevRow: case Command::MoveUp: m_dlLetterPicker.MoveRow(-1); return;
+      case Command::PickerNextRow: case Command::MoveDown: m_dlLetterPicker.MoveRow(1); return;
+      case Command::PickerChoose:
+      case Command::Activate:
+         if (m_dlLetterPicker.Choose(m_dlQuery))
+            m_dlPicker = false;
+         m_dlResults = m_dlQuery.empty() ? std::vector<size_t> {} : VPX::DownloadMatch::SearchTargets(m_dlCatalog, m_dlQuery, 200);
+         m_dlCursor = 0;
+         return;
+      case Command::Back: m_dlPicker = false; return;
+      default: return;
+      }
+   }
+   const int files = m_dlDialog == DlDialog::Check ? static_cast<int>(m_dlHits.size()) : static_cast<int>(m_dlResults.size());
+   const int rows = files + 2; // + Import selected / Letter picker, Cancel
+   const auto move = [&](int d) { if (rows > 0) m_dlCursor = (m_dlCursor + d + rows) % rows; };
+   switch (cmd)
+   {
+   case Command::MoveUp: case Command::StepPrev: move(-1); return;
+   case Command::MoveDown: case Command::StepNext: move(1); return;
+   case Command::PageUp: m_dlCursor = std::max(0, m_dlCursor - 8); return;
+   case Command::PageDown: m_dlCursor = std::min(std::max(0, rows - 1), m_dlCursor + 8); return;
+   case Command::Back:
+   case Command::Close:
+      m_dlDialog = DlDialog::None;
+      m_unrecognizedDirty = true;
+      return;
+   case Command::FocusSearch:
+      if (m_dlDialog == DlDialog::Assign && fromCabinet)
+      {
+         m_dlPicker = true;
+         m_dlLetterPicker.Open();
+      }
+      return;
+   case Command::Activate:
+      if (m_dlDialog == DlDialog::Check)
+      {
+         if (m_dlCursor < files)
+            m_dlChecked[m_dlCursor] = m_dlChecked[m_dlCursor] ? 0 : 1;
+         else if (m_dlCursor == files)
+         {
+            std::vector<std::string> chosen;
+            for (size_t i = 0; i < m_dlHits.size(); i++)
+               if (m_dlChecked[i])
+                  chosen.push_back(m_dlHits[i].file);
+            if (chosen.empty())
+               Notify("Tick at least one download to import"s, 2500);
+            else
+            {
+               service.ImportAssigned(chosen, m_dlTarget);
+               Notify("Importing " + std::to_string(chosen.size()) + (chosen.size() == 1 ? " download for " : " downloads for ") + m_dlTarget.gameName, 3500);
+               m_dlDialog = DlDialog::None;
+               m_unrecognizedDirty = true;
+            }
+         }
+         else
+            m_dlDialog = DlDialog::None;
+         return;
+      }
+      // Assign
+      if (m_dlCursor == files)
+      {
+         m_dlPicker = true;
+         m_dlLetterPicker.Open();
+         return;
+      }
+      if (m_dlCursor == files + 1)
+      {
+         m_dlDialog = DlDialog::None;
+         return;
+      }
+      if (m_dlCursor >= 0 && m_dlCursor < files)
+      {
+         const VPX::DownloadMatch::Target& t = m_dlCatalog[m_dlResults[m_dlCursor]];
+         service.ImportAssigned({ m_dlFile }, t);
+         Notify("Importing " + m_dlFile + " for " + t.gameName, 3500);
+         m_dlDialog = DlDialog::None;
+         m_unrecognizedDirty = true;
+      }
+      return;
+   default:
+      if (m_dlDialog == DlDialog::Assign && fromCabinet && (cmd == Command::StartSearchWithChar))
+      {
+         m_dlPicker = true;
+         m_dlLetterPicker.Open();
+      }
+      return;
+   }
+}
+
+
+void TableBrowserView::RenderDownloadsDialog(float dpi)
+{
+   if (m_dlDialog == DlDialog::None)
+      return;
+   if (!BeginOverlay("##tbDownloadsDialog", ImVec2(0.f, 0.f)))
+   {
+      ImGui::End();
+      return;
+   }
+   const bool check = m_dlDialog == DlDialog::Check;
+   if (check)
+   {
+      ImGui::TextUnformatted((ICON_LC_SEARCH " Check Downloads / Import now: " + m_dlTarget.folderName).c_str());
+      ImGui::TextDisabled("Downloads in %s that look like this table. Enter / Start ticks a file.", PathToUTF8(TableBrowserService::GetInstance().DownloadsFolder()).c_str());
+   }
+   else
+      ImGui::TextUnformatted((ICON_LC_LINK " Assign to table: " + m_dlFile).c_str());
+   ImGui::Separator();
+
+   if (!check)
+   {
+      ImGui::Text("Search: %s_", m_dlQuery.c_str());
+      ImGui::TextDisabled("Type to search VPS. On a cabinet, Start on \"Letter picker\" opens the on-screen letters.");
+      if (m_dlPicker)
+      {
+         using LP = TableBrowserNav::LetterPicker;
+         for (int i = 0; i < LP::CellCount(); i++)
+         {
+            if (i % LP::kColumns != 0)
+               ImGui::SameLine();
+            const bool focused = i == m_dlLetterPicker.Index();
+            if (focused)
+               ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+            ImGui::Button(LP::LabelAt(i).c_str(), ImVec2(34.f * dpi, 0.f));
+            if (focused)
+               ImGui::PopStyleColor();
+         }
+      }
+   }
+
+   const int files = check ? static_cast<int>(m_dlHits.size()) : static_cast<int>(m_dlResults.size());
+   if (check && files == 0)
+      ImGui::TextDisabled("No download in the Downloads folder looks like this table.");
+   if (!check && files == 0)
+      ImGui::TextDisabled(m_dlQuery.empty() ? "Type a name to search the VPS catalog." : "No game matches.");
+   ImGui::BeginChild("##tbDlRows", ImVec2(std::min(760.f * dpi, ImGui::GetContentRegionAvail().x), 320.f * dpi), ImGuiChildFlags_Borders);
+   for (int i = 0; i < files; i++)
+   {
+      ImGui::PushID(i);
+      string label;
+      if (check)
+      {
+         const auto& h = m_dlHits[i];
+         label = std::format("{}  {}  ({}, {})", m_dlChecked[i] ? "[x]" : "[ ]", h.file, SizeLabel(h.size), h.reason);
+         if (h.strength == VPX::DownloadMatch::Strength::Weak)
+            label += "  - possible match";
+      }
+      else
+      {
+         const auto& t = m_dlCatalog[m_dlResults[i]];
+         label = t.folderName.empty() ? t.gameName : t.folderName;
+      }
+      if (ImGui::Selectable(label.c_str(), i == m_dlCursor))
+      {
+         m_dlCursor = i;
+         ApplyDownloadsDialog(Command::Activate, false);
+      }
+      ImGui::PopID();
+   }
+   ImGui::EndChild();
+
+   if (check)
+   {
+      const auto button = [&](const char* text, int row)
+      {
+         const bool focused = m_dlCursor == row;
+         if (focused)
+            ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+         const bool clicked = ImGui::Button(text);
+         if (focused)
+         {
+            ImGui::PopStyleColor();
+            FocusFrame(true);
+         }
+         if (clicked)
+         {
+            m_dlCursor = row;
+            ApplyDownloadsDialog(Command::Activate, false);
+         }
+      };
+      button(ICON_LC_DOWNLOAD " Import selected", files);
+      ImGui::SameLine();
+      button("Cancel", files + 1);
+   }
+   else
+   {
+      const auto button = [&](const char* text, int row)
+      {
+         const bool focused = m_dlCursor == row && !m_dlPicker;
+         if (focused)
+            ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+         const bool clicked = ImGui::Button(text);
+         if (focused)
+         {
+            ImGui::PopStyleColor();
+            FocusFrame(true);
+         }
+         if (clicked)
+         {
+            m_dlCursor = row;
+            ApplyDownloadsDialog(Command::Activate, false);
+         }
+      };
+      button(ICON_LC_SEARCH " Letter picker", files);
+      ImGui::SameLine();
+      button("Cancel", files + 1);
+   }
+   ImGui::TextDisabled(check ? "Up / Down or flippers: move   Enter / Start: tick or press   Esc / Exit: close"
+                             : "Type or letter picker: search   Up / Down or flippers: choose   Enter / Start: assign and import   Esc / Exit: cancel");
+   ImGui::End();
+}
+
+void TableBrowserView::RenderUnrecognized(float dpi)
+{
+   (void)dpi;
+   if (!m_downloadsOnly)
+      return;
+   if (m_unrecognizedDirty)
+      RefreshUnrecognized();
+   ImGui::Separator();
+   ImGui::Text("Unrecognized downloads (%d)", static_cast<int>(m_unrecognized.size()));
+   ImGui::TextDisabled("Recent downloads that were not matched to a tracked table. Assign one to its table to import it.");
+   if (m_unrecognized.empty())
+      ImGui::TextDisabled("None.");
+   for (int i = 0; i < static_cast<int>(m_unrecognized.size()); i++)
+   {
+      const auto& u = m_unrecognized[i];
+      ImGui::PushID(5000000 + i);
+      const string label = u.file + "  (" + SizeLabel(u.size) + ")" + (u.ambiguous ? "  - matches several tables" : "");
+      if (Control(Kind::Unrecognized, i, true, ImGui::Selectable(label.c_str(), m_focus.IsFocused(Kind::Unrecognized, i))))
+         OpenAssignDownload(u.file);
+      ImGui::SameLine();
+      if (Control(Kind::AssignDownload, i, true, ImGui::SmallButton("Assign to table...")))
+         OpenAssignDownload(u.file);
+      ImGui::PopID();
    }
 }
 

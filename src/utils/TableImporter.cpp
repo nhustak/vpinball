@@ -4,6 +4,7 @@
 
 #include "TableImporter.h"
 #include "ImportTransaction.h"
+#include "DownloadMatch.h"
 
 #include "RarArchive.h"
 #include "SevenZipReader.h"
@@ -600,13 +601,54 @@ bool ListArchiveEntries(const fs::path& archivePath, std::vector<std::string>& o
    return true;
 }
 
+namespace
+{
+   // A zip whose files are ROM chips (.bin / .rom / .l1.. or no extension), and no table / media files
+   bool LooksLikeRomSet(const std::vector<std::string>& entries)
+   {
+      size_t chips = 0;
+      for (const auto& raw : entries)
+      {
+         const auto safe = SanitizeEntryPath(raw);
+         if (!safe)
+            continue;
+         const std::string ext = LowerExtension(*safe);
+         if (ext == ".vpx" || ext == ".directb2s" || ext == ".png" || ext == ".jpg" || ext == ".mp3" || ext == ".ogg" || ext == ".wav" || ext == ".txt" || ext == ".pdf")
+            return false;
+         if (ext == ".bin" || ext == ".rom" || ext.empty() || (ext.size() == 3 && ext[1] == 'l' && ext[2] >= '0' && ext[2] <= '9') || (ext.size() == 4 && ext[1] >= '0' && ext[1] <= '9'))
+            chips++;
+      }
+      return chips > 0;
+   }
+}
+
 ImportResult ImportDownload(const fs::path& downloadPath, const ImportSettings& settings, const std::vector<Pick>& picks, int64_t nowMs)
 {
    ImportResult r;
    const std::string fileName = PathToUtf8(downloadPath.filename());
    const DownloadKind kind = ClassifyDownload(fileName);
-   std::optional<size_t> pick = MatchPick(fileName, picks);
-   const std::vector<std::string> romNames = AllRomNames(picks);
+   std::vector<Pick> assignedPicks = picks;
+   if (settings.assignPick)
+      assignedPicks.push_back(*settings.assignPick);
+   const std::vector<Pick>& allPicks = assignedPicks;
+   const bool assigned = settings.assignGameId.has_value() || settings.assignPick.has_value();
+   std::optional<size_t> pick;
+   bool ambiguous = false;
+   if (settings.assignPick)
+      pick = allPicks.size() - 1;
+   else if (settings.assignGameId)
+   {
+      for (size_t i = 0; i < allPicks.size(); i++)
+         if (allPicks[i].gameId == *settings.assignGameId)
+            pick = i;
+   }
+   else
+   {
+      const PickMatch m = MatchPickDetailed(fileName, {}, allPicks);
+      pick = m.pick;
+      ambiguous = m.ambiguous;
+   }
+   const std::vector<std::string> romNames = AllRomNames(allPicks);
 
    if (kind == DownloadKind::Partial || kind == DownloadKind::Other)
    {
@@ -665,15 +707,15 @@ ImportResult ImportDownload(const fs::path& downloadPath, const ImportSettings& 
 
    auto setTableFolder = [&](const std::string& fallbackTitle)
    {
-      r.gameId = pick.has_value() ? picks[*pick].gameId : std::string();
-      if (pick.has_value() && !picks[*pick].installedTableFolder.empty())
+      r.gameId = pick.has_value() ? allPicks[*pick].gameId : std::string();
+      if (pick.has_value() && !allPicks[*pick].installedTableFolder.empty())
       {
-         r.tableFolder = PathFromUtf8(picks[*pick].installedTableFolder);
+         r.tableFolder = PathFromUtf8(allPicks[*pick].installedTableFolder);
          r.tableName = PathToUtf8(r.tableFolder.filename());
       }
       else
       {
-         r.tableName = MakeSafeFolderName(pick.has_value() && !picks[*pick].folderName.empty() ? picks[*pick].folderName : fallbackTitle);
+         r.tableName = MakeSafeFolderName(pick.has_value() && !allPicks[*pick].folderName.empty() ? allPicks[*pick].folderName : fallbackTitle);
          r.tableFolder = settings.tableRoot / PathFromUtf8(r.tableName);
       }
       r.romsFolder = ResolveRomsFolder(settings, r.tableFolder);
@@ -735,7 +777,7 @@ ImportResult ImportDownload(const fs::path& downloadPath, const ImportSettings& 
       else
       {
          // Only downloads made from the browser are explained / handed to 7-Zip
-         const bool picked = pick.has_value() || (nowMs != 0 && MostRecentPick(picks, nowMs, kPackPickMaxAgeMs).has_value());
+         const bool picked = pick.has_value() || (nowMs != 0 && MostRecentPick(allPicks, nowMs, kPackPickMaxAgeMs).has_value());
          if (!picked)
          {
             r.status = ImportStatus::Ignored;
@@ -804,7 +846,25 @@ ImportResult ImportDownload(const fs::path& downloadPath, const ImportSettings& 
    std::vector<std::string> rawNames;
    for (const auto& e : archive->Entries())
       rawNames.push_back(e.raw);
-   const ZipContent content = ClassifyZip(fileName, rawNames, romNames);
+   ZipContent content = ClassifyZip(fileName, rawNames, romNames);
+   // The file name said nothing: look inside the archive (.vpx / .directb2s / ROM names) for the table it belongs to
+   if (!pick.has_value() && !assigned && !ambiguous)
+   {
+      const PickMatch inner = MatchPickDetailed(fileName, rawNames, allPicks);
+      if (inner.pick)
+         pick = inner.pick;
+      else if (inner.ambiguous)
+         ambiguous = true;
+   }
+   if (ambiguous && !pick.has_value())
+   {
+      r.status = ImportStatus::Ignored; // Several tables match: the user assigns it (Downloads list: Assign to table)
+      r.ambiguous = true;
+      r.message = fileName + ": matches several tables, assign it to one in the Downloads list";
+      return r;
+   }
+   if (content == ZipContent::Unknown && assigned && pick.has_value() && kind == DownloadKind::ZipArchive && LooksLikeRomSet(rawNames))
+      content = ZipContent::RomSet; // Assigned by hand: a zip of ROM chips is the table's ROM
    if (content == ZipContent::Unknown)
    {
       r.status = ImportStatus::Ignored;
@@ -821,9 +881,15 @@ ImportResult ImportDownload(const fs::path& downloadPath, const ImportSettings& 
          }
          return r;
       }
-      setTableFolder(pick.has_value() ? picks[*pick].folderName : StemOf(fileName));
+      setTableFolder(pick.has_value() ? allPicks[*pick].folderName : StemOf(fileName));
       r.tableName = StemOf(fileName);
-      const bool ok = place(r.romsFolder, fileName, downloadSize, Destination::RomsFolder,
+      // "bk2k_l4 (1).zip" is stored as "bk2k_l4.zip": PinMAME loads the ROM set by its file name
+      std::string romFileName = DownloadMatch::CleanStem(fileName) + ".zip";
+      if (assigned && pick.has_value() && !allPicks[*pick].romNames.empty()
+         && DownloadMatch::Compact(DownloadMatch::CleanStem(fileName)) != DownloadMatch::Compact(allPicks[*pick].romNames.front())
+         && !std::any_of(allPicks[*pick].romNames.begin(), allPicks[*pick].romNames.end(), [&](const std::string& rom) { return DownloadMatch::Compact(rom) == DownloadMatch::Compact(DownloadMatch::CleanStem(fileName)); }))
+         romFileName = allPicks[*pick].romNames.front() + ".zip";
+      const bool ok = place(r.romsFolder, romFileName, downloadSize, Destination::RomsFolder,
          [&](const fs::path& folder, const std::string& name, std::string& err) { return CopyFileStaged(tx, downloadPath, folder, name, downloadSize, control, err); });
       if (!ok && interrupted())
          return r;
@@ -836,7 +902,7 @@ ImportResult ImportDownload(const fs::path& downloadPath, const ImportSettings& 
       return r;
    }
    if (content == ZipContent::PackArchive && !pick.has_value() && nowMs != 0)
-      pick = MostRecentPick(picks, nowMs, kPackPickMaxAgeMs);
+      pick = MostRecentPick(allPicks, nowMs, kPackPickMaxAgeMs);
    if (content == ZipContent::PackArchive && !pick.has_value())
    {
       r.status = ImportStatus::Ignored; // A pack can't be placed without knowing its table
@@ -848,7 +914,7 @@ ImportResult ImportDownload(const fs::path& downloadPath, const ImportSettings& 
    for (const auto& raw : rawNames)
       if (auto safe = SanitizeEntryPath(raw))
          safeNames.push_back(std::move(*safe));
-   const std::string romHint = pick.has_value() && !picks[*pick].romNames.empty() ? picks[*pick].romNames.front() : std::string();
+   const std::string romHint = pick.has_value() && !allPicks[*pick].romNames.empty() ? allPicks[*pick].romNames.front() : std::string();
    std::vector<TableKit::PackPlan> plans = TableKit::PlanPacks(safeNames, StemOf(fileName), romHint);
    if (content == ZipContent::TableArchive) // Only packs in their own folder inside a table archive
       std::erase_if(plans, [](const TableKit::PackPlan& p) { return p.root.empty(); });

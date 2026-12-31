@@ -15,6 +15,7 @@
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -49,6 +50,8 @@ struct ImportSettings
    int sevenZipTimeoutMs = 30 * 60 * 1000;                      // 7-Zip run time limit
    std::filesystem::path journalFolder; // Import journals (resume after an interrupted import); empty = none
    ImportControl* control = nullptr;    // Quit guard control / progress; null = not interruptible
+   std::optional<std::string> assignGameId; // Manual "Assign to table" / checked import: the download belongs to this pick (gameId), no name matching
+   std::optional<Pick> assignPick;          // ... or to this table directly (added to the picks)
 };
 
 struct ImportedFile
@@ -81,6 +84,7 @@ struct ImportResult
    int rejectedUnsafe = 0;           // Archive entries refused by the zip-slip protection
    std::vector<VPX::TableKit::ImportedPiece> pieces; // What the import provided (checks off Get it items)
    std::vector<std::string> renamed; // "old -> new" backglasses renamed after their table
+   bool ambiguous = false;           // Ignored because it matches several tables
    bool needsSevenZip = false;       // A .rar libarchive cannot read and no 7-Zip installed: suggest installing it
    bool unpackedWithSevenZip = false; // Unpacked by the 7-Zip fallback
 };

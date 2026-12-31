@@ -6,6 +6,7 @@
 #include "TableKit.h"
 
 #include "VpsCatalog.h"
+#include "DownloadMatch.h"
 
 #include <algorithm>
 #include <array>
@@ -73,17 +74,10 @@ namespace
       return parts;
    }
 
-   bool ContainsWord(const std::string& normalizedHay, const std::string& normalizedNeedle)
-   {
-      if (normalizedNeedle.empty())
-         return false;
-      const std::string hay = ' ' + normalizedHay + ' ';
-      return hay.find(' ' + normalizedNeedle + ' ') != std::string::npos;
-   }
-
    bool IsKnownRom(const std::string& stem, const std::vector<std::string>& knownRomNames)
    {
-      const std::string l = ToLower(stem);
+      // "bk2k_l4 (1)" (browser duplicate suffix) is the ROM "bk2k_l4"
+      const std::string l = ToLower(VPX::DownloadMatch::StripDuplicateSuffix(stem));
       return std::any_of(knownRomNames.begin(), knownRomNames.end(), [&](const std::string& r) { return !r.empty() && ToLower(r) == l; });
    }
 }
@@ -294,19 +288,35 @@ ZipContent ClassifyZip(std::string_view zipFileName, const std::vector<std::stri
 
 std::optional<size_t> MatchPick(std::string_view downloadFileName, const std::vector<Pick>& picks)
 {
-   const std::string stem = Stem(downloadFileName);
-   const std::string normalized = VPX::Vps::NormalizeTitle(stem);
-   std::optional<size_t> best;
-   for (size_t i = 0; i < picks.size(); i++)
+   return MatchPickDetailed(downloadFileName, {}, picks).pick;
+}
+
+PickMatch MatchPickDetailed(std::string_view downloadFileName, const std::vector<std::string>& archiveEntries, const std::vector<Pick>& picks)
+{
+   PickMatch out;
+   std::vector<VPX::DownloadMatch::Target> targets;
+   targets.reserve(picks.size());
+   for (const Pick& p : picks)
    {
-      const Pick& p = picks[i];
-      bool match = ContainsWord(normalized, VPX::Vps::NormalizeTitle(p.gameName));
-      if (!match)
-         match = IsKnownRom(stem, p.romNames);
-      if (match && (!best || picks[*best].pickedAtMs <= p.pickedAtMs))
-         best = i;
+      VPX::DownloadMatch::Target t;
+      t.gameId = p.gameId.empty() ? p.gameName : p.gameId; // Picks without an id are told apart by name
+      t.gameName = p.gameName;
+      t.folderName = p.folderName;
+      t.romNames = p.romNames;
+      t.installedTableFolder = p.installedTableFolder;
+      t.pickedAtMs = p.pickedAtMs;
+      targets.push_back(std::move(t));
    }
-   return best;
+   const VPX::DownloadMatch::Result r = VPX::DownloadMatch::Match(downloadFileName, archiveEntries, targets, false);
+   if (r.decision == VPX::DownloadMatch::Decision::Match && r.strength == VPX::DownloadMatch::Strength::Strong)
+      out.pick = r.target;
+   else if (r.decision == VPX::DownloadMatch::Decision::Ambiguous)
+   {
+      out.ambiguous = true;
+      for (const auto& c : r.candidates)
+         out.candidates.push_back(c.target);
+   }
+   return out;
 }
 
 ConflictResolution ResolveConflict(std::string_view fileName, uint64_t incomingSize, const std::function<std::optional<uint64_t>(const std::string&)>& existingSize)

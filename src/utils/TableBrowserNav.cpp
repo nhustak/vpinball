@@ -20,6 +20,7 @@ Zone ZoneOf(Kind kind)
    case Kind::Refresh:
    case Kind::GetSevenZip:
    case Kind::DismissSevenZip:
+   case Kind::RescanDownloads:
    case Kind::Settings:
    case Kind::CloseButton: return Zone::TopBar;
    case Kind::GameList: return Zone::List;
@@ -33,7 +34,10 @@ Zone ZoneOf(Kind kind)
    case Kind::VersionCheck:
    case Kind::VersionPage:
    case Kind::Backglass:
-   case Kind::Rom: return Zone::Details;
+   case Kind::Rom:
+   case Kind::CheckDownloads:
+   case Kind::Unrecognized:
+   case Kind::AssignDownload: return Zone::Details;
    }
    return Zone::List;
 }
@@ -63,6 +67,10 @@ const char* KindName(Kind kind)
    case Kind::VersionPage: return "Version Page";
    case Kind::Backglass: return "Backglass";
    case Kind::Rom: return "ROM";
+   case Kind::CheckDownloads: return "Check Downloads / Import now";
+   case Kind::RescanDownloads: return "Rescan Downloads now";
+   case Kind::Unrecognized: return "Unrecognized download";
+   case Kind::AssignDownload: return "Assign to table";
    }
    return "";
 }

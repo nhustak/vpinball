@@ -1275,6 +1275,9 @@
     <ClCompile Include="$(SolutionDir)/../../src/utils/TableBrowserLayout.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../src/utils/DownloadMatch.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="$(SolutionDir)/../../src/utils/DownloadTracking.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
@@ -2584,6 +2587,7 @@
     <ClInclude Include="$(SolutionDir)/../../src/utils/TableFoldersList.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/VpsCatalog.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/TableImport.h" />
+    <ClInclude Include="$(SolutionDir)/../../src/utils/DownloadMatch.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/TableImporter.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/TableKit.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/SevenZipReader.h" />

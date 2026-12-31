@@ -1338,6 +1338,9 @@
     <ClCompile Include="$(SolutionDir)/../../src/utils/TableBrowserLayout.cpp">
       <Filter>utils</Filter>
     </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../src/utils/DownloadMatch.cpp">
+      <Filter>utils</Filter>
+    </ClCompile>
     <ClCompile Include="$(SolutionDir)/../../src/utils/DownloadTracking.cpp">
       <Filter>utils</Filter>
     </ClCompile>
