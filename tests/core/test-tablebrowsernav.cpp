@@ -26,14 +26,14 @@ namespace
 
    constexpr Kind kAllKinds[] = { Kind::Search, Kind::VpxOnly, Kind::HideInstalled, Kind::Refresh, Kind::Settings, Kind::CloseButton, Kind::GetSevenZip,
       Kind::DismissSevenZip, Kind::GameList, Kind::OpenOnVps, Kind::Screenshot, Kind::GetIt, Kind::GetItExtras, Kind::StopTracking, Kind::ChecklistOpen,
-      Kind::VersionGetIt, Kind::VersionCheck, Kind::VersionPage, Kind::Backglass, Kind::Rom, Kind::DownloadsOnly };
+      Kind::VersionGetIt, Kind::VersionCheck, Kind::VersionPage, Kind::Backglass, Kind::Rom, Kind::DownloadsOnly, Kind::InstallFilter };
 
    // Every control the view draws for a game with screenshots, a tracked checklist, three versions, backglasses, ROMs
    // and the 7-Zip hint, in render order (the order TableBrowserView registers them)
    std::vector<Element> FullScreen(bool extrasEnabled = true, bool refreshEnabled = true)
    {
       std::vector<Element> e {
-         { Kind::Search, 0, true }, { Kind::VpxOnly, 0, true }, { Kind::HideInstalled, 0, true }, { Kind::DownloadsOnly, 0, true }, { Kind::Refresh, 0, refreshEnabled }, { Kind::Settings, 0, true },
+         { Kind::Search, 0, true }, { Kind::VpxOnly, 0, true }, { Kind::HideInstalled, 0, true }, { Kind::DownloadsOnly, 0, true }, { Kind::InstallFilter, 0, true }, { Kind::InstallFilter, 1, true }, { Kind::InstallFilter, 2, true }, { Kind::Refresh, 0, refreshEnabled }, { Kind::Settings, 0, true },
          { Kind::CloseButton, 0, true }, { Kind::GetSevenZip, 0, true }, { Kind::DismissSevenZip, 0, true }, { Kind::GameList, 0, true }, { Kind::OpenOnVps, 0, true },
          { Kind::Screenshot, 0, true }, { Kind::Screenshot, 1, true }, { Kind::Screenshot, 2, true }, { Kind::GetIt, 0, true }, { Kind::GetItExtras, 0, extrasEnabled },
          { Kind::StopTracking, 0, true }, { Kind::ChecklistOpen, 1, true }, { Kind::ChecklistOpen, 3, true },

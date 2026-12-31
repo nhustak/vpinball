@@ -108,6 +108,9 @@ private:
    void ToggleVpxOnly();
    void ToggleHideInstalled();
    void ToggleDownloadsOnly();
+   void PressInstallFilter(TableBrowserLayout::InstallFilter pressed);
+   // Year-correct installed state of a catalog entry (library index match, then the table file / folder on disk)
+   static TableBrowserLayout::LibraryState LibraryStateOf(const Vps::Game& game);
    void Notify(const std::string& message, int ms = 3000, int tone = 0);
 
    LiveUI& m_liveUI;
@@ -128,7 +131,8 @@ private:
    bool m_scrollToFocus = true;
    bool m_searchEditing = false;
    bool m_moveSearchCursorToEnd = false;
-   bool m_scrollListToSelected = true;
+   // Keys / cabinet: the list follows the selection (centered per the setting); mouse: the view stays put
+   TableBrowserLayout::ViewFollow m_listFollow;
    std::optional<TableBrowserNav::Element> m_clickFocus;
    std::array<bool, TableBrowserNav::kInputCount> m_armed {};
    std::array<bool, TableBrowserNav::kInputCount> m_fromKeyboard {};
@@ -186,6 +190,8 @@ private:
    bool m_appliedHideInstalled = false;
    bool m_downloadsOnly = false; // Only the tracked tables (Downloads list): each can be stopped with Stop tracking
    bool m_appliedDownloadsOnly = false;
+   TableBrowserLayout::InstallFilter m_installFilter = TableBrowserLayout::InstallFilter::All; // Kept while VPX runs, like the other filters
+   TableBrowserLayout::InstallFilter m_appliedInstallFilter = TableBrowserLayout::InstallFilter::All;
    std::vector<size_t> m_filtered;
    uint64_t m_lastRevision = ~0ull;
    int m_listPageSize = 10;

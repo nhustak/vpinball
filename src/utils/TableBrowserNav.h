@@ -67,6 +67,7 @@ enum class Kind : uint8_t
    RescanDownloads,                                                                  // TopBar: "Rescan Downloads now"
    Unrecognized,                                                                     // Downloads list: an unrecognized download (index = row)
    AssignDownload,                                                                   // Downloads list: "Assign to table..." of an unrecognized download
+   InstallFilter,                                                                    // TopBar: Installed / Incomplete / Not installed quick filters (index = button)
 };
 
 Zone ZoneOf(Kind kind);

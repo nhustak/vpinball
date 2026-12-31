@@ -20,6 +20,8 @@
 #include "utils/CollectionsModel.h"
 #include "utils/CollectionsNav.h"
 #include "utils/CollectionsMouse.h"
+#include "utils/FrontendNotices.h"
+#include "utils/TableBrowserLayout.h"
 #include "utils/TableBrowserService.h"
 #include "utils/DownloadMatch.h"
 #include "utils/TableOrganizer.h"
@@ -52,6 +54,7 @@ namespace Col = VPX::Collections;
 namespace Org = VPX::Organizer;
 namespace Prov = VPX::Provenance;
 namespace Art = VPX::CollectionsArt;
+namespace FN = VPX::FrontendNotices;
 
 namespace
 {
@@ -261,6 +264,7 @@ struct CollectionsState
    int pickIndex = 0;
    std::function<void(const PickItem &)> onPick;
    string nameText;
+   string nameError; // Why the entered name was refused (shown in the name dialog)
    std::function<bool(const string &)> onName;
    string filterText;
    bool comboWasDown = false;
@@ -310,14 +314,16 @@ struct CollectionsState
 
    // Drawing
    int firstRow = 0;
+   // Keys / cabinet: the grid follows the selection; mouse: the view stays where the user put it
+   VPX::TableBrowserLayout::ViewFollow view;
    Col::Layout layout;
 
    // Short toasts: logged in full, shown with file names instead of raw paths
-   void Notify(const string &message, int ms = 2500)
-   {
-      LiveUI::LogNotificationIfError(message);
-      ui.m_liveUI.PushNotification(VPX::UserMessageText::ForDisplay(message), ms, 0, false);
-   }
+   // Messages: routed by kind (FrontendNotices). Confirmations and status go to the log only; failures the user
+   // has to know about open a solid background dialog (de-duplicated, dismissed by key, cabinet button or mouse).
+   // The display time argument of the former toasts is ignored.
+   void Notify(FN::Kind kind, const string &message, int = 0) { ui.m_liveUI.Notice(kind, message); }
+   static FN::Kind DoneOrFailed(bool ok) { return ok ? FN::Kind::ActionDone : FN::Kind::ActionFailed; }
 
    // Jobs ----------------------------------------------------------------------------------------------
    // work runs on a worker thread (it must only touch the data it captured) and returns the step that
@@ -1022,6 +1028,7 @@ struct CollectionsState
 
    void ShowNameEntry(const string &title, const string &initial, std::function<bool(const string &)> done)
    {
+      nameError.clear();
       modal = Modal::NameEntry;
       modalTitle = title;
       nameText = initial;
@@ -1051,12 +1058,12 @@ struct CollectionsState
             return [this, ok, favorite, key, title = copy.title]()
             {
                if (ok)
-                  Notify((favorite ? "Added to Favorites: " : "Removed from Favorites: ") + title);
+                  Notify(FN::Kind::ActionDone, (favorite ? "Added to Favorites: " : "Removed from Favorites: ") + title);
                else
                {
                   favoriteOverrides.erase(key);
                   dirty = true;
-                  Notify("Could not write the .info file of " + title, 4000);
+                  Notify(FN::Kind::ActionFailed, "Could not write the .info file of " + title, 4000);
                }
                ui.Rescan();
             };
@@ -1079,11 +1086,11 @@ struct CollectionsState
                ShellExecuteW(nullptr, L"open", target.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
             return {};
          });
-      Notify("Opened in Explorer: " + path, 3000);
+      Notify(FN::Kind::ActionDone, "Opened in Explorer: " + path, 3000);
 #else
       const string folder = selectFile ? Col::ParentFolder(path) : path;
       SDL_OpenURL(("file://" + folder).c_str());
-      Notify("Opened: " + folder, 3000);
+      Notify(FN::Kind::ActionDone, "Opened: " + folder, 3000);
 #endif
    }
 
@@ -1150,11 +1157,11 @@ struct CollectionsState
       modal = Modal::None;
       if (chosen.empty())
       {
-         Notify("Tick at least one download to import", 2500);
+         Notify(FN::Kind::ActionUnavailable, "Tick at least one download to import", 2500);
          return;
       }
       TableBrowserService::GetInstance().ImportAssigned(chosen, dlTarget);
-      Notify("Importing " + std::to_string(chosen.size()) + (chosen.size() == 1 ? " download for " : " downloads for ") + dlTarget.gameName, 3500);
+      Notify(FN::Kind::DownloadProgress, "Importing " + std::to_string(chosen.size()) + (chosen.size() == 1 ? " download for " : " downloads for ") + dlTarget.gameName, 3500);
    }
 
    void OpenSource(int table)
@@ -1162,11 +1169,11 @@ struct CollectionsState
       const Prov::Summary s = SummaryOf(table);
       if (s.pageUrl.empty())
       {
-         Notify("No source page is known for this table (" + s.headline + ")", 3500);
+         Notify(FN::Kind::ActionUnavailable, "No source page is known for this table (" + s.headline + ")", 3500);
          return;
       }
       SDL_OpenURL(s.pageUrl.c_str());
-      Notify("Opened the source page: " + s.pageUrl, 3500);
+      Notify(FN::Kind::ActionDone, "Opened the source page: " + s.pageUrl, 3500);
    }
 
    void CheckNewer(int table)
@@ -1178,7 +1185,7 @@ struct CollectionsState
       if (!catalog)
       {
          service.RequestCatalog(false);
-         Notify("The VPS catalog is loading, try again in a moment", 3000);
+         Notify(FN::Kind::ActionUnavailable, "The VPS catalog is loading, try again in a moment", 3000);
          return;
       }
       const Prov::Summary s = SummaryOf(table);
@@ -1195,7 +1202,7 @@ struct CollectionsState
             }
       const Prov::NewerCheck check = Prov::CheckNewer(s, game);
       newerMessages[tableKeys[table]] = check.message;
-      Notify(check.message, 5000);
+      Notify(FN::Kind::ActionDone, check.message, 5000);
    }
 
    void BeginDeleteTable(int table)
@@ -1236,7 +1243,7 @@ struct CollectionsState
                            const Org::OpResult result = Org::ExecuteDelete(plan);
                            return [this, result, title]()
                            {
-                              Notify(result.ok ? "Deleted " + title : "Delete failed: " + result.message, 4000);
+                              Notify(DoneOrFailed(result.ok), result.ok ? "Deleted " + title : "Delete failed: " + result.message, 4000);
                               AfterDiskChange();
                            };
                         });
@@ -1280,7 +1287,7 @@ struct CollectionsState
             {
                g_settingsService.GetActiveSettings().SetFrontend_UtilityTables(updated, false);
                g_settingsService.GetAppSettings().Save();
-               Notify("Unmarked " + title + " as utility");
+               Notify(FN::Kind::ActionDone, "Unmarked " + title + " as utility");
                dirty = true;
             });
          return;
@@ -1327,7 +1334,7 @@ struct CollectionsState
                                  g_settingsService.GetActiveSettings().SetFrontend_UtilityTables(updatedList, false);
                                  g_settingsService.GetAppSettings().Save();
                               }
-                              Notify(result.ok ? (mark ? "Marked " + title + " as utility: moved to " : "Unmarked " + title + " as utility: moved to ") + to
+                              Notify(DoneOrFailed(result.ok), result.ok ? (mark ? "Marked " + title + " as utility: moved to " : "Unmarked " + title + " as utility: moved to ") + to
                                                : "Move failed: " + result.message,
                                  4000);
                               AfterDiskChange();
@@ -1393,7 +1400,7 @@ struct CollectionsState
                               const Org::OpResult result = Org::ExecuteMove(plan);
                               return [this, result, title, to = plan.destinationFolder]()
                               {
-                                 Notify(result.ok ? "Moved " + title + " to " + to : "Move failed: " + result.message, 4000);
+                                 Notify(DoneOrFailed(result.ok), result.ok ? "Moved " + title + " to " + to : "Move failed: " + result.message, 4000);
                                  AfterDiskChange();
                               };
                            });
@@ -1414,7 +1421,7 @@ struct CollectionsState
             const Org::OpResult result = Org::ExecuteGroup(plan);
             return [this, result, done]()
             {
-               Notify(result.ok ? done : "Failed: " + result.message, 4000);
+               Notify(DoneOrFailed(result.ok), result.ok ? done : "Failed: " + result.message, 4000);
                AfterDiskChange();
             };
          });
@@ -1432,7 +1439,7 @@ struct CollectionsState
             const string error = Org::ValidateGroupName(name);
             if (!error.empty())
             {
-               Notify(error, 3000);
+               nameError = error; // Shown in the name dialog itself
                return false;
             }
             RunGroupPlan("Creating " + name + "...", [folder, name]() { return Org::PlanNewGroup(folder, name, Org::PathExists); }, "Created the group " + name);
@@ -1453,7 +1460,7 @@ struct CollectionsState
             const string error = Org::ValidateGroupName(name);
             if (!error.empty())
             {
-               Notify(error, 3000);
+               nameError = error; // Shown in the name dialog itself
                return false;
             }
             RunGroupPlan("Renaming...", [folder, isRoot, name]() { return Org::PlanRenameGroup(folder, isRoot, name, Org::PathExists); }, "Renamed the group to " + name);
@@ -1502,7 +1509,7 @@ struct CollectionsState
                            const Org::OpResult result = Org::ExecuteGroup(plan);
                            return [this, result, title]()
                            {
-                              Notify(result.ok ? "Deleted the group " + title : "Failed: " + result.message, 4000);
+                              Notify(DoneOrFailed(result.ok), result.ok ? "Deleted the group " + title : "Failed: " + result.message, 4000);
                               AfterDiskChange();
                            };
                         });
@@ -1523,7 +1530,7 @@ struct CollectionsState
             std::error_code ec;
             if (catalogIndex[r.table] == std::numeric_limits<size_t>::max() && !std::filesystem::exists(tablePaths[r.table], ec))
             {
-               Notify("Table file (.vpx) missing: only the backglass/ROM were downloaded. Use Audit Table > Get table file.", 5000);
+               Notify(FN::Kind::ActionUnavailable, "Table file (.vpx) missing: only the backglass/ROM were downloaded. Use Audit Table > Get table file.", 5000);
                return true;
             }
             ui.LaunchSession(Player::PlayMode::Play, tablePaths[r.table]);
@@ -1558,7 +1565,7 @@ struct CollectionsState
       case Col::Outcome::RenameGroup: BeginRenameGroup(r.groupId); return true;
       case Col::Outcome::DeleteGroup: BeginDeleteGroup(r.groupId); return true;
       case Col::Outcome::Refresh:
-         Notify("Rescanning the table folders...", 2000);
+         Notify(FN::Kind::Rescan, "Rescanning the table folders...", 2000);
          AfterDiskChange();
          return false;
       case Col::Outcome::Quit:
@@ -1637,7 +1644,7 @@ struct CollectionsState
          break;
       case Health::Action::Recheck:
          Health::RecheckTable(tablePaths[auditTable]);
-         Notify("Checking the table again...", 2000);
+         Notify(FN::Kind::Rescan, "Checking the table again...", 2000);
          break;
       case Health::Action::None:
       default:
@@ -1780,12 +1787,6 @@ struct CollectionsState
       Col::Result r;
       switch (e.action)
       {
-      case Col::MouseAction::Hover:
-         if (e.hit.kind == Col::HitKind::Item)
-            nav.FocusItem(e.hit.index);
-         else if (e.hit.kind == Col::HitKind::DetailButton)
-            nav.FocusButton(e.hit.index);
-         return false;
       case Col::MouseAction::Click:
       case Col::MouseAction::DoubleClick:
          if (e.hit.kind == Col::HitKind::Item)
@@ -1803,12 +1804,22 @@ struct CollectionsState
             nav.FocusButton(Col::WheelStep(nav.FocusedButtonIndex(), static_cast<int>(nav.Buttons().size()), e.steps));
          else if (const int n = static_cast<int>(nav.Items().size()); n > 0)
          {
-            const Col::ScrollResult scrolled = Col::WheelScroll(firstRow, nav.Focus(), n, std::max(1, layout.columns), layout.visibleRows, e.steps);
-            firstRow = scrolled.firstRow;
-            nav.FocusItem(scrolled.focus);
+         {
+            // Only the view moves (the selection stays, even off screen, and the view never snaps back to it)
+            view.OnMouse();
+            firstRow = Col::WheelRows(firstRow, n, std::max(1, layout.columns), layout.visibleRows, e.steps);
          }
          return false;
       }
+      // Clicking selects in place (the view stays put); a click that replaced the grid (opened / left a collection)
+      // shows the new selection once
+      if (r.outcome == Col::Outcome::Entered || r.outcome == Col::Outcome::Exited)
+      {
+         view.OnMouse();
+         view.RequestOnce();
+      }
+      else
+         view.OnMouse();
       filterText = nav.Filter();
       if (r.outcome == Col::Outcome::Launch)
          PLOGI << "Collections: mouse " << Col::MouseActionName(e.action) << " launches table " << r.table;
@@ -1820,8 +1831,10 @@ struct CollectionsState
    {
       using In = Col::Input;
       const Modal before = modal;
+      // Hovering never moves the focus: a click on a row / button / letter runs it, except in the group picker
+      // where a click selects the group and a double click moves the table there (like Enter)
       const bool click = e.action == Col::MouseAction::Click || e.action == Col::MouseAction::DoubleClick;
-      const bool point = click || e.action == Col::MouseAction::Hover;
+      const bool point = click;
       const int index = e.hit.index;
       if (e.action == Col::MouseAction::Back)
       {
@@ -1884,7 +1897,7 @@ struct CollectionsState
             else if (point && e.hit.kind == Col::HitKind::DialogRow && index >= 0 && index < n)
             {
                pickIndex = index;
-               if (click)
+               if (e.action == Col::MouseAction::DoubleClick)
                   ApplyModalInput(In::Enter);
             }
             break;
@@ -1987,6 +2000,14 @@ void FrontendUI::UpdateCollectionsHome()
    if (st.dirty)
       st.Rebuild();
 
+   // Notices that need the user (failures): one solid background dialog at a time, once nothing else is open
+   if (st.modal == CollectionsState::Modal::None && !m_liveUI.m_frontendNotices.Empty())
+   {
+      const FN::Notice notice = m_liveUI.m_frontendNotices.Pop(now);
+      st.ShowMessage(notice.title, { notice.text });
+      st.mouse.Block();
+   }
+
    // Audit the focused table once the focus has settled (debounced), in the background
    if (const std::optional<int> t = st.nav.FocusedTable(); t && *t < static_cast<int>(st.tablePaths.size()))
    {
@@ -2020,6 +2041,7 @@ bool FrontendUI::OnCollectionsBack()
    }
    const Col::Result result = st.nav.Apply(Col::Command::Back, NowTicks());
    st.filterText = st.nav.Filter();
+   st.view.OnKeyOrButton();
    switch (result.outcome)
    {
    case Col::Outcome::PaneChanged: PLOGI << "Collections: Exit / Esc left the details panel"; break;
@@ -2138,6 +2160,8 @@ void FrontendUI::HandleCollectionsInput(bool leftFlipper, bool rightFlipper, con
          continue;
       const Col::Result result = st.nav.Apply(command, now);
       st.filterText = st.nav.Filter();
+      if (result.outcome != Col::Outcome::None)
+         st.view.OnKeyOrButton(); // A key / cabinet button: the view follows the selection again
       if (st.ApplyResult(result))
       {
          st.tracker.Block();
@@ -2161,7 +2185,10 @@ void FrontendUI::HandleCollectionsInput(bool leftFlipper, bool rightFlipper, con
             st.nameText.push_back(c);
       }
       else if (Col::AppendFilterChar(st.filterText, static_cast<char>(std::tolower(static_cast<unsigned char>(c)))))
+      {
          st.nav.SetFilter(st.filterText);
+         st.view.OnKeyOrButton();
+      }
    };
    for (int i = 0; i < 26; i++)
       typed(static_cast<ImGuiKey>(ImGuiKey_A + i), static_cast<SDL_Scancode>(SDL_SCANCODE_A + i), static_cast<char>((io.KeyShift ? 'A' : 'a') + i));
@@ -2340,7 +2367,9 @@ void FrontendUI::DrawCollectionsHome()
       const int n = static_cast<int>(items.size());
       const int cols = std::max(1, L.columns);
       const int rows = (n + cols - 1) / cols;
-      st.firstRow = Col::ScrollToShow(st.firstRow, st.nav.Focus() / cols, L.visibleRows, rows);
+      // Scroll to the selection once per key / cabinet move, never every frame (a wheel-scrolled view stays put)
+      st.firstRow = Col::GridFirstRow(st.firstRow, st.nav.Focus() / cols, L.visibleRows, rows, st.view.Pending());
+      st.view.Done();
       if (n == 0)
       {
          const string msg = !st.nav.Filter().empty() ? "No match for \"" + st.nav.Filter() + "\"" : st.nav.Depth() == 0 ? "No tables yet" : "This collection is empty";
@@ -2656,7 +2685,7 @@ void FrontendUI::DrawCollectionsHome()
       case CollectionsState::Modal::CheckDownloads: contentH += fs * 1.5f * 10.f; break;
       case CollectionsState::Modal::NameEntry:
       case CollectionsState::Modal::Filter:
-         contentH += fs * 2.2f + (fs * 1.8f) * static_cast<float>((VPX::TableBrowserNav::LetterPicker::CellCount() + VPX::TableBrowserNav::LetterPicker::kColumns - 1) / VPX::TableBrowserNav::LetterPicker::kColumns);
+         contentH += fs * 2.2f + (st.modal == CollectionsState::Modal::NameEntry && !st.nameError.empty() ? fsSmall * 1.5f : 0.f) + (fs * 1.8f) * static_cast<float>((VPX::TableBrowserNav::LetterPicker::CellCount() + VPX::TableBrowserNav::LetterPicker::kColumns - 1) / VPX::TableBrowserNav::LetterPicker::kColumns);
          break;
       default: break;
       }
@@ -2748,6 +2777,8 @@ void FrontendUI::DrawCollectionsHome()
             else
                label = i == files ? "Import selected" : "Cancel";
             st.hits.Add({ x, ry, inner, rowH - 2.f }, m, { Col::HitKind::DialogRow, i });
+            if (i != st.dlCursor && hot == Col::Hit { Col::HitKind::DialogRow, i })
+               dl->AddRect(V(x, ry), V(x + inner, ry + rowH - 2.f), kAccentDim, corner, 0, outline * 0.6f);
             if (i == st.dlCursor)
             {
                dl->AddRectFilled(V(x, ry), V(x + inner, ry + rowH - 2.f), IM_COL32(60, 52, 20, 255), corner);
@@ -2769,6 +2800,8 @@ void FrontendUI::DrawCollectionsHome()
             const float ry = y + static_cast<float>(i - first) * rowH;
             const float indent = static_cast<float>(p.depth) * fs * 1.2f;
             st.hits.Add({ x, ry, inner, rowH - 2.f }, m, { Col::HitKind::DialogRow, i });
+            if (i != st.pickIndex && hot == Col::Hit { Col::HitKind::DialogRow, i })
+               dl->AddRect(V(x, ry), V(x + inner, ry + rowH - 2.f), kAccentDim, corner, 0, outline * 0.6f);
             if (i == st.pickIndex)
             {
                dl->AddRectFilled(V(x, ry), V(x + inner, ry + rowH - 2.f), IM_COL32(60, 52, 20, 255), corner);
@@ -2787,6 +2820,11 @@ void FrontendUI::DrawCollectionsHome()
          dl->AddRectFilled(V(x, y), V(x + inner, y + fs * 1.7f), kTile, corner);
          DrawLabel(dl, font, fs, x + pad, y + fs * 0.35f, kText, text + "_", inner - 2.f * pad);
          y += fs * 2.2f;
+         if (naming && !st.nameError.empty())
+         {
+            DrawLabel(dl, bold, fsSmall, x, y, kWarning, st.nameError, inner);
+            y += fsSmall * 1.5f;
+         }
          using LP = VPX::TableBrowserNav::LetterPicker;
          const int focusedCell = naming ? st.namePicker.Index() : st.filter.Index();
          const float cw = inner / static_cast<float>(LP::kColumns), ch = fs * 1.7f;
@@ -2831,13 +2869,35 @@ void FrontendUI::DrawCollectionsHome()
       const Col::Rect &r = L.hints;
       dl->AddRectFilled(V(r.x, r.y), V(r.Right(), r.Bottom()), kPanel);
       clip(r);
+      // Downloads status (installing / tracked downloads): a quiet solid chip at the right end of the bar, never
+      // over the tiles (the floating corner status is not drawn on the Collections home)
+      float hintsRight = r.Right();
+      {
+         auto &service = TableBrowserService::GetInstance();
+         string status;
+         if (const auto progress = service.GetImportProgress(); progress.active)
+            status = "Installing " + progress.name + "... " + std::to_string(progress.percent) + "%";
+         else
+            status = service.GetDownloadsLabel();
+         if (!status.empty())
+         {
+            status += "  -  F8";
+            const FN::Chip chip = FN::PlaceChip(r.x, r.y, r.w, r.h, font->CalcTextSizeA(fsSmall, FLT_MAX, 0.f, status.c_str()).x, fsSmall);
+            if (chip.visible)
+            {
+               dl->AddRectFilled(V(chip.x, chip.y), V(chip.x + chip.w, chip.y + chip.h), FN::kChipSurface, corner);
+               DrawLabel(dl, font, fsSmall, chip.textX, chip.textY, FN::kChipText, status, chip.textMaxW);
+               hintsRight = chip.hintsRight;
+            }
+         }
+      }
       float x = r.x + pad;
       const float y = r.y + (r.h - fsSmall) * 0.5f;
       for (const auto &[keyLabel, action] : chips)
       {
          const float kw = bold->CalcTextSizeA(fsSmall, FLT_MAX, 0.f, keyLabel.c_str()).x;
          const float aw = font->CalcTextSizeA(fsSmall, FLT_MAX, 0.f, action.c_str()).x;
-         if (x + kw + aw + fsSmall > r.Right() - pad && x > r.x + pad)
+         if (x + kw + aw + fsSmall > hintsRight - pad && x > r.x + pad)
             break;
          dl->AddText(bold, fsSmall, V(x, y), kAccent, keyLabel.c_str());
          x += kw + fsSmall * 0.4f;

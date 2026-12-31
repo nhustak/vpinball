@@ -603,7 +603,7 @@ void FrontendUI::LaunchSession(const Player::PlayMode playMode, const std::files
       return;
    if (!TableCatalog::TableExists(*entry))
    {
-      m_liveUI.PushNotification("The selected table no longer exists; rescanning the table folders"s, 3500);
+      m_liveUI.Notice(VPX::FrontendNotices::Kind::Rescan, "The selected table no longer exists; rescanning the table folders"s);
       Rescan();
       return;
    }
@@ -810,7 +810,7 @@ bool FrontendUI::CaptureAllMissingMedia(string &error)
       error = "No missing media capture could be started";
       return false;
    }
-   m_liveUI.PushNotification(std::format("Starting capture of {} missing medias on {} tables", batch->state->missingMediaCount, batch->state->total), 6000);
+   m_liveUI.Notice(VPX::FrontendNotices::Kind::CaptureStatus, std::format("Starting capture of {} missing medias on {} tables", batch->state->missingMediaCount, batch->state->total));
    return true;
 }
 
@@ -830,7 +830,7 @@ bool FrontendUI::StartNextBatchCapture()
       string error;
       if (CaptureMedia(entry, error, true, batch->state))
          return true;
-      m_liveUI.PushNotification(std::format("Capture of '{}' skipped: {}", entry.title, error), 5000);
+      m_liveUI.Notice(VPX::FrontendNotices::Kind::CaptureFailed, std::format("Capture of '{}' skipped: {}", entry.title, error));
    }
    return false;
 }
@@ -842,7 +842,7 @@ void FrontendUI::ResumeCaptureBatch()
    const std::shared_ptr<PendingCaptureBatch> batch = s_captureBatch;
    if (batch->state->cancelRequested.load(std::memory_order_acquire))
    {
-      m_liveUI.PushNotification(std::format("Media capture batch cancelled after {} of {} captures", batch->state->completed.load(), batch->state->total), 6000);
+      m_liveUI.Notice(VPX::FrontendNotices::Kind::CaptureStatus, std::format("Media capture batch cancelled after {} of {} captures", batch->state->completed.load(), batch->state->total));
       s_captureBatch.reset();
       return;
    }
@@ -851,9 +851,8 @@ void FrontendUI::ResumeCaptureBatch()
    if (batch->next >= batch->entries.size())
    {
       const int failed = batch->state->failed.load();
-      m_liveUI.PushNotification(failed == 0 ? std::format("Media capture batch complete: {} captures", batch->state->total)
-                                            : std::format("Media capture batch complete: {} captures, {} failed", batch->state->total, failed),
-         8000);
+      m_liveUI.Notice(VPX::FrontendNotices::Kind::CaptureStatus, failed == 0 ? std::format("Media capture batch complete: {} captures", batch->state->total)
+                                            : std::format("Media capture batch complete: {} captures, {} failed", batch->state->total, failed));
       s_captureBatch.reset();
    }
 }
@@ -1045,10 +1044,6 @@ void FrontendUI::HandleAuditPromptInput()
          const bool onButton = e.hit.kind == VPX::Collections::HitKind::DialogButton;
          switch (e.action)
          {
-         case VPX::Collections::MouseAction::Hover:
-            if (onButton)
-               m_auditPromptStartFocused = e.hit.index == 1;
-            break;
          case VPX::Collections::MouseAction::Click:
          case VPX::Collections::MouseAction::DoubleClick:
             if (onButton)
@@ -1121,7 +1116,8 @@ void FrontendUI::HandleInput()
       m_liveUI.IsEditorUIOpened(),
       m_liveUI.IsUpdatePromptOpen(),
       ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId),
-      ImGui::IsAnyItemActive(),
+      // A click held on the frontend window itself (its move handle is the active item) is the view's own mouse input
+      VPX::Collections::ItemActiveBlocksFrontend(ImGui::IsAnyItemActive(), ImGui::GetActiveID(), m_frontendMoveId),
       m_tableLoad != nullptr,
       IsJukeboxInputSuppressed(),
       m_liveUI.IsTableBrowserOpen(),
@@ -2034,7 +2030,7 @@ void FrontendUI::Update()
          m_themeAudioSuspended = false;
          m_player->m_isLoading = false;
          m_loadingPage.reset();
-         m_liveUI.PushNotification(std::format("Failed to load table '{}'", load->title), 4000);
+         m_liveUI.Notice(VPX::FrontendNotices::Kind::TableLoadFailed, std::format("Failed to load table '{}'", load->title));
       }
    }
 
@@ -2096,6 +2092,7 @@ void FrontendUI::Update()
    ImGui::Begin(
       "##Frontend", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoBringToFrontOnFocus);
    m_frontendWindowHovered = ImGui::IsWindowHovered(); // Mouse hit testing (next frame's input) only over this window
+   m_frontendMoveId = ImGui::GetCurrentWindow()->MoveId;
 
    const TableCatalog::Entry *const selected = GetSelected();
 
