@@ -1390,9 +1390,7 @@ void TableBrowserView::RenderChecklist(const Vps::Game& game, size_t tableIndex)
    if (Control(Kind::GetIt, 0, true, ImGui::Button(ICON_LC_DOWNLOAD " Get it  (G)")))
       GetIt(game, tableIndex, false);
    if (m_lastInput.ShowTooltips() && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
-      ImGui::SetTooltip(GetItFeedback::RequiredMissingWithoutLink(list)
-            ? "VPS has no download link for a missing required piece of this version: Get it opens the game's VPS page instead (pick a version with a link under Versions)"
-            : "Open the download page of every missing required piece and track them until the table is complete");
+      ImGui::SetTooltip("Open the download page of every missing required piece and track them until the table is complete (pressed again: reopens the same pages)");
    SameLineIfFits(ButtonWidth(ICON_LC_PLUS " Get it + extras  (X)"));
    const size_t withOptional = TableKit::ItemsToOpen(list, true).size();
    const bool optionalMissing = withOptional > 0 && withOptional > TableKit::ItemsToOpen(list, false).size();

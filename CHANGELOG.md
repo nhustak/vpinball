@@ -4,6 +4,15 @@ Changes made in this fork (Visual Pinball X, Windows x64 BGFX builds). Upstream 
 
 The release workflow (`.github/workflows/fork-release.yml`) uses the section of the version being released as its release notes, so add a section here before cutting a release.
 
+## [v10.9.0-nh.46] - 2026-12-31
+
+### Fixed
+- **Get it (G) does one thing again: it opens the download pages of the tracked table, and pressing it again reopens exactly the same pages.** The first Get it opens the pages of the missing pieces, and they are stored with the tracking in downloads.json. Every later press, from the Table Browser or from the Collections Table Information screen, reopens those stored pages, also after the pieces were downloaded. Before, each press worked out the pages again and overwrote the stored ones. So once the ROM and backglass of Comet (Williams 1985) were imported, G had nothing left to open, and the pages it first opened were lost. Only you change the stored pages, by picking another version, by Stop tracking and then Get it again, or by Get it + extras adding the optional packs. A tracking that already lost its pages (like Comet's) reopens what its first press opened, the download pages of every required piece that has a link, and keeps them from then on. For Comet that's the ROM comet_l5 page (VPForums) and the full DMD backglass page (VPUniverse).
+- **No fallback on G.** The nh.45 behaviour of opening the game's VPS page and suggesting another version is gone. When the tracked version has no download link and nothing is stored, G opens nothing and shows one red notice: "VPS has no download link for this version (...) - nothing opened". The Open on VPS button is unchanged and stays a separate button.
+- **The default table version pick is back to how it was before nh.45.** Top builders come first, originals before MODs, then versions with a link.
+- Kept from nh.45: the pressed flash, the solid green or red notices, the logging, the explanations on greyed buttons, and Get it, Get it + extras and Stop tracking on the Collections Table Information screen. They use the same code as the Table Browser.
+- Unit tests: the first press opens the missing pages, and repeat presses reopen exactly the same pages, the same from both screens. Stored pages are reopened as they are. A tracking that lost its pages gets back the ones its first press opened. When there's no link, nothing is opened and the one notice has no VPS page or other version in it. Stored pages change only through explicit presses (Get it + extras, Stop tracking then Get it). Also: a browser that doesn't start, complete tables, the default version pick unchanged, and the Table Information buttons.
+
 ## [v10.9.0-nh.45] - 2026-12-31
 
 ### Fixed
