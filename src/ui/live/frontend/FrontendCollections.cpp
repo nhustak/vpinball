@@ -311,6 +311,7 @@ struct CollectionsState
    vector<char> dlChecked;
    int dlCursor = 0;
    int dlTable = -1;
+   string dlFolder; // The Downloads folder that was searched (shown in the dialog)
 
    // Drawing
    int firstRow = 0;
@@ -1139,6 +1140,7 @@ struct CollectionsState
       dlTarget = target;
       dlTable = table;
       dlHits = service.CheckDownloadsFor(dlTarget);
+      dlFolder = PathToUTF8(service.DownloadsFolder());
       dlChecked.assign(dlHits.size(), 0);
       for (size_t i = 0; i < dlHits.size(); i++)
          dlChecked[i] = dlHits[i].checked ? 1 : 0;
@@ -1160,8 +1162,9 @@ struct CollectionsState
          Notify(FN::Kind::ActionUnavailable, "Tick at least one download to import", 2500);
          return;
       }
-      TableBrowserService::GetInstance().ImportAssigned(chosen, dlTarget);
-      Notify(FN::Kind::DownloadProgress, "Importing " + std::to_string(chosen.size()) + (chosen.size() == 1 ? " download for " : " downloads for ") + dlTarget.gameName, 3500);
+      string destination;
+      TableBrowserService::GetInstance().ImportAssigned(chosen, dlTarget, &destination);
+      Notify(FN::Kind::DownloadProgress, "Importing " + std::to_string(chosen.size()) + (chosen.size() == 1 ? " download for " : " downloads for ") + dlTarget.gameName + " into " + destination, 4500);
    }
 
    void OpenSource(int table)
@@ -2805,18 +2808,23 @@ void FrontendUI::DrawCollectionsHome()
       {
          const float rowH = fs * 1.5f;
          const int files = static_cast<int>(st.dlHits.size());
-         DrawLabel(dl, font, fsSmall, x, y, kTextDim, files == 0 ? "No download in the Downloads folder looks like this table." : "Enter / Start ticks a file, then choose Import selected.", inner);
+         DrawLabel(dl, font, fsSmall, x, y, kTextDim,
+            files == 0 ? "No table, backglass, ROM or pack archive in " + st.dlFolder
+                       : "Downloads in " + st.dlFolder + ": the ones that look like this table are first. Enter / Start ticks a file, then choose Import selected.",
+            inner);
          y += fsSmall * 1.6f;
          if (const string incomplete = st.dlTarget.installedTableFolder.empty() ? string() : Health::IncompleteImportSummary(PathFromUTF8(st.dlTarget.installedTableFolder)); !incomplete.empty())
          {
             DrawLabel(dl, bold, fsSmall, x, y, kWarning, incomplete, inner);
             y += fsSmall * 1.6f;
          }
-         for (int i = 0; i < files + 2; i++)
+         // Scrolls with the cursor (keyboard / cabinet) so every file and Import selected / Cancel can be reached
+         const int rowCount = files + 2;
+         const int visible = std::max(1, static_cast<int>((m.Bottom() - pad - y) / rowH));
+         const int first = std::clamp(st.dlCursor - visible / 2, 0, std::max(0, rowCount - visible));
+         for (int i = first; i < std::min(rowCount, first + visible); i++)
          {
-            const float ry = y + static_cast<float>(i) * rowH;
-            if (ry + rowH > m.Bottom() - pad)
-               break;
+            const float ry = y + static_cast<float>(i - first) * rowH;
             string label;
             if (i < files)
             {

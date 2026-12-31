@@ -117,6 +117,9 @@
     <ClCompile Include="../../tests/core/test-auditignore.cpp">
         <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="../../tests/core/test-manualimport.cpp">
+        <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="../../tests/core/test-frontendnotices.cpp">
         <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>

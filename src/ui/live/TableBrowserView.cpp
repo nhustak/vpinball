@@ -1871,13 +1871,13 @@ void TableBrowserView::ApplyDownloadsDialog(Command cmd, bool fromCabinet)
    }
    const int files = m_dlDialog == DlDialog::Check ? static_cast<int>(m_dlHits.size()) : static_cast<int>(m_dlResults.size());
    const int rows = files + 2; // + Import selected / Letter picker, Cancel
-   const auto move = [&](int d) { if (rows > 0) m_dlCursor = (m_dlCursor + d + rows) % rows; };
+   const auto move = [&](int d) { if (rows > 0) m_dlCursor = (m_dlCursor + d + rows) % rows; m_dlScrollToCursor = true; };
    switch (cmd)
    {
    case Command::MoveUp: case Command::StepPrev: move(-1); return;
    case Command::MoveDown: case Command::StepNext: move(1); return;
-   case Command::PageUp: m_dlCursor = std::max(0, m_dlCursor - 8); return;
-   case Command::PageDown: m_dlCursor = std::min(std::max(0, rows - 1), m_dlCursor + 8); return;
+   case Command::PageUp: m_dlCursor = std::max(0, m_dlCursor - 8); m_dlScrollToCursor = true; return;
+   case Command::PageDown: m_dlCursor = std::min(std::max(0, rows - 1), m_dlCursor + 8); m_dlScrollToCursor = true; return;
    case Command::Back:
    case Command::Close:
       m_dlDialog = DlDialog::None;
@@ -1905,8 +1905,9 @@ void TableBrowserView::ApplyDownloadsDialog(Command cmd, bool fromCabinet)
                Notify("Tick at least one download to import"s, 2500);
             else
             {
-               service.ImportAssigned(chosen, m_dlTarget);
-               Notify("Importing " + std::to_string(chosen.size()) + (chosen.size() == 1 ? " download for " : " downloads for ") + m_dlTarget.gameName, 3500);
+               string destination;
+               service.ImportAssigned(chosen, m_dlTarget, &destination);
+               Notify("Importing " + std::to_string(chosen.size()) + (chosen.size() == 1 ? " download for " : " downloads for ") + m_dlTarget.gameName + " into " + destination, 4500);
                m_dlDialog = DlDialog::None;
                m_unrecognizedDirty = true;
             }
@@ -1930,8 +1931,9 @@ void TableBrowserView::ApplyDownloadsDialog(Command cmd, bool fromCabinet)
       if (m_dlCursor >= 0 && m_dlCursor < files)
       {
          const VPX::DownloadMatch::Target& t = m_dlCatalog[m_dlResults[m_dlCursor]];
-         service.ImportAssigned({ m_dlFile }, t);
-         Notify("Importing " + m_dlFile + " for " + t.gameName, 3500);
+         string destination;
+         service.ImportAssigned({ m_dlFile }, t, &destination);
+         Notify("Importing " + m_dlFile + " for " + t.gameName + " into " + destination, 4500);
          m_dlDialog = DlDialog::None;
          m_unrecognizedDirty = true;
       }
@@ -1960,7 +1962,7 @@ void TableBrowserView::RenderDownloadsDialog(float dpi)
    if (check)
    {
       ImGui::TextUnformatted((ICON_LC_SEARCH " Check Downloads / Import now: " + m_dlTarget.folderName).c_str());
-      ImGui::TextDisabled("Downloads in %s that look like this table. Enter / Start ticks a file.", PathToUTF8(TableBrowserService::GetInstance().DownloadsFolder()).c_str());
+      ImGui::TextDisabled("Downloads in %s: the ones that look like this table are first, then every other download. Enter / Start ticks a file.", PathToUTF8(TableBrowserService::GetInstance().DownloadsFolder()).c_str());
       if (const string incomplete = m_dlTarget.installedTableFolder.empty() ? string() : VPX::TableHealth::IncompleteImportSummary(PathFromUTF8(m_dlTarget.installedTableFolder)); !incomplete.empty())
          ImGui::TextColored(ImVec4(0.94f, 0.44f, 0.39f, 1.f), "%s", incomplete.c_str());
    }
@@ -1991,7 +1993,7 @@ void TableBrowserView::RenderDownloadsDialog(float dpi)
 
    const int files = check ? static_cast<int>(m_dlHits.size()) : static_cast<int>(m_dlResults.size());
    if (check && files == 0)
-      ImGui::TextDisabled("No download in the Downloads folder looks like this table.");
+      ImGui::TextDisabled("No table, backglass, ROM or pack archive in the Downloads folder.");
    if (!check && files == 0)
       ImGui::TextDisabled(m_dlQuery.empty() ? "Type a name to search the VPS catalog." : "No game matches.");
    ImGui::BeginChild("##tbDlRows", ImVec2(std::min(760.f * dpi, ImGui::GetContentRegionAvail().x), 320.f * dpi), ImGuiChildFlags_Borders);
@@ -2015,6 +2017,11 @@ void TableBrowserView::RenderDownloadsDialog(float dpi)
       {
          m_dlCursor = i;
          ApplyDownloadsDialog(Command::Activate, false);
+      }
+      if (i == m_dlCursor && m_dlScrollToCursor)
+      {
+         ImGui::SetScrollHereY(0.5f); // Keyboard / cabinet moves only: the mouse wheel is never snapped back
+         m_dlScrollToCursor = false;
       }
       ImGui::PopID();
    }

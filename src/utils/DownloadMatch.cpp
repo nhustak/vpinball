@@ -668,7 +668,9 @@ namespace
 std::vector<TableHit> FindForTable(const std::vector<DownloadFile>& files, const Target& table, const std::vector<std::string>& handled)
 {
    std::vector<TableHit> out;
-   const std::vector<Target> one { table };
+   Target chosen = table;
+   chosen.allowTitlePrefix = true; // The user chose the table: "BigTrouble-PupV1.06.zip" belongs to Big Trouble in Little China
+   const std::vector<Target> one { chosen };
    for (const auto& f : files)
    {
       if (!IsTableLike(f.name) || f.size == 0)
@@ -677,7 +679,18 @@ std::vector<TableHit> FindForTable(const std::vector<DownloadFile>& files, const
       if (r.decision == Decision::None && !f.entries.empty())
          r = Match(f.name, f.entries, one, true);
       if (r.candidates.empty())
+      {
+         // Not matched by name: still listed (never pre-selected) so it can be imported for this table by hand
+         TableHit other;
+         other.file = f.name;
+         other.size = f.size;
+         other.modifiedMs = f.modifiedMs;
+         other.strength = Strength::None;
+         other.reason = kOtherDownloadReason;
+         other.checked = false;
+         out.push_back(std::move(other));
          continue;
+      }
       TableHit h;
       h.file = f.name;
       h.size = f.size;
@@ -695,6 +708,24 @@ std::vector<TableHit> FindForTable(const std::vector<DownloadFile>& files, const
          return a.modifiedMs > b.modifiedMs;
       });
    return out;
+}
+
+Target ResolveAssignTarget(Target table, const std::function<std::string(const std::string& gameId)>& installedTablePathOf)
+{
+   table.allowTitlePrefix = true;
+   if (!table.installedTableFolder.empty() || table.gameId.empty() || !installedTablePathOf)
+      return table;
+   const std::string installed = installedTablePathOf(table.gameId);
+   if (installed.empty())
+      return table; // Not installed yet: the importer uses (or adopts) the folder named after the game
+   const std::filesystem::path p = std::filesystem::path(std::u8string(installed.begin(), installed.end()));
+   const std::u8string folder = p.parent_path().u8string();
+   const std::u8string stem = p.stem().u8string();
+   table.installedTableFolder.assign(folder.begin(), folder.end());
+   const std::string alias(stem.begin(), stem.end());
+   if (!alias.empty() && std::find(table.aliases.begin(), table.aliases.end(), alias) == table.aliases.end())
+      table.aliases.push_back(alias);
+   return table;
 }
 
 std::vector<Unrecognized> FindUnrecognized(const std::vector<DownloadFile>& files, const std::vector<Target>& known, const std::vector<Target>& catalog,

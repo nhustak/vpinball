@@ -1831,15 +1831,31 @@ std::vector<DownloadMatch::Unrecognized> TableBrowserService::UnrecognizedDownlo
    return list;
 }
 
-bool TableBrowserService::ImportAssigned(const std::vector<std::string>& files, const DownloadMatch::Target& table)
+bool TableBrowserService::ImportAssigned(const std::vector<std::string>& files, const DownloadMatch::Target& table, std::string* destination)
 {
    if (files.empty())
       return false;
+   // A catalog game picked in "Assign to table" carries no folder: use the folder it is installed in (by VPS game id)
+   const DownloadMatch::Target target = DownloadMatch::ResolveAssignTarget(table,
+      [this](const std::string& gameId) -> std::string
+      {
+         if (const auto catalog = GetCatalog())
+            for (const auto& g : catalog->games)
+               if (g.id == gameId)
+                  return InstalledTablePath(g);
+         return {};
+      });
+   const std::string folder = !target.installedTableFolder.empty() ? target.installedTableFolder
+      : (target.folderName.empty() ? target.gameName : target.folderName) + " (in " + PathToUTF8(GetConfig().import.tableRoot) + ")";
+   if (destination != nullptr)
+      *destination = folder;
+   for (const auto& f : files)
+      PLOGI << "TableBrowser: manual import of '" << f << "' for " << target.gameName << (target.gameId.empty() ? "" : " [" + target.gameId + "]") << " into " << folder;
    bool start = false;
    {
       std::lock_guard lock(m_mutex);
       for (const auto& f : files)
-         m_manualQueue.push_back({ f, table });
+         m_manualQueue.push_back({ f, target });
       start = !m_watchThread.joinable();
    }
    if (start)
