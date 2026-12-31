@@ -551,13 +551,13 @@ MSGPI_EXPORT void MSGPIAPI PinMAMEPluginLoad(const uint32_t sessionId, const Msg
                localRoot = prefPath / "pinmame"sv;
          }
          const PinMAMEDataPaths::Redirects redirects
-            = PinMAMEDataPaths::ChooseRedirects(!localRoot.empty(), !vpmFolders[PINMAME_FILE_TYPE_CFG].empty(), !vpmFolders[PINMAME_FILE_TYPE_HIGHSCORE].empty());
+            = PinMAMEDataPaths::ChooseRedirects(!localRoot.empty(), !vpmFolders[PINMAME_FILE_TYPE_CONFIG].empty(), !vpmFolders[PINMAME_FILE_TYPE_HIGHSCORE].empty());
          int seeded = 0;
          if (redirects.cfg)
          {
             const std::filesystem::path local = localRoot / "cfg"sv;
             seeded += PinMAMEDataPaths::SeedLocalFolder(find_case_insensitive_directory_path(pinmamePath / "cfg"sv), local);
-            vpmFolders[PINMAME_FILE_TYPE_CFG] = local;
+            vpmFolders[PINMAME_FILE_TYPE_CONFIG] = local;
          }
          if (redirects.highscore)
          {
