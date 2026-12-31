@@ -14,6 +14,7 @@ The release workflow (`.github/workflows/fork-release.yml`) uses the section of 
   - 21 tools: get_status, list_tables, audit_tables, list_downloads, check_downloads_for_table, import_download, assign_download, rescan_downloads, search_vps, get_vps_entry, launch_table, exit_table, open_frontend_screen, get_log, get_errors, get_settings, set_setting, move_table, rename_table, delete_table, get_screenshot.
   - Safety: set_setting only changes allow-listed sections and refuses input mappings unless asked explicitly; the remote control settings themselves are never changed remotely. delete_table only uses the Recycle Bin and needs `confirm: true`. Every call is logged to vpinball.log with secrets redacted. UI work runs on the main thread a few milliseconds per frame, so clients never stall rendering or input.
 - Unit tests: JSON-RPC framing and errors, initialize and version negotiation, argument validation, every tool, the settings allow list, rename with companions and rollback, PNG screenshots, HTTP parsing and limits, localhost / LAN / token / Origin checks, a real loopback server with concurrent clients, the stdio bridge, and the main-thread queue.
+
 ## [v10.9.0-nh.31] - 2026-12-30
 
 ### Added
