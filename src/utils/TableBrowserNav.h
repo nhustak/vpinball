@@ -63,6 +63,10 @@ enum class Kind : uint8_t
    OpenOnVps, Screenshot, GetIt, GetItExtras, StopTracking, ChecklistOpen,           // Details
    VersionGetIt, VersionCheck, VersionPage, Backglass, Rom,
    DownloadsOnly,                                                                    // TopBar: "Downloads (n)" filter (tracked tables)
+   CheckDownloads,                                                                   // Details: "Check Downloads / Import now"
+   RescanDownloads,                                                                  // TopBar: "Rescan Downloads now"
+   Unrecognized,                                                                     // Downloads list: an unrecognized download (index = row)
+   AssignDownload,                                                                   // Downloads list: "Assign to table..." of an unrecognized download
 };
 
 Zone ZoneOf(Kind kind);
@@ -87,6 +91,7 @@ struct Context
    bool previewOpen = false;      // Enlarged screenshot
    bool confirmOpen = false;      // "Open Table Browser Settings?" confirmation
    bool fromKeyboard = false;     // The input comes from a keyboard key (as opposed to a cabinet button / joystick)
+   bool downloadsDialogOpen = false; // Check Downloads / Unrecognized / Assign to table dialog
 };
 
 // The control map: one command per input for a given context

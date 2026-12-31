@@ -40,6 +40,7 @@ set(VPX_TEST_SOURCES
    tests/core/test-autoinstall.cpp
    tests/core/test-tablebrowserlayout.cpp
    tests/core/test-downloadtracking.cpp
+   tests/core/test-downloadmatch.cpp
    tests/core/test-exitguard.cpp
    tests/core/test-importtransaction.cpp
    tests/core/test-inputjump.cpp
