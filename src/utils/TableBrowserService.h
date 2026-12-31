@@ -241,6 +241,11 @@ private:
    void RecordProvenance(const TableImport::ImportResult& result, const std::string& downloadName);
    void HandleDownload(const std::filesystem::path& folder, const std::string& name, const WatchConfig& config, const DownloadMatch::Target* assigned = nullptr);
    void LoadTrackingAndResume(const WatchConfig& config);
+   // Startup: a table file imported into a folder of its own before its download matched the pick goes into the
+   // incomplete folder of the same table (TableMerge); tracking and the import history follow it
+   void MergeSplitTables(const WatchConfig& config, DownloadTracking::State& state);
+   // Picks with the hints / version of their tracked VPS table entry (title start tie breaks)
+   void EnrichPicks(std::vector<TableImport::Pick>& picks) const;
    void SaveTracking();
    void RestoreKits(); // Main thread: rebuilds the kits of the tracking restored at startup once the catalog is loaded
    static DownloadTracking::Entry EntryFromKit(const Kit& kit, const TableImport::Pick* pick, const std::vector<size_t>& opened);

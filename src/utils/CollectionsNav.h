@@ -119,6 +119,7 @@ enum class DetailButton : uint8_t
    OpenSource,    // The table's source page (where it was downloaded from)
    CheckNewer,    // Compare the installed version with the VPS catalog
    Audit,         // Table health audit: findings and their fix actions
+   IgnoreIssues,  // The audit dialog at its "Ignore this issue" rows
    CheckDownloads, // Look in the Downloads folder for files of this table and import them
    MoveTable,
    ToggleUtility, // Mark as utility / Unmark: moves the table into / out of the root's utility folder
@@ -179,6 +180,7 @@ enum class Outcome : uint8_t
    DeleteGroup,   // Delete confirmation for groupId
    Refresh,       // Rescan the table folders
    Audit,         // Open the table health audit of the table
+   IgnoreIssues,  // Open the audit of the table at its ignore rows
    Quit,          // Back at the top level: quit the application (a single press)
 };
 struct Result

@@ -38,6 +38,9 @@ set(VPX_TEST_SOURCES
    tests/core/test-collectionsmodel.cpp
    tests/core/test-collectionsnav.cpp
    tests/core/test-collectionsmouse.cpp
+   tests/core/test-titlematch.cpp
+   tests/core/test-tablemerge.cpp
+   tests/core/test-auditignore.cpp
    tests/core/test-frontendnotices.cpp
    tests/core/test-exitfeedback.cpp
    tests/core/test-tableorganizer.cpp

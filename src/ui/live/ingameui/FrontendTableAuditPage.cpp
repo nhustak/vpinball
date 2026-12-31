@@ -40,6 +40,15 @@ void FrontendTableAuditPage::BuildPage()
    {
       for (const string &line : rep->Lines())
          AddItem(std::make_unique<InGameUIItem>(InGameUIItem::LabelType::Info, line));
+      const bool showIgnored = Health::ShowIgnoredIssues();
+      if (!rep->ignored.empty())
+      {
+         if (showIgnored)
+            for (const Health::Finding &f : rep->ignored)
+               AddItem(std::make_unique<InGameUIItem>(InGameUIItem::LabelType::Info, "Ignored: " + f.summary));
+         else
+            AddItem(std::make_unique<InGameUIItem>(InGameUIItem::LabelType::Info, Health::IgnoredSummary(*rep) + " (hidden)"));
+      }
       int index = 0;
       for (const Health::Finding &f : rep->findings)
       {
@@ -62,6 +71,18 @@ void FrontendTableAuditPage::BuildPage()
          }
       }
    }
+   if (rep)
+      for (const Health::Finding &a : Health::IgnoreActions(*rep, Health::ShowIgnoredIssues(), Health::GetIgnoreList().RuleCount(tablePath) > 0))
+      {
+         const string hint = a.action == Health::Action::ToggleShowIgnored ? "List the ignored issues here and in the details panel, with Unignore"s
+            : a.action == Health::Action::Ignore || a.action == Health::Action::IgnoreAll ? "Hide it from the badges, the tables needing attention and the launch warning"s
+                                                                                         : "Count it again"s;
+         AddItem(std::make_unique<InGameUIItem>(Health::IgnoreActionLabel(a, Health::ShowIgnoredIssues()), hint, [this, tablePath, a]()
+            {
+               Health::RunIgnoreAction(tablePath, a);
+               RequestRebuild();
+            }));
+      }
    AddItem(std::make_unique<InGameUIItem>("Re-check"s, "Audit the table again"s, [this, tablePath]()
       {
          Health::RecheckTable(tablePath);
