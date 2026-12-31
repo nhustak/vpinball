@@ -1804,7 +1804,6 @@ struct CollectionsState
             nav.FocusButton(Col::WheelStep(nav.FocusedButtonIndex(), static_cast<int>(nav.Buttons().size()), e.steps));
          else if (const int n = static_cast<int>(nav.Items().size()); n > 0)
          {
-         {
             // Only the view moves (the selection stays, even off screen, and the view never snaps back to it)
             view.OnMouse();
             firstRow = Col::WheelRows(firstRow, n, std::max(1, layout.columns), layout.visibleRows, e.steps);
