@@ -9,6 +9,7 @@
 
 #include "utils/CollectionsMouse.h"
 #include "utils/CollectionsNav.h"
+#include "utils/TableBrowserLayout.h"
 
 #include "doctest.h"
 
@@ -324,67 +325,49 @@ TEST_CASE("CollectionsMouse: pointer on an offset, DPI scaled or rotated window 
 
 // Events -----------------------------------------------------------------------------------------------------
 
-TEST_CASE("CollectionsMouse: a resting pointer never takes the focus, a move does")
+TEST_CASE("CollectionsMouse: hovering never selects anything, it only outlines")
 {
    const HitMap map = Simple();
    MouseRouter m;
    CHECK(m.Update(F(50.f, 50.f), map, 0).empty()); // First sample: the position is not a move
-   CHECK(m.Update(F(50.f, 50.f), map, 1000).empty());
-   CHECK(m.Hot() == Hit {}); // No hover highlight before the pointer moved
-   // Moving inside a tile: it takes the focus once the pointer rests (dwell)
-   CHECK(m.Update(F(52.f, 50.f), map, 1100).empty());
+   CHECK(m.Hot() == Hit {});                       // No outline before the pointer moved
+   // Moving onto a tile and resting there (any time) emits nothing: only the outline follows the pointer
+   CHECK(m.Update(F(52.f, 50.f), map, 100).empty());
    CHECK(m.Hot() == Hit { HitKind::Item, 0 });
-   CHECK(m.Update(F(52.f, 50.f), map, 1100 + MouseRouter::kHoverDwellMs - 1).empty());
-   auto e = m.Update(F(52.f, 50.f), map, 1100 + MouseRouter::kHoverDwellMs);
-   REQUIRE(e.size() == 1);
-   CHECK(e[0] == MouseEvent { MouseAction::Hover, { HitKind::Item, 0 }, 0 });
-   // Once only
-   CHECK(m.Update(F(53.f, 50.f), map, 2000).empty());
+   for (uint64_t t = 200; t < 10000; t += 250)
+      CHECK(m.Update(F(52.f, 50.f), map, t).empty());
+   // Sweeping across every tile, the gap and the details buttons: still nothing
+   for (float x = 0.f; x < 400.f; x += 7.f)
+      for (float y = 0.f; y < 120.f; y += 11.f)
+         CHECK(m.Update(F(x, y), map, 10000).empty());
+   CHECK(m.Update(F(350.f, 20.f), map, 11000).empty());
+   CHECK(m.Hot() == Hit { HitKind::DetailButton, 2 });
 }
 
-TEST_CASE("CollectionsMouse: crossing tiles on the way to the details panel keeps the selection")
-{
-   const HitMap map = Simple();
-   MouseRouter m = Ready(map, 10.f, 10.f);
-   // Sweep across tile 1 and the gap within the dwell, then onto the details button
-   CHECK(m.Update(F(150.f, 20.f), map, 100).empty());
-   CHECK(m.Update(F(250.f, 20.f), map, 140).empty());
-   const auto e = m.Update(F(350.f, 20.f), map, 180);
-   REQUIRE(e.size() == 1); // Details buttons take the focus at once
-   CHECK(e[0] == MouseEvent { MouseAction::Hover, { HitKind::DetailButton, 2 }, 0 });
-   // Hovering the gap / nothing never emits
-   CHECK(m.Update(F(250.f, 200.f), map, 400).empty());
-   CHECK(m.Update(F(250.f, 200.f), map, 1400).empty());
-}
-
-TEST_CASE("CollectionsMouse: keys and buttons own the focus until the pointer moves again")
+TEST_CASE("CollectionsMouse: keys and buttons hide the hover outline until the pointer moves again")
 {
    const HitMap map = Simple();
    MouseRouter m = Ready(map, 10.f, 10.f);
    m.Update(F(20.f, 10.f), map, 100);
-   REQUIRE(Only(m.Update(F(20.f, 10.f), map, 400), MouseAction::Hover).size() == 1);
-   // The keyboard moves the focus elsewhere: the resting pointer does not take it back
+   CHECK(m.Hot() != Hit {});
    m.NoteOtherInput();
    CHECK(m.Hot() == Hit {});
    for (uint64_t t = 500; t < 3000; t += 100)
       CHECK(m.Update(F(20.f, 10.f), map, t).empty());
-   // A move over the same tile takes it back (after the dwell)
+   CHECK(m.Hot() == Hit {});
    CHECK(m.Update(F(22.f, 10.f), map, 3000).empty());
-   CHECK(Only(m.Update(F(22.f, 10.f), map, 3000 + MouseRouter::kHoverDwellMs), MouseAction::Hover).size() == 1);
+   CHECK(m.Hot() != Hit {});
 }
 
-TEST_CASE("CollectionsMouse: content changing under a still pointer does not move the focus")
+TEST_CASE("CollectionsMouse: content changing under a still pointer does not select it, a click does")
 {
    HitMap map = Simple();
    MouseRouter m = Ready(map, 50.f, 50.f);
    m.Update(F(51.f, 50.f), map, 100);
-   REQUIRE(Only(m.Update(F(51.f, 50.f), map, 400), MouseAction::Hover).size() == 1);
-   // Scrolled: another tile is now under the pointer
    HitMap scrolled;
    scrolled.Add({ 0.f, 0.f, 100.f, 100.f }, { HitKind::Item, 4 });
    for (uint64_t t = 500; t < 2000; t += 100)
       CHECK(m.Update(F(51.f, 50.f), scrolled, t).empty());
-   // A click still works on it
    const auto c = Only(Click(m, scrolled, 51.f, 50.f, 2100), MouseAction::Click);
    REQUIRE(c.size() == 1);
    CHECK(c[0].hit == Hit { HitKind::Item, 4 });
@@ -520,33 +503,86 @@ TEST_CASE("CollectionsMouse: wheel notches")
    CHECK(m.Update(outside, map, 500).empty());
 }
 
-TEST_CASE("CollectionsMouse: wheel scrolling of the grid keeps the focus on screen")
+TEST_CASE("CollectionsMouse: the wheel moves only the view, never the selection")
 {
-   // 4 columns, 3 visible rows, 30 items (8 rows)
-   CHECK(WheelScroll(0, 5, 30, 4, 3, -1) == ScrollResult { 1, 9 }); // Down: view and focus move one row
-   CHECK(WheelScroll(1, 9, 30, 4, 3, 1) == ScrollResult { 0, 5 });  // Up
-   CHECK(WheelScroll(0, 5, 30, 4, 3, -3) == ScrollResult { 3, 17 });
-   CHECK(WheelScroll(5, 21, 30, 4, 3, -10) == ScrollResult { 5, 29 }); // Clamped at the end (last row, last item)
-   CHECK(WheelScroll(5, 22, 30, 4, 3, -1) == ScrollResult { 5, 26 });  // At the end the focus steps down
-   CHECK(WheelScroll(5, 29, 30, 4, 3, -1) == ScrollResult { 5, 29 });  // Nothing below
-   CHECK(WheelScroll(0, 1, 30, 4, 3, 1) == ScrollResult { 0, 1 });     // Nothing above
-   CHECK(WheelScroll(0, 9, 30, 4, 3, 1) == ScrollResult { 0, 5 });     // At the top the focus steps up
-   // A focus off screen is brought back on screen
-   CHECK(WheelScroll(4, 1, 30, 4, 3, -1) == ScrollResult { 5, 21 });
-   // List view (1 column), single row grids, empty
-   CHECK(WheelScroll(0, 0, 10, 1, 4, -2) == ScrollResult { 2, 2 });
-   CHECK(WheelScroll(0, 2, 3, 4, 3, -1) == ScrollResult { 0, 2 });
-   CHECK(WheelScroll(0, 0, 0, 4, 3, -1) == ScrollResult {});
-   CHECK(WheelScroll(-3, 99, 10, 0, 0, 0) == ScrollResult { 0, 0 }); // Bad inputs are clamped (focus brought on screen)
-   // The result is always what ScrollToShow keeps
-   for (int steps = -5; steps <= 5; steps++)
-      for (int focus = 0; focus < 30; focus += 3)
-      {
-         const ScrollResult s = WheelScroll(2, focus, 30, 4, 3, steps);
-         CHECK(ScrollToShow(s.firstRow, s.focus / 4, 3, 8) == s.firstRow);
-         CHECK(s.focus >= 0);
-         CHECK(s.focus < 30);
-      }
+   // 4 columns, 3 visible rows, 30 items (8 rows, first row 0..5)
+   CHECK(WheelRows(0, 30, 4, 3, -1) == 1); // Down one row
+   CHECK(WheelRows(1, 30, 4, 3, 1) == 0);  // Up
+   CHECK(WheelRows(0, 30, 4, 3, -3) == 3);
+   CHECK(WheelRows(5, 30, 4, 3, -10) == 5); // Clamped at the end
+   CHECK(WheelRows(0, 30, 4, 3, 10) == 0);  // and at the top
+   CHECK(WheelRows(0, 10, 1, 4, -2) == 2);  // List view
+   CHECK(WheelRows(0, 3, 4, 3, -1) == 0);   // Everything fits
+   CHECK(WheelRows(0, 0, 4, 3, -1) == 0);   // Empty
+   CHECK(WheelRows(-3, 10, 0, 0, 0) == 0);  // Bad inputs are clamped
+   CHECK(WheelRows(99, 30, 4, 3, 0) == 5);
+}
+
+TEST_CASE("CollectionsMouse: a wheel scrolled view stays put while the selection is off screen (no snap back)")
+{
+   // Regression: the grid used to scroll back to the selection on the frame after the wheel stopped
+   using VPX::TableBrowserLayout::ViewFollow;
+   const int count = 30, cols = 4, visibleRows = 3, rows = 8;
+   int firstRow = 0;
+   int focus = 1; // Row 0
+   ViewFollow view;
+   firstRow = GridFirstRow(firstRow, focus / cols, visibleRows, rows, view.Pending());
+   view.Done();
+   CHECK(firstRow == 0);
+   // Wheel down 4 rows: the selection (row 0) is now off screen
+   view.OnMouse();
+   firstRow = WheelRows(firstRow, count, cols, visibleRows, -4);
+   CHECK(firstRow == 4);
+   // Many frames later (scrolling stopped, background refreshes ask to follow): the view does not move
+   for (int frame = 0; frame < 120; frame++)
+   {
+      if (frame % 30 == 0)
+         view.Request(); // A library rescan / filter refresh
+      firstRow = GridFirstRow(firstRow, focus / cols, visibleRows, rows, view.Pending());
+      view.Done();
+      CHECK(firstRow == 4);
+      CHECK(focus == 1);
+   }
+   // A click selects in place: the view stays
+   focus = 4 * cols + 2;
+   view.OnMouse();
+   firstRow = GridFirstRow(firstRow, focus / cols, visibleRows, rows, view.Pending());
+   CHECK(firstRow == 4);
+   // A key / cabinet move: the view follows the selection again (once)
+   focus = 1;
+   view.OnKeyOrButton();
+   firstRow = GridFirstRow(firstRow, focus / cols, visibleRows, rows, view.Pending());
+   view.Done();
+   CHECK(firstRow == 0);
+   // and after that a wheel scroll is not undone either
+   view.OnMouse();
+   firstRow = WheelRows(firstRow, count, cols, visibleRows, -2);
+   for (int frame = 0; frame < 10; frame++)
+   {
+      firstRow = GridFirstRow(firstRow, focus / cols, visibleRows, rows, view.Pending());
+      view.Done();
+   }
+   CHECK(firstRow == 2);
+   // A mouse click that opened a collection shows the new selection once, and stays in mouse mode
+   view.RequestOnce();
+   firstRow = GridFirstRow(firstRow, 0, visibleRows, rows, view.Pending());
+   view.Done();
+   CHECK(firstRow == 0);
+   CHECK_FALSE(view.Following());
+   // The grid shrinking (filter) only clamps the view
+   CHECK(GridFirstRow(5, 0, 3, 4, false) == 1);
+}
+
+TEST_CASE("CollectionsMouse: key / cabinet moves bring the selection on screen once per move")
+{
+   CHECK(GridFirstRow(0, 5, 3, 8, true) == 3);
+   CHECK(GridFirstRow(4, 1, 3, 8, true) == 1);
+   CHECK(GridFirstRow(2, 3, 3, 8, true) == 2); // Already visible: no scroll
+   CHECK(GridFirstRow(0, 0, 0, 0, true) == 0);
+}
+
+TEST_CASE("CollectionsMouse: dialog list wheel steps")
+{
    // Dialog lists
    CHECK(WheelStep(3, 10, 1) == 2);
    CHECK(WheelStep(3, 10, -2) == 5);
@@ -570,8 +606,11 @@ TEST_CASE("CollectionsMouse: navigator mouse actions share the keyboard focus")
    CHECK(nav.FocusItem(-1).outcome == Outcome::None);
    CHECK(nav.FocusItem(static_cast<int>(nav.Items().size())).outcome == Outcome::None);
    CHECK(nav.Focus() == all);
-   // A click on a collection opens it
-   CHECK(nav.ClickItem(all).outcome == Outcome::Entered);
+   // A click on a collection only selects it (no open): a double click opens it, exactly like Enter
+   CHECK(nav.ClickItem(all).outcome == Outcome::None);
+   CHECK(nav.Depth() == 0);
+   CHECK(nav.Focus() == all);
+   CHECK(nav.DoubleClickItem(all).outcome == Outcome::Entered);
    CHECK(nav.Depth() == 1);
    REQUIRE(nav.Items().size() == 10);
    // A click on a table only selects it
@@ -598,7 +637,7 @@ TEST_CASE("CollectionsMouse: details buttons by mouse")
 {
    const Lib lib = MakeLib(4);
    Navigator nav = MakeNav(lib);
-   REQUIRE(nav.ClickItem(IndexOfTop(nav, "all")).outcome == Outcome::Entered);
+   REQUIRE(nav.DoubleClickItem(IndexOfTop(nav, "all")).outcome == Outcome::Entered);
    REQUIRE(nav.ClickItem(1).outcome == Outcome::Moved);
    const std::vector<DetailButton> buttons = nav.Buttons();
    REQUIRE_FALSE(buttons.empty());
@@ -641,7 +680,7 @@ TEST_CASE("CollectionsMouse: right click goes back but never quits")
    REQUIRE(nav.BackWouldQuit());
    CHECK(nav.PointerBack().outcome == Outcome::None);
    CHECK(nav.Depth() == 0);
-   REQUIRE(nav.ClickItem(IndexOfTop(nav, "all")).outcome == Outcome::Entered);
+   REQUIRE(nav.DoubleClickItem(IndexOfTop(nav, "all")).outcome == Outcome::Entered);
    nav.FocusButton(1);
    CHECK(nav.PointerBack().outcome == Outcome::PaneChanged); // Details -> items
    nav.SetFilter("alp");
@@ -716,8 +755,6 @@ struct Frontend
             r = nav.ClickItem(e.hit.index, now);
          else if (e.action == MouseAction::DoubleClick && e.hit.kind == HitKind::Item)
             r = nav.DoubleClickItem(e.hit.index, now);
-         else if (e.action == MouseAction::Hover && e.hit.kind == HitKind::Item)
-            nav.FocusItem(e.hit.index);
          else if (e.action == MouseAction::Back)
             r = nav.PointerBack();
          if (r.outcome == Outcome::Entered || r.outcome == Outcome::Exited)
@@ -739,7 +776,7 @@ TEST_CASE("CollectionsMouse: a double click launches the table with the button u
    const Lib lib = MakeLib(8);
    Frontend fe;
    fe.nav = MakeNav(lib);
-   REQUIRE(fe.nav.ClickItem(IndexOfTop(fe.nav, "all")).outcome == Outcome::Entered);
+   REQUIRE(fe.nav.DoubleClickItem(IndexOfTop(fe.nav, "all")).outcome == Outcome::Entered);
    const Layout L = ComputeLayout(3840.f, 2160.f, false);
    fe.nav.SetGrid(L.columns, L.visibleRows);
    fe.map = GridMap(L, 0, static_cast<int>(fe.nav.Items().size()));
@@ -782,11 +819,15 @@ TEST_CASE("CollectionsMouse: double clicking a collection opens it once")
    const PointF c = Center(L.Cell(all / std::max(1, L.columns), all % std::max(1, L.columns)));
    fe.Frame(F(c.x, c.y), 0);
    fe.Frame(F(c.x, c.y, true), 100);
-   fe.Frame(F(c.x, c.y), 140); // Opens "all"
+   fe.Frame(F(c.x, c.y), 140); // A single click only selects "all"
+   CHECK(fe.nav.Depth() == 0);
+   CHECK(fe.nav.Focus() == all);
+   fe.Frame(F(c.x, c.y, true), 250);
+   fe.Frame(F(c.x, c.y), 290); // Second click: double click opens it
    REQUIRE(fe.nav.Depth() == 1);
    fe.map = GridMap(L, 0, static_cast<int>(fe.nav.Items().size())); // Redrawn: tables under the pointer
-   fe.Frame(F(c.x, c.y, true), 250);
-   fe.Frame(F(c.x, c.y), 290); // Second half of the double click: swallowed (no launch, no selection change)
+   fe.Frame(F(c.x, c.y, true), 380);
+   fe.Frame(F(c.x, c.y), 420); // A quick third click is swallowed (no launch, no selection change)
    CHECK(fe.launchedWithButtonDown.empty());
    CHECK(fe.nav.Focus() == 0);
    CHECK(fe.nav.Depth() == 1);

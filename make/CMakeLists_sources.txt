@@ -655,7 +655,9 @@ set(VPX_SOURCES
    src/utils/CollectionsModel.cpp
    src/utils/CollectionsModel.h
    src/utils/CollectionsMouse.cpp
+   src/utils/FrontendNotices.cpp
    src/utils/CollectionsMouse.h
+   src/utils/FrontendNotices.h
    src/utils/CollectionsNav.cpp
    src/utils/CollectionsNav.h
    src/utils/TableOrganizer.cpp
@@ -1215,6 +1217,7 @@ set_source_files_properties(
    src/utils/CollectionsModel.cpp
    src/utils/CollectionsNav.cpp
    src/utils/CollectionsMouse.cpp
+   src/utils/FrontendNotices.cpp
    src/utils/TableOrganizer.cpp
    src/utils/TableProvenance.cpp
    src/utils/OutputPlacement.cpp

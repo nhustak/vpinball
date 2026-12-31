@@ -1320,6 +1320,9 @@
     <ClCompile Include="$(SolutionDir)/../../src/utils/CollectionsMouse.cpp">
       <Filter>utils</Filter>
     </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../src/utils/FrontendNotices.cpp">
+      <Filter>utils</Filter>
+    </ClCompile>
     <ClCompile Include="$(SolutionDir)/../../src/utils/CollectionsNav.cpp">
       <Filter>utils</Filter>
     </ClCompile>
@@ -2934,6 +2937,9 @@
       <Filter>utils</Filter>
     </ClInclude>
     <ClInclude Include="$(SolutionDir)/../../src/utils/CollectionsMouse.h">
+      <Filter>utils</Filter>
+    </ClInclude>
+    <ClInclude Include="$(SolutionDir)/../../src/utils/FrontendNotices.h">
       <Filter>utils</Filter>
     </ClInclude>
     <ClInclude Include="$(SolutionDir)/../../src/utils/CollectionsNav.h">

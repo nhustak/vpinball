@@ -4,6 +4,7 @@ Changes made in this fork (Visual Pinball X, Windows x64 BGFX builds). Upstream 
 
 The release workflow (`.github/workflows/fork-release.yml`) uses the section of the version being released as its release notes, so add a section here before cutting a release.
 
+<<<<<<< HEAD
 ## [v10.9.0-nh.42] - 2026-12-31
 
 ### Fixed
@@ -12,6 +13,26 @@ The release workflow (`.github/workflows/fork-release.yml`) uses the section of 
 - **Presses made during a table switch never carry over.** Keyboard, mouse and cabinet button presses made while a table is left or started (and in the 250 ms after) are dropped, and only one Exit / Esc acts per frame. Quitting VPX from the top of the menu needs a fresh Esc once the menu has been shown for 0.6 s. Before, the 14 Esc presses queued during the freeze reached the menu in one frame and quit VPX.
 - **Table exits log where the time goes.** Each table switch logs one INFO line with the time of every step (UI close, render thread lock, table session end, settings, renderer, outputs, textures, table session start), the table session end logs its own steps (plugins game end, script exit event, script and controllers stop, settings save, used textures, sounds, render resources), PinMAME logs how long it took to stop, and a switch over 2 s or a PinMAME stop over 1 s is logged as a warning naming the slowest step / the folder written to.
 - Unit tests: the "Returning to menu..." overlay (presented before the switch, bounded hold, repeated presses counted, clock going backwards), the input gate (presses during and after a frozen switch, the 14 queued Esc presses of the cabinet log, polled devices within the settle time, late delivery of old presses, at most one Exit / Esc per frame, fresh press needed to quit from the top level), the step timer (summary, slowest step, fast steps), UNC / long / device / local path detection, cfg / high score redirection rules, and seeding the local folder from the share (local files win, folders skipped, missing share).
+=======
+## [v10.9.0-nh.41] - 2026-12-31
+
+### Added
+- **Clear INSTALLED / INCOMPLETE badges in the Table Browser.** The small white folder icon is replaced by a solid green "INSTALLED" pill (and a faint green row tint) on every catalog entry that is in your library, and an amber "INCOMPLETE" pill when the table folder is there (backglass / ROM imported) but its .vpx is missing. The badges are text, not color alone, have WCAG AA contrast and scale with the font for 4K and cabinet screens. They use the year-correct library match, so only the right year of a title (for example Big Trouble in Little China 2026 vs 2022) shows as installed. The details pane shows the same badge.
+- **Installed / Incomplete / Not installed quick filters in the Table Browser**, next to VPX only, Hide installed and Downloads. One is active at a time (pressing the active one shows everything again); they use the same installed state as the badges, work with the keyboard and cabinet controls (they are in the flipper / Tab focus order) and the mouse, and are kept while VPX runs like the other filters.
+- **"Keep Selection Centered (keyboard/cabinet)" setting** (Frontend settings, on by default): moving the selection with the keyboard or cabinet buttons keeps it centered in the Table Browser list; off, the list scrolls just enough to show it.
+
+### Changed
+- **Hovering never changes the selection.** In the Collections home and its dialogs the mouse only outlines what is under the pointer; a click selects, a double-click opens or plays.
+- **Double-click opens collections, groups and folders.** A single click on any tile (collection, group / folder, smart group, Utility, search result, table) selects it in place; a double-click does exactly what Enter does: opens a collection or group, plays a table. In Move to Group a click selects the group and a double-click moves the table there.
+- **The mouse never moves the view.** Clicking, double-clicking, the wheel and dragging the scrollbar leave the Table Browser list and the Collections grids exactly where you put them; clicking selects in place. The wheel scrolls only the view (it no longer moves the selection). The view follows the selection again as soon as a key or cabinet button is pressed.
+- **Status messages are no longer drawn as floating text.** Non-actionable status (download detected / imported / already up to date, rescans, update checks, art fetched, action confirmations such as "Added to Favorites") goes to vpinball.log only. Downloads in progress show as a small solid chip at the right end of the Collections hint bar. Anything that needs you (a failed action, a download that could not be imported, a failed update install, a table that did not load) is a solid panel sized for the display, shown once (repeats within a minute are dropped) and dismissed with Enter / Start / Launch Ball / Exit / Esc, a click on OK or a right-click. Every remaining toast has a solid background.
+
+### Fixed
+- **The Table Browser list no longer snaps back to the selection.** After scrolling with the mouse wheel the list jumped back to the selected table (a library rescan or catalog refresh re-centered it), and clicking a row jumped it to the middle. Scrolling to the selection now happens once per key / cabinet move, never for the mouse or a background refresh.
+- **Double-clicking a collection tile did nothing.** Clicking the frontend window made ImGui's window move handle the active item, which the input gate treated as "another control owns the input", so the clicks were dropped until a key was pressed.
+- A name that cannot be used in the name entry dialog is shown inside the dialog instead of a toast behind it.
+- Unit tests: hovering and resting never select (sweeps across every tile and button), the hover outline hidden by keys until the pointer moves, a click on content that changed under the pointer, single click selects and double-click opens a collection once (with the quick third click swallowed), wheel scrolling moves only the view, the no snap back regression (a wheel-scrolled view with the selection off screen stays put across frames and background refreshes, then follows again after a key), the installed state mapping (another year's entry, path not known yet, incomplete folder, removed from disk), badge labels and contrast, the three install filters (each entry passes exactly one), notice routing for every kind, panel de-duplication and the queue bound, opaque surfaces and contrast, and the status chip staying inside the hint bar on 1080p / 4K / 8K.
+>>>>>>> origin/master
 
 ## [v10.9.0-nh.40] - 2026-12-31
 

@@ -243,8 +243,35 @@ void LiveUI::Notify(const MsgSeverity severity, const string &title, const strin
       if (!m_recentMessages.Admit(shown, SDL_GetTicks()))
          return;
    }
+   // On the frontend: errors / warnings open a dialog (Collections home), information stays in the log
+   if (m_player != nullptr && m_player->m_playMode == Player::PlayMode::Frontend)
+   {
+      Notice(severity == MsgSeverity::Error ? VPX::FrontendNotices::Kind::AppError : severity == MsgSeverity::Warning ? VPX::FrontendNotices::Kind::AppWarning : VPX::FrontendNotices::Kind::AppInfo,
+         shown, title);
+      return;
+   }
    const int durationMs = severity == MsgSeverity::Error ? 10000 : severity == MsgSeverity::Warning ? 8000 : 5000;
    PushNotification(shown, durationMs, 0, false);
+}
+
+void LiveUI::Notice(VPX::FrontendNotices::Kind kind, const string &message, const string &title)
+{
+   namespace FN = VPX::FrontendNotices;
+   const FN::Route route = FN::RouteOf(kind);
+   if (route == FN::Route::Panel)
+      PLOGW << "Notice (" << FN::KindName(kind) << "): " << message;
+   else
+      PLOGI << "Notice (" << FN::KindName(kind) << "): " << message;
+   if (route != FN::Route::Panel)
+      return;
+   const string shown = VPX::UserMessageText::ForDisplay(message);
+   if (shown.empty())
+      return;
+   const bool collectionsHome = m_player != nullptr && m_player->m_playMode == Player::PlayMode::Frontend && m_frontendUI.IsCollectionsHome();
+   if (FN::ShowAsDialog(route, collectionsHome))
+      m_frontendNotices.Push({ title.empty() ? string(FN::DefaultTitle(kind)) : title, shown }, SDL_GetTicks());
+   else if (FN::ShowAsToast(route, collectionsHome))
+      PushNotification(shown, 8000, 0, false);
 }
 
 vector<string> LiveUI::QuietMessageFolders()
@@ -1598,14 +1625,15 @@ void LiveUI::UpdateTableBrowserService()
       }
       const auto it = s_importToasts.find(e.file);
       const unsigned int reuse = it != s_importToasts.end() ? it->second : 0;
-      const bool progress = e.kind == VPX::TableBrowserService::Event::Kind::Importing;
-      if (!progress)
-         LogNotificationIfError(e.message); // The full message (paths included) goes to the log
-      const unsigned int id = PushNotification(progress ? e.message : VPX::UserMessageText::ForDisplay(e.message), progress ? 30000 : (e.kind == VPX::TableBrowserService::Event::Kind::Error ? 10000 : 7000), reuse, false);
-      if (progress)
-         s_importToasts[e.file] = id;
-      else
-         s_importToasts.erase(e.file);
+      // Progress and results are status (the downloads chip shows an install in progress): log only. A failed
+      // import needs the user: a dialog on the Collections home, a toast elsewhere.
+      if (reuse != 0)
+         PushNotification(""s, 0, reuse, false); // A toast left from an older build of this loop
+      s_importToasts.erase(e.file);
+      const VPX::FrontendNotices::Kind kind = e.kind == VPX::TableBrowserService::Event::Kind::Importing ? VPX::FrontendNotices::Kind::DownloadProgress
+         : e.kind == VPX::TableBrowserService::Event::Kind::Error                                         ? VPX::FrontendNotices::Kind::DownloadError
+                                                                                                         : VPX::FrontendNotices::Kind::DownloadImported;
+      Notice(kind, e.message);
    }
 
    if (service.ConsumeLibraryChanged())
@@ -1644,9 +1672,10 @@ void LiveUI::UpdateTableBrowserService()
       incomplete.insert(kit.list.gameId);
       const string text = kit.list.displayName + " - " + VPX::TableKit::MissingSummary(kit.list);
       auto& slot = s_kitToasts[kit.list.gameId];
-      if (refresh || slot.second != text)
+      if (slot.second != text)
       {
-         slot.first = PushNotification(text, 15000, slot.first, slot.second != text);
+         // Status only (the downloads chip and the Downloads list show what is still tracked): log it when it changes
+         Notice(VPX::FrontendNotices::Kind::KitMissing, text);
          slot.second = text;
       }
    }
@@ -1680,6 +1709,8 @@ void LiveUI::RenderDownloadsStatus()
    // Small, non interactive status in a corner of the frontend: never takes input, never covers the lists
    if (m_player->m_playMode != Player::PlayMode::Frontend || IsTableBrowserOpen() || IsInGameUIOpened() || IsEditorUIOpened() || m_exitGuard.IsOpen())
       return;
+   if (m_frontendUI.IsCollectionsHome())
+      return; // The Collections home shows it as a chip at the end of its hint bar
    auto& service = VPX::TableBrowserService::GetInstance();
    string text;
    if (const auto progress = service.GetImportProgress(); progress.active)
@@ -1692,12 +1723,16 @@ void LiveUI::RenderDownloadsStatus()
    const ImVec2 displaySize = ImGui::GetIO().DisplaySize;
    const float margin = 10.f * m_uiScale;
    ImGui::SetNextWindowPos(ImVec2(margin, displaySize.y - margin), ImGuiCond_Always, ImVec2(0.f, 1.f));
-   ImGui::SetNextWindowBgAlpha(0.55f);
+   // Solid chip (never bare text over the frontend)
+   ImGui::SetNextWindowBgAlpha(1.f);
+   ImGui::PushStyleColor(ImGuiCol_WindowBg, ImGui::ColorConvertU32ToFloat4(VPX::FrontendNotices::kChipSurface));
+   ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(VPX::FrontendNotices::kChipText));
    constexpr ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoFocusOnAppearing
       | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoBringToFrontOnFocus;
    if (ImGui::Begin("##VPXDownloadsStatus", nullptr, flags))
       ImGui::TextUnformatted(VPX::TableBrowserLayout::Ellipsize(text, displaySize.x * 0.45f, [](std::string_view t) { return ImGui::CalcTextSize(t.data(), t.data() + t.size()).x; }).c_str());
    ImGui::End();
+   ImGui::PopStyleColor(2);
 }
 
 void LiveUI::RequestExit(int closeState, const char *source)
@@ -1985,7 +2020,7 @@ void LiveUI::UpdateAutoInstallOnStartup()
       if (in.settingEnabled)
          PLOGI << "Auto-install updates on startup skipped: " << AI::SkipReasonText(result.reason);
       if (result.showLoopGuardToast)
-         PushNotification(std::format("Automatic install of {} failed twice: it is not retried automatically. Install it from Settings > Updates.", in.candidateTag), 8000, 0, false);
+         Notice(VPX::FrontendNotices::Kind::UpdateInstallFailed, std::format("Automatic install of {} failed twice: it is not retried automatically. Install it from Settings > Updates.", in.candidateTag));
       return;
    }
 
@@ -2039,7 +2074,7 @@ void LiveUI::UpdateAutoUpdaterUI()
    if (!m_updateToastShown)
    {
       m_updateToastShown = true;
-      PushNotification(std::format("Update available: {}", tag), 6000, 0, false);
+      Notice(VPX::FrontendNotices::Kind::UpdateAvailable, std::format("Update available: {}", tag)); // The prompt below is the visible part
    }
 
    if (IsEditorUIOpened() || IsInGameUIOpened() || IsTableBrowserOpen())
@@ -2129,7 +2164,7 @@ void LiveUI::UpdateAutoUpdaterUI()
          appSettings.Save();
          updater.DismissStartupPrompt();
          m_updatePromptFocusIndex = 0;
-         PushNotification(std::format("Skipped update {}", tag), 3000, 0, false);
+         Notice(VPX::FrontendNotices::Kind::UpdateSkipped, std::format("Skipped update {}", tag));
       }
       ImGui::SameLine();
       if (promptButton("Later", 3))

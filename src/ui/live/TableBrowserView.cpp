@@ -32,7 +32,6 @@ namespace
 {
    static_assert(ImGuiKey_NamedKey_COUNT <= 512, "key arrays are too small");
 
-   constexpr ImU32 kLibraryBadgeBg = IM_COL32(46, 125, 72, 220);
    constexpr ImU32 kTopBuilderColor = IM_COL32(255, 200, 90, 255);
    constexpr ImU32 kFocusColor = IM_COL32(110, 180, 255, 255);
    constexpr ImVec4 kErrorText { 0.94f, 0.46f, 0.41f, 1.f };
@@ -69,14 +68,14 @@ namespace
       return "";
    }
 
-   void Badge(const char* text, ImU32 bg)
+   void Badge(const char* text, ImU32 bg, ImU32 fg = IM_COL32_WHITE)
    {
       ImDrawList* dl = ImGui::GetWindowDrawList();
       const ImVec2 size = ImGui::CalcTextSize(text);
       const ImVec2 pad(4.f, 1.f);
       const ImVec2 pos = ImGui::GetCursorScreenPos();
       dl->AddRectFilled(pos, ImVec2(pos.x + size.x + pad.x * 2.f, pos.y + size.y + pad.y * 2.f), bg, 3.f);
-      dl->AddText(ImVec2(pos.x + pad.x, pos.y + pad.y), IM_COL32_WHITE, text);
+      dl->AddText(ImVec2(pos.x + pad.x, pos.y + pad.y), fg, text);
       ImGui::Dummy(ImVec2(size.x + pad.x * 2.f, size.y + pad.y * 2.f));
    }
 
@@ -174,7 +173,7 @@ void TableBrowserView::Open(const std::string& returnPage, bool downloadsView)
    m_pendingActivation.reset();
    m_clickFocus.reset();
    m_scrollToFocus = true;
-   m_scrollListToSelected = true;
+   m_listFollow.OnKeyOrButton();
    m_lastInput.OnKeyOrButton();
    m_notice.clear();
    // Keys held while opening (F8, Enter of the menu entry, ...) are ignored until released
@@ -191,8 +190,9 @@ void TableBrowserView::ShowQuery(const std::string& query)
    m_query = query;
    m_hideInstalled = false; // The table is installed: it must stay listed
    m_downloadsOnly = false;
+   m_installFilter = TableBrowserLayout::InstallFilter::All;
    m_list.selected = 0;
-   m_scrollListToSelected = true;
+   m_listFollow.OnKeyOrButton();
    RefreshFilter();
 }
 
@@ -542,7 +542,7 @@ void TableBrowserView::Apply(Command cmd, bool fromCabinet)
    case Outcome::Close: Close(); break;
    }
    if (m_list.selected != previousRow)
-      m_scrollListToSelected = true;
+      m_listFollow.OnKeyOrButton(); // A key / cabinet move: the list follows the selection again
 }
 
 void TableBrowserView::ActivateFocused(bool fromCabinet)
@@ -628,6 +628,26 @@ void TableBrowserView::ToggleDownloadsOnly()
    Notify(m_downloadsOnly ? "Downloads: only the tracked tables (Stop tracking cancels one)"s : "Downloads: off"s, 2500);
 }
 
+void TableBrowserView::PressInstallFilter(TableBrowserLayout::InstallFilter pressed)
+{
+   m_installFilter = TableBrowserLayout::ToggleInstallFilter(m_installFilter, pressed);
+   PLOGI << "Table Browser: show " << TableBrowserLayout::InstallFilterLabel(m_installFilter);
+}
+
+TableBrowserLayout::LibraryState TableBrowserView::LibraryStateOf(const Vps::Game& game)
+{
+   const auto& service = TableBrowserService::GetInstance();
+   const bool inLibrary = service.IsInLibrary(game); // Year / manufacturer aware match
+   if (!inLibrary)
+      return TableBrowserLayout::LibraryState::NotInstalled;
+   const string path = service.InstalledTablePath(game);
+   std::error_code ec;
+   const std::filesystem::path table = path.empty() ? std::filesystem::path() : PathFromUTF8OrString(path);
+   const bool fileExists = !path.empty() && std::filesystem::is_regular_file(table, ec);
+   const bool folderExists = !path.empty() && std::filesystem::is_directory(table.parent_path(), ec);
+   return TableBrowserLayout::LibraryStateOf(inLibrary, !path.empty(), fileExists, folderExists);
+}
+
 void TableBrowserView::UpdateCatalog()
 {
    auto& service = TableBrowserService::GetInstance();
@@ -641,10 +661,11 @@ void TableBrowserView::UpdateCatalog()
          m_catalog = std::move(catalog);
          m_appliedQuery = "\x01"s; // Force a filter refresh
       }
-      if (m_hideInstalled || m_downloadsOnly)
+      if (m_hideInstalled || m_downloadsOnly || m_installFilter != TableBrowserLayout::InstallFilter::All)
          m_appliedQuery = "\x01"s; // Library flags / tracked tables changed
    }
-   if (m_query != m_appliedQuery || m_vpxOnly != m_appliedVpxOnly || m_hideInstalled != m_appliedHideInstalled || m_downloadsOnly != m_appliedDownloadsOnly)
+   if (m_query != m_appliedQuery || m_vpxOnly != m_appliedVpxOnly || m_hideInstalled != m_appliedHideInstalled || m_downloadsOnly != m_appliedDownloadsOnly
+      || m_installFilter != m_appliedInstallFilter)
       RefreshFilter();
    m_frame++;
    if (m_screenshots.size() > kMaxScreenshots)
@@ -658,6 +679,7 @@ void TableBrowserView::RefreshFilter()
    m_appliedVpxOnly = m_vpxOnly;
    m_appliedHideInstalled = m_hideInstalled;
    m_appliedDownloadsOnly = m_downloadsOnly;
+   m_appliedInstallFilter = m_installFilter;
    m_filtered.clear();
    if (m_catalog)
    {
@@ -670,6 +692,8 @@ void TableBrowserView::RefreshFilter()
          auto& service = TableBrowserService::GetInstance();
          std::erase_if(m_filtered, [&](size_t i) { return service.IsInLibrary(m_catalog->games[i]); });
       }
+      if (m_installFilter != TableBrowserLayout::InstallFilter::All)
+         std::erase_if(m_filtered, [&](size_t i) { return !TableBrowserLayout::PassesInstallFilter(m_installFilter, LibraryStateOf(m_catalog->games[i])); });
       if (m_downloadsOnly)
       {
          std::set<string> tracked;
@@ -692,7 +716,7 @@ void TableBrowserView::RefreshFilter()
             m_list.selected = static_cast<int>(i);
             break;
          }
-   m_scrollListToSelected = true;
+   m_listFollow.Request(); // Only while the keys drive the view: a background refresh never moves a mouse-scrolled list
 }
 
 const Vps::Game* TableBrowserView::GetSelectedGame() const
@@ -708,7 +732,7 @@ void TableBrowserView::SelectRow(int row)
    if (m_filtered.empty())
       return;
    m_list.selected = std::clamp(row, 0, static_cast<int>(m_filtered.size()) - 1);
-   m_scrollListToSelected = true;
+   m_listFollow.OnMouse(); // Clicking selects in place: the view stays put
 }
 
 void TableBrowserView::OpenResource(const Vps::Game& game, const std::string& url, const std::string& what, const std::string& primaryRom)
@@ -962,6 +986,16 @@ void TableBrowserView::RenderTopBar(float dpi)
       if (Control(Kind::DownloadsOnly, 0, true, ImGui::Checkbox(downloadsLabel.c_str(), &downloadsOnly)))
          ToggleDownloadsOnly();
    }
+   // Installed / Incomplete / Not installed: one at a time (pressing the active one shows everything again)
+   for (int b = 0; b < static_cast<int>(std::size(TableBrowserLayout::kInstallFilterButtons)); b++)
+   {
+      const TableBrowserLayout::InstallFilter f = TableBrowserLayout::kInstallFilterButtons[b];
+      const string label = std::format("{}##tbInstall{}", TableBrowserLayout::InstallFilterLabel(f), b);
+      SameLineIfFits(CheckboxWidth(label.c_str()));
+      bool on = m_installFilter == f;
+      if (Control(Kind::InstallFilter, b, true, ImGui::Checkbox(label.c_str(), &on)))
+         PressInstallFilter(f);
+   }
    SameLineIfFits(ButtonWidth(ICON_LC_REFRESH_CW " Rescan Downloads"));
    if (Control(Kind::RescanDownloads, 0, true, ImGui::Button(ICON_LC_REFRESH_CW " Rescan Downloads")))
    {
@@ -1027,10 +1061,16 @@ void TableBrowserView::RenderList(float width, float height)
          ImGui::TextDisabled("No game matches your search.");
       m_listPageSize = std::max(1, static_cast<int>(height / ImGui::GetTextLineHeightWithSpacing()) - 1);
       const float rowWidth = ImGui::GetContentRegionAvail().x;
-      const float libraryIconW = TextWidth("  " ICON_LC_FOLDER);
+      const float badgeSize = ImGui::GetFontSize() * 0.8f;
+      const float badgePadX = badgeSize * 0.45f;
+      // Any mouse use of the list (click, wheel, scrollbar drag) leaves the view where it is until the next key
+      if (ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows)
+         && (ImGui::GetIO().MouseWheel != 0.f || ImGui::GetIO().MouseWheelH != 0.f || ImGui::IsMouseClicked(ImGuiMouseButton_Left) || ImGui::IsMouseClicked(ImGuiMouseButton_Right)))
+         m_listFollow.OnMouse();
+      const bool scrollToSelected = m_listFollow.Pending() && m_list.selected >= 0 && m_list.selected < static_cast<int>(m_filtered.size());
       ImGuiListClipper clipper;
       clipper.Begin(static_cast<int>(m_filtered.size()));
-      if (m_scrollListToSelected && m_list.selected >= 0 && m_list.selected < static_cast<int>(m_filtered.size()))
+      if (scrollToSelected)
          clipper.IncludeItemByIndex(m_list.selected);
       while (clipper.Step())
       {
@@ -1039,44 +1079,65 @@ void TableBrowserView::RenderList(float width, float height)
             const Vps::Game& g = m_catalog->games[m_filtered[row]];
             ImGui::PushID(row);
             const bool selected = row == m_list.selected;
-            const bool inLibrary = service.IsInLibrary(g);
-            // Long names end with "..." inside the list column (full name in the details pane)
-            const string name = TableBrowserLayout::Ellipsize(g.DisplayName(), rowWidth - (inLibrary ? libraryIconW : 0.f), kMeasure);
+            const TableBrowserLayout::LibraryState libState = LibraryStateOf(g);
+            const TableBrowserLayout::LibraryBadge libBadge = TableBrowserLayout::BadgeOf(libState);
+            const float libBadgeW = libBadge.label[0] != '\0' ? ImGui::GetFont()->CalcTextSizeA(badgeSize, FLT_MAX, 0.f, libBadge.label).x + 2.f * badgePadX + badgePadX : 0.f;
             string healthBadge;
             ImU32 healthColor = 0;
-            if (inLibrary)
+            if (libState != TableBrowserLayout::LibraryState::NotInstalled)
             {
                const string path = TableBrowserService::GetInstance().InstalledTablePath(g);
                if (!path.empty())
                {
                   const VPX::TableHealth::Status hs = VPX::TableHealth::SharedCache().StatusOf(PathFromUTF8OrString(path));
-                  if (const char* b = VPX::TableHealth::BadgeText(hs); b[0] != '\0')
+                  if (const char* hb = VPX::TableHealth::BadgeText(hs); hb[0] != '\0')
                   {
-                     healthBadge = string("  ") + b;
+                     healthBadge = string("  ") + hb;
                      healthColor = hs == VPX::TableHealth::Status::Broken ? IM_COL32(240, 112, 100, 255) : hs == VPX::TableHealth::Status::Warning ? IM_COL32(240, 190, 80, 255) : IM_COL32(130, 214, 158, 255);
                   }
                }
             }
-            const string label = std::format("{}{}###row", name, inLibrary ? "  " ICON_LC_FOLDER : "");
+            const float healthW = healthBadge.empty() ? 0.f : ImGui::CalcTextSize(healthBadge.c_str()).x + 4.f;
+            // Long names end with "..." inside the list column (full name in the details pane)
+            const string name = TableBrowserLayout::Ellipsize(g.DisplayName(), rowWidth - libBadgeW - healthW, kMeasure);
+            const string label = std::format("{}###row", name);
             if (ImGui::Selectable(label.c_str(), selected))
             {
                SelectRow(row);
                m_clickFocus = Element { Kind::GameList, 0, true };
             }
-            if (inLibrary && m_lastInput.ShowTooltips() && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
-               ImGui::SetTooltip("Already in your table library");
+            const ImVec2 mn = ImGui::GetItemRectMin(), mx = ImGui::GetItemRectMax();
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            if (libBadge.label[0] != '\0')
+            {
+               // Solid pill with a text label (readable on the cabinet, never color alone) and a faint row tint
+               dl->AddRectFilled(mn, mx, libBadge.rowTint, 3.f);
+               const ImVec2 ts = ImGui::GetFont()->CalcTextSizeA(badgeSize, FLT_MAX, 0.f, libBadge.label);
+               const float right = mx.x - healthW - 4.f;
+               const float h = ts.y + badgeSize * 0.2f;
+               const float top = mn.y + (mx.y - mn.y - h) * 0.5f;
+               dl->AddRectFilled(ImVec2(right - ts.x - 2.f * badgePadX, top), ImVec2(right, top + h), libBadge.background, h * 0.5f);
+               dl->AddText(ImGui::GetFont(), badgeSize, ImVec2(right - ts.x - badgePadX, top + badgeSize * 0.1f), libBadge.text, libBadge.label);
+            }
+            if (libState != TableBrowserLayout::LibraryState::NotInstalled && m_lastInput.ShowTooltips() && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
+               ImGui::SetTooltip(libState == TableBrowserLayout::LibraryState::Incomplete ? "In your library, but the .vpx table file is missing" : "Already in your table library");
             if (!healthBadge.empty())
             {
-               const ImVec2 mn = ImGui::GetItemRectMin(), mx = ImGui::GetItemRectMax();
                const float bw = ImGui::CalcTextSize(healthBadge.c_str()).x;
-               ImGui::GetWindowDrawList()->AddText(ImVec2(mx.x - bw - 4.f, mn.y + (mx.y - mn.y - ImGui::GetTextLineHeight()) * 0.5f), healthColor, healthBadge.c_str());
+               dl->AddText(ImVec2(mx.x - bw - 4.f, mn.y + (mx.y - mn.y - ImGui::GetTextLineHeight()) * 0.5f), healthColor, healthBadge.c_str());
             }
             if (selected && listFocused)
-               ImGui::GetWindowDrawList()->AddRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), kFocusColor, 3.f, 0, 2.5f * m_liveUI.GetDPI());
-            if (selected && m_scrollListToSelected)
+               dl->AddRect(mn, mx, kFocusColor, 3.f, 0, 2.5f * m_liveUI.GetDPI());
+            if (selected && scrollToSelected)
             {
-               ImGui::SetScrollHereY(0.5f);
-               m_scrollListToSelected = false;
+               // Once per key / cabinet move (never every frame, never for the mouse): centered, or just brought on screen
+               if (g_settingsService.GetActiveSettings().GetFrontend_KeepSelectionCentered())
+                  ImGui::SetScrollHereY(0.5f);
+               else if (const float winTop = ImGui::GetWindowPos().y, winBottom = winTop + ImGui::GetWindowHeight(); mn.y < winTop)
+                  ImGui::SetScrollHereY(0.f);
+               else if (mx.y > winBottom)
+                  ImGui::SetScrollHereY(1.f);
+               m_listFollow.Done();
             }
             ImGui::PopID();
          }
@@ -1092,10 +1153,10 @@ void TableBrowserView::RenderDetails(const Vps::Game& game, float dpi)
    auto& service = TableBrowserService::GetInstance();
    ImGui::PushTextWrapPos(0.f); // Every text of the details wraps at the pane (or table column) edge
    ImGui::TextUnformatted(game.DisplayName().c_str());
-   if (service.IsInLibrary(game))
+   if (const TableBrowserLayout::LibraryBadge lb = TableBrowserLayout::BadgeOf(LibraryStateOf(game)); lb.label[0] != '\0')
    {
       ImGui::SameLine();
-      Badge("IN LIBRARY", kLibraryBadgeBg);
+      Badge(lb.label, lb.background, lb.text);
    }
    if (!game.type.empty() || !game.theme.empty())
       ImGui::TextDisabled("%s%s%s", game.type.c_str(), (!game.type.empty() && !game.theme.empty()) ? " - " : "", JoinFeatures(game.theme).c_str());

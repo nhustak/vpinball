@@ -5,6 +5,7 @@
 #include "imgui/imgui.h"
 
 #include "NotificationOverlay.h"
+#include "utils/FrontendNotices.h"
 #include "utils/TableBrowserLayout.h"
 #include "utils/UserMessageText.h"
 
@@ -94,11 +95,16 @@ float NotificationOverlay::RenderNotification(int index, float posY) const
 
    constexpr ImGuiWindowFlags window_flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav
       | ImGuiWindowFlags_NoInputs;
-   ImGui::SetNextWindowBgAlpha(0.8f);
+   // Solid surface with a border and high contrast text, whatever the context style: never bare text
+   ImGui::SetNextWindowBgAlpha(1.f);
    ImGui::SetNextWindowPos(ImVec2(box.x, box.y));
    ImGui::SetNextWindowSize(ImVec2(box.w, box.h));
    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(pad, pad));
    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, size * 0.3f);
+   ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, std::max(1.f, size * 0.08f));
+   ImGui::PushStyleColor(ImGuiCol_WindowBg, ImGui::ColorConvertU32ToFloat4(VPX::FrontendNotices::kSurface));
+   ImGui::PushStyleColor(ImGuiCol_Border, ImGui::ColorConvertU32ToFloat4(VPX::FrontendNotices::kBorder));
+   ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(VPX::FrontendNotices::kText));
    ImGui::Begin(("Notification" + std::to_string(m_notifications[index].id)).c_str(), nullptr, window_flags);
    for (const string &line : lines)
    {
@@ -108,6 +114,7 @@ float NotificationOverlay::RenderNotification(int index, float posY) const
       ImGui::TextUnformatted(line.c_str());
    }
    ImGui::End();
-   ImGui::PopStyleVar(2);
+   ImGui::PopStyleColor(3);
+   ImGui::PopStyleVar(3);
    return box.h;
 }

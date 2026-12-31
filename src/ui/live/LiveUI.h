@@ -19,6 +19,7 @@
 #include "DebuggerUI.h"
 #include "TableBrowserView.h"
 #include "utils/ExitFeedback.h"
+#include "utils/FrontendNotices.h"
 #include "utils/ExitGuard.h"
 #include "utils/InputLayers.h"
 #include "utils/UpdateInstallFlow.h"
@@ -130,6 +131,10 @@ public:
 
    unsigned int PushNotification(const string &message, const int lengthMs, const unsigned int reuseId = 0, const bool mirrorToLog = true);
    static void LogNotificationIfError(const string &message);
+   // Routed message (VPX::FrontendNotices): always logged; status stays in the log, a failure the user must know
+   // about is queued for a dialog on the Collections home (m_frontendNotices), else shown as a solid toast
+   void Notice(VPX::FrontendNotices::Kind kind, const string &message, const string &title = {});
+   VPX::FrontendNotices::Queue m_frontendNotices;
 
    // Ball Control
    BallControl m_ballControl;
