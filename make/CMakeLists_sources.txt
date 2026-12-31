@@ -694,6 +694,8 @@ set(VPX_SOURCES
    src/utils/ExitGuard.h
    src/utils/ExitFeedback.cpp
    src/utils/ExitFeedback.h
+   src/utils/TableTransitionGuard.cpp
+   src/utils/TableTransitionGuard.h
    src/utils/ImportTransaction.cpp
    src/utils/TableHealthAudit.cpp
    src/utils/TableHealthAuditRuntime.cpp
@@ -1232,6 +1234,7 @@ set_source_files_properties(
    src/utils/DownloadTracking.cpp
    src/utils/ExitFeedback.cpp
    src/utils/ExitGuard.cpp
+   src/utils/TableTransitionGuard.cpp
    src/utils/ImportTransaction.cpp
    third-party/include/libarchive/archive_acl.c
    third-party/include/libarchive/archive_blake2s_ref.c

@@ -679,6 +679,14 @@ void InputManager::PushButtonEvent(uint16_t deviceId, uint16_t buttonId, uint64_
 {
    m_lastButtonEventNs = timestampNs;
    m_buttonStates[(static_cast<uint32_t>(deviceId) << 16) | buttonId] = isPressed;
+   // A press made during a table transition (or the frozen frames of a slow one) never acts in the next session: e.g. Esc
+   // pressed repeatedly while a table exit was blocked must not quit VPX from the menu. Releases always flow.
+   if (isPressed && !m_transitionGate.AcceptPress(timestampNs, SDL_GetTicksNS()))
+   {
+      if (m_transitionGate.GetDroppedPresses() == 1)
+         PLOGI << "Input: dropping the presses made during the table transition";
+      return;
+   }
    if (m_player->m_playMode == Player::PlayMode::Frontend && m_player->m_liveUI != nullptr && m_player->m_liveUI->m_frontendUI.ConsumeJukeboxButtonInput(deviceId, buttonId, isPressed))
       return;
    // Discard input events until the player has been running for a few frames to avoid triggering actions during table startup
@@ -1338,6 +1346,9 @@ void InputManager::CreateInputActions()
          {
             if (isPressed && m_buttonCaptureState != 0)
                return;
+            // At most one Exit / Esc acts per frame: a burst of presses delivered together (e.g. after a slow frame) is one press
+            if (isPressed && !m_transitionGate.TakeExitPress(static_cast<uint64_t>(m_player->m_overall_frames)))
+               return;
             if (isPressed && m_player->m_playMode == Player::PlayMode::CaptureAttract)
             {
                if (m_player->m_captureSpec != nullptr && m_player->m_captureSpec->batchState != nullptr)
@@ -1358,10 +1369,22 @@ void InputManager::CreateInputActions()
                // The frontend gets its back requests first (to close its modals); when it does
                // not consume them the exit button quits the application like the chrome's QUIT tab
                if (!m_player->m_liveUI->m_frontendUI.OnNavigateBack())
-                  m_player->m_liveUI->RequestExit(Player::CS_CLOSE_APP, "Exit / Esc");
+               {
+                  // Quitting needs a fresh press once the menu is shown: never a press meant for the table just left
+                  if (m_transitionGate.AllowTopLevelQuit(SDL_GetTicksNS()))
+                     m_player->m_liveUI->RequestExit(Player::CS_CLOSE_APP, "Exit / Esc");
+                  else
+                     PLOGI << "Exit / Esc at the top level ignored: the menu just appeared (press again to quit)";
+               }
             }
             else if (isPressed && !m_player->m_liveUI->IsOpened())
             {
+               // Already returning to the menu ("Returning to menu..." shown): further presses are only counted
+               if (m_player->m_transitionFeedback.IsPending())
+               {
+                  m_player->m_transitionFeedback.Request(SDL_GetTicks());
+                  return;
+               }
                CComVariant rgvar[1] = { CComVariant(0x10000 | static_cast<int>(action.GetActionId())) };
                DISPPARAMS dispparams = { rgvar, nullptr, 1, 0 };
                m_player->m_ptable->FireDispID(isPressed ? DISPID_GameEvents_KeyDown : DISPID_GameEvents_KeyUp, &dispparams);

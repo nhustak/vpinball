@@ -128,6 +128,9 @@
     <ClCompile Include="../../tests/core/test-exitfeedback.cpp">
       <Filter>core</Filter>
     </ClCompile>
+    <ClCompile Include="../../tests/core/test-tabletransition.cpp">
+      <Filter>core</Filter>
+    </ClCompile>
     <ClCompile Include="../../tests/core/test-tableorganizer.cpp">
       <Filter>core</Filter>
     </ClCompile>
@@ -384,6 +387,9 @@
       <Filter>plugins</Filter>
     </ClCompile>
     <ClCompile Include="../../tests/plugins/b2s/test-b2s-datamodel.cpp">
+      <Filter>plugins</Filter>
+    </ClCompile>
+    <ClCompile Include="../../tests/plugins/pinmame/test-pinmame-datapaths.cpp">
       <Filter>plugins</Filter>
     </ClCompile>
     <ClCompile Include="../../tests/plugins/colorization/test-colorization.cpp">

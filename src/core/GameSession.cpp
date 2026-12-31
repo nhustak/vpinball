@@ -571,12 +571,15 @@ void GameSession::CompleteSession(Player &host)
 
 void GameSession::ShutdownTableSession(Player& host)
 {
+   // Per step timing, logged at the end (a table exit freezing the screen must say where the time goes)
+   VPX::StepTimer timer("Table session end"s, SDL_GetTicksNS() / 1000);
    // Dump the session's worst frames (when enabled) before the profiler is reset by the next session's
    // InitFPS: without this, sessions ending through an in-place table transition would lose the capture,
    // as the player teardown is the only other dump site and the player may survive many table transitions
    host.m_logicProfiler.LogWorstFrame();
    if (&host.m_logicProfiler != host.m_renderProfiler)
       host.m_renderProfiler->LogWorstFrame();
+   timer.Mark("profiler dump", SDL_GetTicksNS() / 1000);
 
    // Update the play statistics of the frontend info file along the table (see docs/FileLayout.md)
    if (m_trackTableSessionStats)
@@ -590,15 +593,18 @@ void GameSession::ShutdownTableSession(Player& host)
       host.m_ptable->UpdateInfoFileOnGameEnd(static_cast<uint32_t>(m_tableSessionPlayTime / 1000000ull));
       m_tableSessionPlayTime = 0;
    }
+   timer.Mark("play statistics", SDL_GetTicksNS() / 1000);
 
    // Signal plugins that the game session is ended
    host.m_pluginAPI.OnGameEnd();
+   timer.Mark("plugins game end", SDL_GetTicksNS() / 1000);
 
    // signal the script that the game is now exited to allow any cleanup
    if (!host.IsEditorMode())
    {
       host.m_ptable->FireVoidEvent(DISPID_GameEvents_Exit);
    }
+   timer.Mark("script exit event", SDL_GetTicksNS() / 1000);
 
    if (m_scriptInterpreter)
    {
@@ -607,15 +613,18 @@ void GameSession::ShutdownTableSession(Player& host)
       assert(refCount == 0); // Script objects are expected to be released at this point
       m_scriptInterpreter = nullptr;
    }
+   timer.Mark("script and controllers stop (PinMAME, B2S, PUP, ...)", SDL_GetTicksNS() / 1000);
 
    // Save modified settings if any
    if (host.m_playMode == Player::PlayMode::CaptureAttract)
       host.m_ptable->GetSettings().SetModified(false);
    host.m_ptable->GetSettings().Save();
+   timer.Mark("settings save", SDL_GetTicksNS() / 1000);
 
    // Save the used textures for the next plays (once the editor was opened, they were saved just before it, see SaveUsedTextures)
    if (!(host.m_liveUI && host.m_liveUI->m_editorUI.WasOpened()))
       host.SaveUsedTextures();
+   timer.Mark("used textures save", SDL_GetTicksNS() / 1000);
 
    // Stop all sounds started during the session (on the default device, mirrored audio is stopped with the master)
    host.m_audioPlayer->ReleaseAllSounds();
@@ -623,6 +632,7 @@ void GameSession::ShutdownTableSession(Player& host)
    host.m_pauseMusicRefCount = 0;
    if (host.m_audioLaneMixer)
       host.m_audioLaneMixer->ClearLanes();
+   timer.Mark("sounds", SDL_GetTicksNS() / 1000);
 
    delete m_physics;
    m_physics = nullptr;
@@ -674,6 +684,9 @@ void GameSession::ShutdownTableSession(Player& host)
    }
    m_dmdSize = int2(0, 0);
    m_dmdFrameId = 0;
+
+   timer.Mark("render resources release", SDL_GetTicksNS() / 1000);
+   PLOGI << timer.Summary();
 
 #ifdef __EMSCRIPTEN__
    MAIN_THREAD_EM_ASM({ if (Module.onTableClosed) Module.onTableClosed(); });

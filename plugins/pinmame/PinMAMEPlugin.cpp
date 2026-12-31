@@ -23,6 +23,7 @@
 #include <mutex>
 
 #include "plugins/PluginStrings.h"
+#include "PinMAMEDataPaths.h"
 
 namespace PinMAME
 {
@@ -313,6 +314,17 @@ static std::array<std::filesystem::path, PINMAME_FILE_TYPE_HIGHSCORE + 1> GetVPi
       folders[i] = ReadRegistryString(HKEY_CURRENT_USER, L"Software\\Freeware\\Visual PinMame\\globals", names[i], 0);
    return folders;
 }
+
+// True for a folder on a network share: a UNC path (\\server\share) or a mapped network drive
+static bool IsRemoteFolder(const std::filesystem::path& path)
+{
+   if (PinMAMEDataPaths::IsUNCPath(path))
+      return true;
+   if (!path.has_root_name())
+      return false;
+   const std::wstring root = path.root_name().native() + L"\\";
+   return GetDriveTypeW(root.c_str()) == DRIVE_REMOTE;
+}
 #endif
 
 
@@ -520,6 +532,42 @@ MSGPI_EXPORT void MSGPIAPI PinMAMEPluginLoad(const uint32_t sessionId, const Msg
          }
          if (!pinmamePath.empty())
             LOGI("Using Visual PinMAME folders from " + PluginStrings::PathToUTF8(pinmamePath));
+      }
+      #endif
+
+      #ifdef _WIN32
+      // A pinmame folder on a network share (e.g. <table folder>/pinmame on a NAS, where the table import puts a downloaded
+      // ROM): PinMAME saves its settings (cfg) and high score files a few bytes per write, each one a network round trip,
+      // which took ~28 s at every table exit (VPX frozen on the way back to the menu). Keep those files in a local folder
+      // (seeded once with the share's copies); ROMs and NVRAM (written in large blocks) stay along the table.
+      if (!pinmamePath.empty() && IsRemoteFolder(pinmamePath))
+      {
+         std::filesystem::path localRoot;
+         if (vpxApi != nullptr)
+         {
+            VPXInfo vpxInfo {};
+            vpxApi->GetVpxInfo(&vpxInfo);
+            if (const std::filesystem::path prefPath = PluginStrings::PathFromNative(vpxInfo.prefPath); !prefPath.empty())
+               localRoot = prefPath / "pinmame"sv;
+         }
+         const PinMAMEDataPaths::Redirects redirects
+            = PinMAMEDataPaths::ChooseRedirects(!localRoot.empty(), !vpmFolders[PINMAME_FILE_TYPE_CONFIG].empty(), !vpmFolders[PINMAME_FILE_TYPE_HIGHSCORE].empty());
+         int seeded = 0;
+         if (redirects.cfg)
+         {
+            const std::filesystem::path local = localRoot / "cfg"sv;
+            seeded += PinMAMEDataPaths::SeedLocalFolder(find_case_insensitive_directory_path(pinmamePath / "cfg"sv), local);
+            vpmFolders[PINMAME_FILE_TYPE_CONFIG] = local;
+         }
+         if (redirects.highscore)
+         {
+            const std::filesystem::path local = localRoot / "hi"sv;
+            seeded += PinMAMEDataPaths::SeedLocalFolder(find_case_insensitive_directory_path(pinmamePath / "hi"sv), local);
+            vpmFolders[PINMAME_FILE_TYPE_HIGHSCORE] = local;
+         }
+         if (redirects.cfg || redirects.highscore)
+            LOGI(std::format("PinMAME folder {} is on a network share: settings and high scores are kept in {} (fast table exit), {} file(s) copied from the share; ROMs and NVRAM stay on the share",
+               PluginStrings::PathToUTF8(pinmamePath), PluginStrings::PathToUTF8(localRoot), seeded));
       }
       #endif
 

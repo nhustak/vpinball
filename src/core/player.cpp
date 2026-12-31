@@ -1183,6 +1183,10 @@ void Player::SetCloseStateUnguarded(const CloseState state)
 
 void Player::ProcessTableTransitions()
 {
+   // The table exit shown as "Returning to menu..." was superseded (e.g. by a session switch): drop the overlay
+   if (m_transitionFeedback.IsPending() && m_pendingTable == nullptr)
+      m_transitionFeedback.Complete();
+
    // Transitions cannot be applied while the game thread owns the render frame mutex (e.g. when UpdateGameLogic
    // is called from inside a frame section like PrepareFrame), nor before a recorded frame is submitted (single
    // threaded loops): defer to the next update cycle
@@ -1201,6 +1205,22 @@ void Player::ProcessTableTransitions()
    }
    if (m_pendingTable)
    {
+      // Leaving a table for the frontend: show "Returning to menu..." first (a table's script and controllers may take a
+      // moment to stop), the transition runs once the overlay was presented (bounded by TransitionFeedback::kMaxHoldMs)
+      if (m_playMode == PlayMode::Play && m_pendingTablePlayModeOverride && m_pendingTablePlayMode == PlayMode::Frontend)
+      {
+         const uint64_t nowMs = SDL_GetTicks();
+         if (!m_transitionFeedback.IsPending())
+         {
+            m_transitionFeedback.Request(nowMs);
+            PLOGI << "Leaving the table: showing 'Returning to menu...'";
+            return;
+         }
+         if (!m_transitionFeedback.IsReady(nowMs))
+            return;
+         PLOGI << "Leaving the table: overlay shown for " << (nowMs - m_transitionFeedback.GetRequestedAt()) << " ms (" << m_transitionFeedback.GetFramesShown()
+               << " frames, " << m_transitionFeedback.GetRepeatedRequests() << " repeated Exit / Esc presses ignored)";
+      }
       PinTable *const table = m_pendingTable;
       const bool stack = m_pendingTableStack;
       m_pendingTable = nullptr;
@@ -1326,6 +1346,11 @@ void Player::ApplyTableTransition(PinTable *const newTable, const bool stackTabl
       return;
    }
 
+   // Presses made from now until the next session runs (and shortly after) are dropped: a slow transition must never
+   // replay queued input (e.g. a burst of Esc presses quitting VPX) into the next session
+   m_pininput.OnTableTransitionStart(SDL_GetTicksNS());
+   VPX::StepTimer transitionTimer(m_playMode == PlayMode::Frontend ? "Table transition: frontend -> table"s : "Table transition: table -> "s + (playModeOverride && *playModeOverride == PlayMode::Frontend ? "frontend"s : "table"s), SDL_GetTicksNS() / 1000);
+
    // Close the UIs before ending the session so that pending events are still dispatched to the script
    const bool editorWasOpened = m_liveUI->IsEditorUIOpened();
    if (m_liveUI->IsInGameUIOpened())
@@ -1335,8 +1360,11 @@ void Player::ApplyTableTransition(PinTable *const newTable, const bool stackTabl
    if (m_closing == CS_USER_INPUT) // The in-game UI requesting user input was closed by the transition
       m_closing = CS_PLAYING;
 
+   transitionTimer.Mark("UI close", SDL_GetTicksNS() / 1000);
+
    // Wait for the render thread to be idle and take render frame ownership for the whole transition
    LockRenderThread();
+   transitionTimer.Mark("render thread lock", SDL_GetTicksNS() / 1000);
 
    // When leaving a live copy, copy back the settings edited during play to the base table (as the Win32 editor does)
    if (oldTable->m_liveBaseTable)
@@ -1362,6 +1390,7 @@ void Player::ApplyTableTransition(PinTable *const newTable, const bool stackTabl
    m_renderer->m_renderDevice->m_ballShader->UnbindSamplers();
 #endif
    m_gameSession.ShutdownTableSession(*this);
+   transitionTimer.Mark("table session end", SDL_GetTicksNS() / 1000);
 
    m_ptable = newTable; // The adopted reference becomes the player's one
    g_settingsService.SetTableOverride(&m_ptable->GetSettings());
@@ -1397,17 +1426,22 @@ void Player::ApplyTableTransition(PinTable *const newTable, const bool stackTabl
       oldTable->AddRef(); // Kept beyond the release at the end of the transition
       m_frontendReturnTable = oldTable;
    }
+   transitionTimer.Mark("settings and frame pacing", SDL_GetTicksNS() / 1000);
    m_renderer->SetTable(newTable, sharedBaseTable);
    m_liveUI->m_editorUI.SetTable(newTable);
+   transitionTimer.Mark("renderer", SDL_GetTicksNS() / 1000);
 
    // Reconfigure the ancillary outputs (backglass, score view, topper) for the new table: their mode and output geometry are table settings
    SetupAncillaryOutputs();
+   transitionTimer.Mark("ancillary outputs", SDL_GetTicksNS() / 1000);
 
    // Texture preparation (preload, compression) is only needed when the image content changes: base tables and their
    // live copies share it, keeping their swap fast; unrelated tables get the full preparation, covered by the loading screen
    if (!sharedBaseTable && newTable->m_vimage.empty())
       LoadUsedTextures(); // Not done by the preload (no images): the cache saved at the end of the session must be the new table's
+   transitionTimer.Mark("textures", SDL_GetTicksNS() / 1000);
    m_gameSession.InitTableSession(*this, false, !sharedBaseTable && !newTable->m_vimage.empty());
+   transitionTimer.Mark("table session start", SDL_GetTicksNS() / 1000);
 #ifdef ENABLE_XR
    if (m_vrDevice)
       m_vrDevice->SetTable(m_ptable->GetSettings());
@@ -1436,6 +1470,22 @@ void Player::ApplyTableTransition(PinTable *const newTable, const bool stackTabl
    UnlockRenderThread();
 
    oldTable->Release();
+
+   // The "Returning to menu..." overlay goes away with the transition
+   m_transitionFeedback.Complete();
+
+   // Drop the presses queued while the transition ran (keyboard, mouse, controllers): releases are kept so nothing stays pressed.
+   // The input gate also drops the presses already taken from the queue and those of polled devices during the settle time.
+   for (const SDL_EventType type : { SDL_EVENT_KEY_DOWN, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_EVENT_JOYSTICK_BUTTON_DOWN, SDL_EVENT_GAMEPAD_BUTTON_DOWN, SDL_EVENT_FINGER_DOWN })
+      SDL_FlushEvent(type);
+   m_pininput.OnTableTransitionEnd(SDL_GetTicksNS());
+   transitionTimer.Mark("input flush", SDL_GetTicksNS() / 1000);
+
+   uint64_t slowestUs = 0;
+   const string slowest = transitionTimer.SlowestStep(&slowestUs);
+   PLOGI << transitionTimer.Summary();
+   if (transitionTimer.GetTotalUs() >= 2'000'000)
+      PLOGW << "Table transition took " << (transitionTimer.GetTotalUs() / 1000) << " ms, mostly in '" << slowest << "' (" << (slowestUs / 1000) << " ms)";
 }
 
 Player::~Player()

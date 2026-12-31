@@ -43,6 +43,7 @@ set(VPX_TEST_SOURCES
    tests/core/test-auditignore.cpp
    tests/core/test-frontendnotices.cpp
    tests/core/test-exitfeedback.cpp
+   tests/core/test-tabletransition.cpp
    tests/core/test-tableorganizer.cpp
    tests/core/test-tableprovenance.cpp
    tests/core/test-tablehealthaudit.cpp
@@ -129,6 +130,7 @@ set(VPX_TEST_SOURCES
    tests/physics/test-spinner-physics.cpp
    tests/plugins/alphadmd/test-alphanumeric.cpp
    tests/plugins/b2s/test-b2s-datamodel.cpp
+   tests/plugins/pinmame/test-pinmame-datapaths.cpp
    tests/plugins/colorization/test-colorization.cpp
    tests/plugins/plugins/test-colorspace.cpp
    tests/plugins/plugins/test-msgpluginmanager.cpp
