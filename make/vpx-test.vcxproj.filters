@@ -125,6 +125,9 @@
     <ClCompile Include="../../tests/core/test-manualimport.cpp">
       <Filter>core</Filter>
     </ClCompile>
+    <ClCompile Include="../../tests/core/test-getitfeedback.cpp">
+      <Filter>core</Filter>
+    </ClCompile>
     <ClCompile Include="../../tests/core/test-frontendnotices.cpp">
       <Filter>core</Filter>
     </ClCompile>

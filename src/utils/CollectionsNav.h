@@ -120,6 +120,9 @@ enum class DetailButton : uint8_t
    CheckNewer,    // Compare the installed version with the VPS catalog
    Audit,         // Table health audit: findings and their fix actions
    IgnoreIssues,  // The audit dialog at its "Ignore this issue" rows
+   GetIt,          // Open the download pages of the missing required pieces and track them (as in the Table Browser)
+   GetItExtras,    // Get it, plus the missing optional packs that have a download link
+   StopTracking,   // Stop tracking the table's downloads
    CheckDownloads, // Look in the Downloads folder for files of this table and import them
    MoveTable,
    ToggleUtility, // Mark as utility / Unmark: moves the table into / out of the root's utility folder
@@ -145,7 +148,16 @@ enum class ItemKind : uint8_t
    RootGroup,  // A configured table folder
 };
 // The details panel buttons for an item kind, in focus order. canCreateGroup: a folder group is open (or focused)
-std::vector<DetailButton> DetailButtonsFor(ItemKind kind, bool canCreateGroup);
+// Get it buttons of the focused table (incomplete or tracked tables only), set by the view
+struct GetItButtons
+{
+   bool getIt = false;
+   bool extras = false;
+   bool stopTracking = false;
+   bool operator==(const GetItButtons&) const = default;
+};
+// getIt: inserted before Check Downloads for a table (Get it, Get it + extras, Stop tracking, each when set)
+std::vector<DetailButton> DetailButtonsFor(ItemKind kind, bool canCreateGroup, GetItButtons getIt = {});
 
 struct Item
 {
@@ -170,6 +182,9 @@ enum class Outcome : uint8_t
    OpenFolder,    // Show the table / group folder in the file manager
    OpenSource,    // Open the table's source page
    CheckNewer,    // Check the VPS catalog for a newer version of the table
+   GetIt,         // Get it for the table (Table Browser code path)
+   GetItExtras,   // Get it + extras for the table
+   StopTracking,  // Stop tracking the table's downloads
    CheckDownloads, // Check the Downloads folder for files of this table
    FilterChanged, // The quick filter changed (or was cleared)
    MoveTable,     // Pick a target group for the table
@@ -236,6 +251,9 @@ public:
    // Folder group a New Group would be created in: the open folder group, else the focused one (empty when none)
    std::string ContextGroupId() const;
    bool ListView() const { return m_listView; }
+   // Get it buttons of the focused table (the view refreshes them when the focus or the tracking changes)
+   void SetGetItButtons(GetItButtons buttons) { m_getIt = buttons; }
+   GetItButtons GetItButtonsShown() const { return m_getIt; }
    void SetListView(bool listView) { m_listView = listView; }
    bool Alphabetical() const;
    // Quick filter of the current view: tables whose search text (SearchText, indexed like the tables)
@@ -269,6 +287,7 @@ private:
    int m_button = 0;
    int m_columns = 1, m_pageRows = 1;
    bool m_listView = false;
+   GetItButtons m_getIt;
 };
 
 // Delete confirmation: defaults to Cancel, so an accidental press never deletes. Flippers / arrows move

@@ -8,9 +8,11 @@
 #include "utils/DownloadMatch.h"
 
 #include <array>
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -89,13 +91,17 @@ private:
    {
       int tone = 0; // 0 disabled, 1 info, 2 error
       std::string text;
+      bool notice = false; // The answer to the last press: drawn on a solid background
    };
    std::vector<StatusLine> BuildStatusLines() const; // Notices, Get it tracking ("Missing: ...") and recent imports, shown inline
    void RenderStatusLines(const std::vector<StatusLine>& lines);
    float HintsHeight(float wrapWidth) const;
 
    // A control: registered in the focus order, highlighted when focused, true when clicked or activated
-   bool Control(TableBrowserNav::Kind kind, int index, bool enabled, bool clicked);
+   // disabledReason: said in a notice when the greyed control is clicked. A pressed control flashes (kFlashMs).
+   bool Control(TableBrowserNav::Kind kind, int index, bool enabled, bool clicked, std::string_view disabledReason = {});
+   // Opens a link in the web browser (allowed to come to the front), logs it, says it in a notice
+   bool OpenLink(const std::string& url, const std::string& what);
    void FocusFrame(bool focused);
    bool TakeActivation(TableBrowserNav::Kind kind, int index);
 
@@ -116,6 +122,8 @@ private:
    LiveUI& m_liveUI;
    TableBrowserLayout::LastInput m_lastInput; // Tooltips only after mouse use
    std::string m_notice;                       // Browser messages, shown inline (no toast is drawn over the browser)
+   std::optional<TableBrowserNav::Element> m_flash; // Last pressed control, highlighted for GetItFeedback::kFlashMs
+   uint64_t m_flashMs = 0;
    int m_noticeTone = 0;
    uint64_t m_noticeUntilMs = 0;
    Player* const m_player;

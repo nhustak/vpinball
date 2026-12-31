@@ -3,6 +3,7 @@
 #include "core/stdafx.h"
 #include "TableBrowserView.h"
 #include "utils/TableHealthAuditRuntime.h"
+#include "utils/GetItFeedback.h"
 
 #include "core/player.h"
 #include "core/SettingsService.h"
@@ -592,19 +593,47 @@ void TableBrowserView::FocusFrame(bool focused)
    }
 }
 
-bool TableBrowserView::Control(Kind kind, int index, bool enabled, bool clicked)
+bool TableBrowserView::Control(Kind kind, int index, bool enabled, bool clicked, std::string_view disabledReason)
 {
    m_frameElements.push_back(Element { kind, index, enabled });
    FocusFrame(enabled && m_focus.IsFocused(kind, index));
    if (clicked && enabled)
       m_clickFocus = Element { kind, index, enabled };
    const bool activated = enabled && TakeActivation(kind, index);
-   return enabled && (clicked || activated);
+   const bool pressed = enabled && (clicked || activated);
+   if (pressed)
+   {
+      m_flash = Element { kind, index, enabled };
+      m_flashMs = NowMs();
+   }
+   else if (!enabled && !disabledReason.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled) && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+   {
+      // A click on a greyed button is taken too: it says why it can't be pressed
+      Notify(string(disabledReason), 5000, 2);
+      m_flash = Element { kind, index, enabled };
+      m_flashMs = NowMs();
+   }
+   if (m_flash && m_flash->kind == kind && m_flash->index == index
+      && GetItFeedback::FlashActive(static_cast<int64_t>(m_flashMs), static_cast<int64_t>(NowMs())))
+      ImGui::GetWindowDrawList()->AddRectFilled(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), IM_COL32(255, 214, 90, 120), ImGui::GetStyle().FrameRounding);
+   return pressed;
+}
+
+bool TableBrowserView::OpenLink(const std::string& url, const std::string& what)
+{
+   if (!TableBrowserService::OpenInBrowser(url))
+   {
+      Notify(std::format("Could not open {} - your web browser did not start ({})", what, SDL_GetError()), 7000, 2);
+      return false;
+   }
+   Notify(std::format("Opened {} in your browser", what), 5000, 1);
+   return true;
 }
 
 void TableBrowserView::Notify(const std::string& message, int ms, int tone)
 {
-   // Inline in the browser's status area: a toast would be drawn over the lists
+   // Inline in the browser's status area (solid background): a toast would be drawn over the lists
+   PLOGI << "Table Browser notice: " << message;
    m_notice = message;
    m_noticeTone = tone;
    m_noticeUntilMs = NowMs() + static_cast<uint64_t>(std::max(ms, 0));
@@ -739,13 +768,22 @@ void TableBrowserView::OpenResource(const Vps::Game& game, const std::string& ur
 {
    if (url.empty())
    {
-      Notify("No download link available for this entry"s);
+      Notify("No download link for this entry on VPS - use Open on VPS to see the other versions"s, 6000, 2);
       return;
    }
    auto& service = TableBrowserService::GetInstance();
    const string installed = service.InstalledTablePath(game);
    service.AddPick(game, primaryRom, installed.empty() ? string() : PathToUTF8(PathFromUTF8OrString(installed).parent_path()));
-   SDL_OpenURL(url.c_str());
+#ifdef _WIN32
+   AllowSetForegroundWindow(ASFW_ANY); // The browser may come to the front over VPX
+#endif
+   if (!SDL_OpenURL(url.c_str()))
+   {
+      PLOGE << "Table Browser: could not open " << url << ": " << SDL_GetError();
+      Notify(std::format("Could not open {} for {} - your web browser did not start", what, game.name), 7000, 2);
+      return;
+   }
+   PLOGI << "Table Browser: opened " << url;
    const auto config = service.GetConfig();
    const string watch = config.enabled ? std::format(" - auto-import is watching {}", PathToUTF8(config.downloadsFolder)) : ""s;
    Notify(std::format("Opened {} for {} in your browser{}", what, game.name, watch), 5000);
@@ -769,32 +807,9 @@ size_t TableBrowserView::ChecklistTable(const Vps::Game& game) const
 
 void TableBrowserView::GetIt(const Vps::Game& game, size_t tableIndex, bool includeOptional)
 {
-   if (tableIndex >= game.tableFiles.size())
-   {
-      Notify(std::format("No table to get for {}", game.name));
-      return;
-   }
-   auto& service = TableBrowserService::GetInstance();
-   const auto start = service.StartKit(game, tableIndex, includeOptional);
-   const auto& list = start.kit.list;
-   string opened;
-   for (const size_t i : start.toOpen)
-   {
-      SDL_OpenURL(list.items[i].url.c_str());
-      opened += (opened.empty() ? "" : ", ") + list.items[i].label;
-   }
-   string message;
-   if (!start.toOpen.empty())
-   {
-      const auto config = service.GetConfig();
-      message = std::format("Get it - {}: opened {} in your browser{}", game.name, opened, config.enabled ? ", downloads are imported automatically" : " (auto-import is off)");
-   }
-   else if (start.kit.complete)
-      message = std::format("Everything {} needs is already installed", game.name);
-   else
-      message = std::format("{}: {} (no download link, see the checklist)", game.name, TableKit::MissingSummary(list));
-   LiveUI::LogNotificationIfError(message);
-   Notify(message, 7000, start.toOpen.empty() && !start.kit.complete ? 2 : 1);
+   // Same code path as the Collections Table Information screen
+   const GetItFeedback::Message message = TableBrowserService::GetInstance().GetIt(game, tableIndex, includeOptional, m_vpxOnly);
+   Notify(message.text, 8000, message.tone);
 }
 
 void TableBrowserView::OpenFocusedResource()
@@ -807,7 +822,9 @@ void TableBrowserView::OpenFocusedResource()
       return;
    }
    if (const Vps::Game* game = GetSelectedGame())
-      SDL_OpenURL((string(Vps::kWebsiteUrl) + "game/" + game->id + "/").c_str());
+      OpenLink(string(Vps::kWebsiteUrl) + "game/" + game->id + "/", "the VPS page of " + game->name);
+   else
+      Notify("Select a table first"s, 3000, 2);
 }
 
 std::shared_ptr<Sampler> TableBrowserView::GetScreenshot(const std::string& url, bool& failed)
@@ -1040,10 +1057,13 @@ void TableBrowserView::RenderTopBar(float dpi)
       ImGui::TextColored(kErrorText, ICON_LC_DOWNLOAD " Install 7-Zip to unpack .rar files");
       SameLineIfFits(ButtonWidth(ICON_LC_EXTERNAL_LINK " Get 7-Zip"));
       if (Control(Kind::GetSevenZip, 0, true, ImGui::SmallButton(ICON_LC_EXTERNAL_LINK " Get 7-Zip")))
-         SDL_OpenURL(SevenZipTool::kDownloadUrl);
+         OpenLink(SevenZipTool::kDownloadUrl, "the 7-Zip download page");
       SameLineIfFits(ButtonWidth(ICON_LC_X " Dismiss"));
       if (Control(Kind::DismissSevenZip, 0, true, ImGui::SmallButton(ICON_LC_X " Dismiss")))
+      {
          service.DismissSevenZipHint();
+         Notify("7-Zip hint dismissed"s, 2500, 1);
+      }
    }
 }
 
@@ -1161,7 +1181,7 @@ void TableBrowserView::RenderDetails(const Vps::Game& game, float dpi)
    if (!game.type.empty() || !game.theme.empty())
       ImGui::TextDisabled("%s%s%s", game.type.c_str(), (!game.type.empty() && !game.theme.empty()) ? " - " : "", JoinFeatures(game.theme).c_str());
    if (Control(Kind::OpenOnVps, 0, true, ImGui::SmallButton(ICON_LC_GLOBE " Open on VPS")))
-      SDL_OpenURL((string(Vps::kWebsiteUrl) + "game/" + game.id + "/").c_str());
+      OpenLink(string(Vps::kWebsiteUrl) + "game/" + game.id + "/", "the VPS page of " + game.name);
    const size_t checklistTable = ChecklistTable(game);
    RenderScreenshots(game, checklistTable, dpi);
    ImGui::Separator();
@@ -1370,22 +1390,28 @@ void TableBrowserView::RenderChecklist(const Vps::Game& game, size_t tableIndex)
    if (Control(Kind::GetIt, 0, true, ImGui::Button(ICON_LC_DOWNLOAD " Get it  (G)")))
       GetIt(game, tableIndex, false);
    if (m_lastInput.ShowTooltips() && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
-      ImGui::SetTooltip("Open the download page of every missing required piece and track them until the table is complete");
+      ImGui::SetTooltip(GetItFeedback::RequiredMissingWithoutLink(list)
+            ? "VPS has no download link for a missing required piece of this version: Get it opens the game's VPS page instead (pick a version with a link under Versions)"
+            : "Open the download page of every missing required piece and track them until the table is complete");
    SameLineIfFits(ButtonWidth(ICON_LC_PLUS " Get it + extras  (X)"));
    const size_t withOptional = TableKit::ItemsToOpen(list, true).size();
    const bool optionalMissing = withOptional > 0 && withOptional > TableKit::ItemsToOpen(list, false).size();
    ImGui::BeginDisabled(!optionalMissing);
    const bool extrasClicked = ImGui::Button(ICON_LC_PLUS " Get it + extras  (X)");
    ImGui::EndDisabled();
-   if (Control(Kind::GetItExtras, 0, optionalMissing, extrasClicked))
+   const string extrasReason = optionalMissing ? string() : GetItFeedback::ExtrasDisabledReason(list);
+   if (Control(Kind::GetItExtras, 0, optionalMissing, extrasClicked, extrasReason))
       GetIt(game, tableIndex, true);
    if (m_lastInput.ShowTooltips() && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal | ImGuiHoveredFlags_AllowWhenDisabled))
-      ImGui::SetTooltip("Also open the missing optional packs (PUP pack, alt sound, alt color)");
+      ImGui::SetTooltip("%s", optionalMissing ? "Also open the missing optional packs (PUP pack, alt sound, alt color)" : extrasReason.c_str());
    if (kit.has_value())
    {
       SameLineIfFits(ButtonWidth(ICON_LC_X " Stop tracking  (T)"));
       if (Control(Kind::StopTracking, 0, true, ImGui::Button(ICON_LC_X " Stop tracking  (T)")))
+      {
          service.DismissKit(game.id);
+         Notify(std::format("Stopped tracking {}", game.name), 4000, 1);
+      }
    }
    SameLineIfFits(ButtonWidth(ICON_LC_SEARCH " Check Downloads / Import now"));
    if (Control(Kind::CheckDownloads, 0, true, ImGui::Button(ICON_LC_SEARCH " Check Downloads / Import now")))
@@ -1568,8 +1594,8 @@ void TableBrowserView::RenderSource(const Vps::Game& game)
    ImGui::BeginDisabled(!hasPage);
    const bool clicked = ImGui::SmallButton(ICON_LC_EXTERNAL_LINK " Open source page");
    ImGui::EndDisabled();
-   if (Control(Kind::ChecklistOpen, 100000, hasPage, clicked))
-      SDL_OpenURL(summary.pageUrl.c_str());
+   if (Control(Kind::ChecklistOpen, 100000, hasPage, clicked, "No source page is known for this table"))
+      OpenLink(summary.pageUrl, "the source page");
    if (hasPage && m_lastInput.ShowTooltips() && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
       ImGui::SetTooltip("%s", summary.pageUrl.c_str());
    ImGui::Separator();
@@ -1722,7 +1748,7 @@ std::vector<TableBrowserView::StatusLine> TableBrowserView::BuildStatusLines() c
 {
    std::vector<StatusLine> lines;
    if (!m_notice.empty() && NowMs() < m_noticeUntilMs)
-      lines.push_back({ m_noticeTone, m_notice });
+      lines.push_back({ m_noticeTone, m_notice, true });
    // Get it tracking: the "<table> - Missing: ..." toast is not drawn while the browser is open, it is shown here instead
    auto& service = TableBrowserService::GetInstance();
    int tracked = 0, more = 0;
@@ -1759,7 +1785,16 @@ void TableBrowserView::RenderStatusLines(const std::vector<StatusLine>& lines)
    {
       const std::string shown = TableBrowserLayout::Ellipsize(line.text, width, kMeasure);
       const ImVec4 color = line.tone == 2 ? kErrorText : line.tone == 1 ? kInfoText : ImGui::GetStyle().Colors[ImGuiCol_TextDisabled];
-      ImGui::TextColored(color, "%s", shown.c_str());
+      if (line.notice)
+      {
+         // The answer to the last press: white on a solid band, impossible to miss
+         const ImVec2 pos = ImGui::GetCursorScreenPos();
+         const ImU32 band = line.tone == 2 ? IM_COL32(150, 38, 30, 255) : line.tone == 1 ? IM_COL32(28, 104, 56, 255) : IM_COL32(64, 64, 76, 255);
+         ImGui::GetWindowDrawList()->AddRectFilled(pos, ImVec2(pos.x + width, pos.y + ImGui::GetTextLineHeight()), band, 3.f);
+         ImGui::TextColored(ImVec4(1.f, 1.f, 1.f, 1.f), "%s", shown.c_str());
+      }
+      else
+         ImGui::TextColored(color, "%s", shown.c_str());
       if (shown.size() != line.text.size() && m_lastInput.ShowTooltips() && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
          ImGui::SetTooltip("%s", line.text.c_str());
    }

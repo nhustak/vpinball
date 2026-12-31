@@ -241,6 +241,9 @@ const char* DetailButtonLabel(DetailButton button, bool favorite, bool listView,
    case DetailButton::CheckNewer: return "Check for Newer Version";
    case DetailButton::Audit: return "Audit Table";
    case DetailButton::IgnoreIssues: return "Ignore Issues";
+   case DetailButton::GetIt: return "Get it";
+   case DetailButton::GetItExtras: return "Get it + extras";
+   case DetailButton::StopTracking: return "Stop tracking";
    case DetailButton::CheckDownloads: return "Check Downloads / Import now";
    case DetailButton::MoveTable: return "Move to Group";
    case DetailButton::ToggleUtility: return utility ? "Unmark as Utility" : "Mark as Utility";
@@ -257,13 +260,20 @@ const char* DetailButtonLabel(DetailButton button, bool favorite, bool listView,
    return "?";
 }
 
-std::vector<DetailButton> DetailButtonsFor(ItemKind kind, bool canCreateGroup)
+std::vector<DetailButton> DetailButtonsFor(ItemKind kind, bool canCreateGroup, GetItButtons getIt)
 {
    std::vector<DetailButton> b;
    switch (kind)
    {
    case ItemKind::Table:
-      b = { DetailButton::Launch, DetailButton::Favorite, DetailButton::TableActions, DetailButton::OpenSource, DetailButton::CheckNewer, DetailButton::Audit, DetailButton::IgnoreIssues, DetailButton::CheckDownloads, DetailButton::MoveTable, DetailButton::ToggleUtility, DetailButton::DeleteTable, DetailButton::OpenFolder };
+      b = { DetailButton::Launch, DetailButton::Favorite, DetailButton::TableActions, DetailButton::OpenSource, DetailButton::CheckNewer, DetailButton::Audit, DetailButton::IgnoreIssues };
+      if (getIt.getIt)
+         b.push_back(DetailButton::GetIt);
+      if (getIt.extras)
+         b.push_back(DetailButton::GetItExtras);
+      if (getIt.stopTracking)
+         b.push_back(DetailButton::StopTracking);
+      b.insert(b.end(), { DetailButton::CheckDownloads, DetailButton::MoveTable, DetailButton::ToggleUtility, DetailButton::DeleteTable, DetailButton::OpenFolder });
       break;
    case ItemKind::Group: b = { DetailButton::OpenGroup, DetailButton::RenameGroup, DetailButton::DeleteGroup, DetailButton::OpenFolder }; break;
    case ItemKind::RootGroup: b = { DetailButton::OpenGroup, DetailButton::OpenFolder }; break;
@@ -429,7 +439,7 @@ std::string Navigator::ContextGroupId() const
    return {};
 }
 
-std::vector<DetailButton> Navigator::Buttons() const { return DetailButtonsFor(FocusedKind(), !ContextGroupId().empty()); }
+std::vector<DetailButton> Navigator::Buttons() const { return DetailButtonsFor(FocusedKind(), !ContextGroupId().empty(), m_getIt); }
 
 DetailButton Navigator::FocusedButton() const
 {
@@ -499,6 +509,9 @@ Result Navigator::RunButton(DetailButton button, uint64_t nowMs)
    case DetailButton::CheckNewer: return table ? Result { Outcome::CheckNewer, *table } : Result {};
    case DetailButton::Audit: return table ? Result { Outcome::Audit, *table } : Result {};
    case DetailButton::IgnoreIssues: return table ? Result { Outcome::IgnoreIssues, *table } : Result {};
+   case DetailButton::GetIt: return table ? Result { Outcome::GetIt, *table } : Result {};
+   case DetailButton::GetItExtras: return table ? Result { Outcome::GetItExtras, *table } : Result {};
+   case DetailButton::StopTracking: return table ? Result { Outcome::StopTracking, *table } : Result {};
    case DetailButton::CheckDownloads: return table ? Result { Outcome::CheckDownloads, *table } : Result {};
    case DetailButton::MoveTable: return table ? Result { Outcome::MoveTable, *table } : Result {};
    case DetailButton::ToggleUtility: return table ? Result { Outcome::ToggleUtility, *table } : Result {};

@@ -794,3 +794,56 @@ TEST_CASE("CollectionsNav: cabinet filter picker")
    CHECK(q.size() == 1);
    CHECK(FilterHintChips().size() == 5);
 }
+
+
+TEST_CASE("CollectionsNav: Get it buttons in the Table Information screen")
+{
+   using namespace VPX::Collections;
+   const std::vector<DetailButton> none = DetailButtonsFor(ItemKind::Table, false);
+   CHECK(std::find(none.begin(), none.end(), DetailButton::GetIt) == none.end());
+   CHECK(std::find(none.begin(), none.end(), DetailButton::StopTracking) == none.end());
+   const std::vector<DetailButton> all = DetailButtonsFor(ItemKind::Table, false, { true, true, true });
+   const auto at = [&](DetailButton b) { return std::find(all.begin(), all.end(), b) - all.begin(); };
+   REQUIRE(at(DetailButton::GetIt) < static_cast<std::ptrdiff_t>(all.size()));
+   CHECK(at(DetailButton::GetIt) + 1 == at(DetailButton::GetItExtras));
+   CHECK(at(DetailButton::GetItExtras) + 1 == at(DetailButton::StopTracking));
+   CHECK(at(DetailButton::StopTracking) + 1 == at(DetailButton::CheckDownloads));
+   CHECK(all.size() == none.size() + 3);
+   const std::vector<DetailButton> getItOnly = DetailButtonsFor(ItemKind::Table, false, { true, false, false });
+   CHECK(getItOnly.size() == none.size() + 1);
+   CHECK(std::find(getItOnly.begin(), getItOnly.end(), DetailButton::GetItExtras) == getItOnly.end());
+   // Groups never show them
+   const std::vector<DetailButton> group = DetailButtonsFor(ItemKind::Group, false, { true, true, true });
+   CHECK(std::find(group.begin(), group.end(), DetailButton::GetIt) == group.end());
+   CHECK(std::string(DetailButtonLabel(DetailButton::GetIt, false, false)) == "Get it");
+   CHECK(std::string(DetailButtonLabel(DetailButton::GetItExtras, false, false)) == "Get it + extras");
+   CHECK(std::string(DetailButtonLabel(DetailButton::StopTracking, false, false)) == "Stop tracking");
+}
+
+
+TEST_CASE("CollectionsNav: Get it, Get it + extras and Stop tracking are pressed with the keyboard / cabinet and the mouse")
+{
+   const Lib lib = MakeLib();
+   Navigator nav = MakeNav(lib);
+   OpenTop(nav, "all");
+   REQUIRE(nav.FocusedTable());
+   const int table = *nav.FocusedTable();
+   nav.SetGetItButtons({ true, true, true });
+   CHECK(nav.GetItButtonsShown() == GetItButtons { true, true, true });
+   const std::vector<DetailButton> b = nav.Buttons();
+   const auto index = [&](DetailButton d) { return static_cast<int>(std::find(b.begin(), b.end(), d) - b.begin()); };
+   // Mouse: a click presses the button
+   CHECK(nav.PressButton(index(DetailButton::GetIt), 1000) == Result { Outcome::GetIt, table });
+   CHECK(nav.PressButton(index(DetailButton::GetItExtras), 1100) == Result { Outcome::GetItExtras, table });
+   CHECK(nav.PressButton(index(DetailButton::StopTracking), 1200) == Result { Outcome::StopTracking, table });
+   // Keyboard / cabinet: focus the button, then Enter / Start
+   nav.FocusButton(index(DetailButton::GetIt));
+   CHECK(nav.FocusedButton() == DetailButton::GetIt);
+   CHECK(nav.Apply(Command::Activate, 1300) == Result { Outcome::GetIt, table });
+   // A table that needs nothing: the buttons go away, the focus stays on a valid button
+   nav.SetGetItButtons({});
+   const std::vector<DetailButton> after = nav.Buttons();
+   CHECK(std::find(after.begin(), after.end(), DetailButton::GetIt) == after.end());
+   CHECK(nav.FocusedButtonIndex() >= 0);
+   CHECK(std::find(after.begin(), after.end(), nav.FocusedButton()) != after.end());
+}

@@ -42,6 +42,7 @@ set(VPX_TEST_SOURCES
    tests/core/test-tablemerge.cpp
    tests/core/test-auditignore.cpp
    tests/core/test-manualimport.cpp
+   tests/core/test-getitfeedback.cpp
    tests/core/test-frontendnotices.cpp
    tests/core/test-exitfeedback.cpp
    tests/core/test-tabletransition.cpp

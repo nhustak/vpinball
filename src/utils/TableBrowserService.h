@@ -21,6 +21,7 @@
 // owns threads, files, HTTP and settings plumbing.
 
 #include "VpsCatalog.h"
+#include "GetItFeedback.h"
 #include "TableProvenance.h"
 #include "DownloadTracking.h"
 #include "DownloadMatch.h"
@@ -142,6 +143,15 @@ public:
       std::vector<size_t> toOpen; // Indices into kit.list.items
    };
    KitStart StartKit(const Vps::Game& game, size_t tableIndex, bool includeOptional);
+   // Get it / Get it + extras (Table Browser and Collections Table Information): starts / refreshes the tracking, opens
+   // the download pages in the web browser and returns the notice that says what happened (GetItFeedback::Execute)
+   GetItFeedback::Message GetIt(const Vps::Game& game, size_t tableIndex, bool includeOptional, bool vpxOnly);
+   // The game of a catalog id (copy), if the catalog is loaded
+   std::optional<Vps::Game> FindGame(const std::string& gameId) const;
+   // The VPS game a table folder belongs to: a tracked table installed there, else a strong match of the folder name
+   std::string GameIdForFolder(const std::string& folder) const;
+   // Opens a link in the web browser (allowed to come to the front over VPX), logs it; false when it failed
+   static bool OpenInBrowser(const std::string& url);
    // Checklist of a table version evaluated against the disk (not tracked; cached for a few seconds)
    TableKit::Checklist PreviewKit(const Vps::Game& game, size_t tableIndex);
    std::optional<Kit> GetKit(const std::string& gameId) const;

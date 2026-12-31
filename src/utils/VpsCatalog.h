@@ -125,8 +125,8 @@ bool ShouldCheckRemote(int64_t nowMs, int64_t lastCheckMs, int64_t intervalMs, b
 // 0 = VPW / VPin Workshop, 1 = Apophis, 2 = Tomate, 3 = anyone else (lowest tier among the authors)
 int BuilderTier(const std::vector<std::string>& authors);
 
-// Indices into game.tableFiles, best first: top builders by tier, then most recently updated,
-// then non MOD entries first, then entries with a working URL first, then by id (stable).
+// Indices into game.tableFiles, best first: entries with a working download link first (Get it can't open the
+// others), then top builders by tier, then non MOD entries first, then most recently updated, then by id (stable).
 std::vector<size_t> RankTableFiles(const Game& game, bool vpxOnly);
 
 // Indices into a file list (B2S / ROM), most recently updated first
