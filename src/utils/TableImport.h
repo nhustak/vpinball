@@ -90,6 +90,8 @@ struct Pick
    std::vector<std::string> romNames; // ROM set names from the catalog ("mm_109c"), the table's ROM first
    std::string installedTableFolder;  // UTF-8 folder of the table when already installed (packs / backglass go next to it)
    int64_t pickedAtMs = 0;
+   std::vector<std::string> hints; // Words of the picked VPS table entry (DownloadMatch::TableFileHints): title start tie breaks
+   std::string version;            // Version of the picked VPS table entry
 };
 
 // Finds the pick a downloaded file belongs to: the normalized file name must contain the normalized

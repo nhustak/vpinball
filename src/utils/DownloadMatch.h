@@ -15,14 +15,23 @@
 //  - abbreviation built from the initials and the numbers: "BK2K", "bk2k-rom", "BK2000"
 //  - aliases: VPS table / backglass file names, the installed table's file name
 //  - archive contents: names of the .vpx / .directb2s / ROM files inside, when the archive name says nothing
+//  - tracked tables only, when nothing above matches: the first words of the title ("Big Trouble 1.7-DOF.vpx" for
+//    "Big Trouble in Little China", "BigTrouble-PupV1.06.zip") or its initials ("BTILC_2026_Original"), with
+//    the year and the tracked VPS table entry (features, authors, version) telling releases of a title apart
 //
 // Nothing in here touches ImGui, SDL or Win32 so it is unit tested directly.
 
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
+
+namespace VPX::Vps
+{
+struct FileEntry;
+}
 
 namespace VPX::DownloadMatch
 {
@@ -37,6 +46,11 @@ struct Target
    std::vector<std::string> aliases;  // Other names: VPS file names, installed table file stem, ...
    std::string installedTableFolder;  // UTF-8 folder of the installed table (empty when unknown)
    int64_t pickedAtMs = 0;
+   // Tracked tables (browser picks, tracked downloads, incomplete folders): when no name matches strongly, a name
+   // starting with the first words of the title or made of its initials matches too (ScoreTitlePrefix)
+   bool allowTitlePrefix = false;
+   std::vector<std::string> hints; // Words of the tracked VPS table entry (features, authors, comment, page names): tie breaks
+   std::string version;            // Version of the tracked VPS table entry: tie break
 };
 
 enum class Strength : uint8_t
@@ -84,8 +98,36 @@ std::vector<std::string> Abbreviations(std::string_view gameName);
 // Scores one name (file stem or archive entry) against one target
 Candidate ScoreName(std::string_view name, const Target& target, bool loose);
 
+// "BigTrouble-PupV1.06" -> "Big Trouble-Pup V1.06", "nFozzy" -> "n Fozzy", "DOFTable" -> "DOF Table"
+std::string SplitCamelCase(std::string_view text);
+// Comparable version: digits of the first version number, zero parts after the first dropped
+// ("1.0.7" -> "1.7", "v1.06" -> "1.6", "2" -> "2"); empty when there is no number
+std::string VersionKey(std::string_view version);
+// Version keys of the dotted numbers in a name ("Big Trouble 1.7-DOF" -> { "1.7" }); plain numbers are not versions
+std::vector<std::string> VersionsIn(std::string_view name);
+// Year of a "Title (Manufacturer 1997)" folder / display name, 0 when none
+int YearOfDisplayName(std::string_view displayName);
+
+// Title start / initials match of a tracked table (Target::allowTitlePrefix), nullopt when it does not apply:
+// - the name starts with at least the first two words (8+ letters) of the title, or its first word is the initials
+//   of the title (4+ letters, "BTILC" for "Big Trouble in Little China")
+// - a year in the name (other than the title's own numbers) must be the target's year (YearOfDisplayName of folderName)
+// - score: 10 per title word (initials count as 2), +3 per other word of the name found in the hints, +5 when a
+//   version in the name is the target's version
+struct PrefixScore
+{
+   int score = 0;
+   std::string reason;
+};
+std::optional<PrefixScore> ScoreTitlePrefix(std::string_view name, const Target& target);
+
+// Hints of a VPS table entry for Target::hints: features, authors, comment, known file name, page names
+std::vector<std::string> TableFileHints(const Vps::FileEntry& file);
+
 // Matches a download by its file name and, when given, the entry names inside the archive.
 // loose: also report weak matches (manual check).
+// When no target matches strongly, the tracked targets (allowTitlePrefix) are tried with ScoreTitlePrefix: the
+// best score wins (a strong match); different games with the same best score are ambiguous.
 Result Match(std::string_view fileName, const std::vector<std::string>& archiveEntries, const std::vector<Target>& targets, bool loose);
 
 // Lists the entries of a .zip / .7z / .rar (empty for other files or unreadable archives)

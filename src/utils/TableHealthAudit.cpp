@@ -1516,24 +1516,51 @@ void AuditCache::Recheck(const fs::path& table)
    m_cv.notify_one();
 }
 
+void AuditCache::SetFilter(std::function<Report(Report)> filter)
+{
+   {
+      std::lock_guard lock(m_mutex);
+      m_filter = std::move(filter);
+   }
+   NotifyFilterChanged();
+}
+
 std::optional<Report> AuditCache::Get(const fs::path& table) const
 {
-   std::lock_guard lock(m_mutex);
-   const auto it = m_entries.find(table);
-   if (it == m_entries.end() || !Fresh(table, it->second))
-      return std::nullopt;
-   return it->second.report;
+   Report report;
+   std::function<Report(Report)> filter;
+   {
+      std::lock_guard lock(m_mutex);
+      const auto it = m_entries.find(table);
+      if (it == m_entries.end() || !Fresh(table, it->second))
+         return std::nullopt;
+      report = it->second.report;
+      filter = m_filter;
+   }
+   if (filter)
+      report = filter(std::move(report)); // Outside the lock: the filter may take its own
+   return report;
 }
 
 Status AuditCache::StatusOf(const fs::path& table) const
 {
-   std::lock_guard lock(m_mutex);
-   const auto it = m_entries.find(table);
-   if (it != m_entries.end() && Fresh(table, it->second))
-      return it->second.report.status;
-   if (m_queued.contains(table) || m_running == table)
-      return Status::Checking;
-   return Status::Unknown;
+   Report report;
+   std::function<Report(Report)> filter;
+   {
+      std::lock_guard lock(m_mutex);
+      const auto it = m_entries.find(table);
+      if (it == m_entries.end() || !Fresh(table, it->second))
+      {
+         if (m_queued.contains(table) || m_running == table)
+            return Status::Checking;
+         return Status::Unknown;
+      }
+      if (!m_filter || it->second.report.findings.empty())
+         return it->second.report.status;
+      report = it->second.report;
+      filter = m_filter;
+   }
+   return filter(std::move(report)).status;
 }
 
 size_t AuditCache::Pending() const

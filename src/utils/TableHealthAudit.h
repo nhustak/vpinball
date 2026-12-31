@@ -72,6 +72,12 @@ enum class Action : uint8_t
    OpenRomsFolder, // Open the ROMs folder (ROM not hosted anywhere)
    Recheck,
    GetTableFile,  // The table file (.vpx) is missing: open the VPS entry's table downloads in the Table Browser (browserQuery)
+   // Ignored issues (AuditIgnore.h): audit dialog / page rows
+   Ignore,            // Ignore this finding of the table
+   IgnoreAll,         // Ignore every issue of the table
+   Unignore,          // Show this ignored finding again
+   UnignoreAll,       // Show every ignored issue of the table again
+   ToggleShowIgnored, // Show / hide the ignored issues (Frontend/AuditShowIgnored)
 };
 
 struct Finding
@@ -95,6 +101,7 @@ struct Report
    std::string romFoundIn;   // Folder holding the ROM, empty when missing / not needed
    bool usesB2S = false;
    std::vector<Finding> findings;
+   std::vector<Finding> ignored;   // Findings the user chose to ignore (ApplyIgnores): counted nowhere
    std::vector<std::string> notes; // What was checked, for the detail section ("ROM genie found in ...")
 
    int Count(Severity severity) const;
@@ -279,8 +286,12 @@ public:
    // Cached report when fresh, else nullopt
    std::optional<Report> Get(const std::filesystem::path& table) const;
    Status StatusOf(const std::filesystem::path& table) const;
-   // Number of finished audits (tests / change detection)
+   // Number of finished audits (tests / change detection); also bumped by NotifyFilterChanged
    uint64_t Completed() const { return m_completed.load(); }
+   // Applied to every report handed out by Get / StatusOf (the ignored issues), never to the cached one
+   void SetFilter(std::function<Report(Report)> filter);
+   // The filter's input changed (an issue was ignored): views rebuild as when an audit finished
+   void NotifyFilterChanged() { m_completed.fetch_add(1); }
    size_t Pending() const;
    // Drops every cached result (e.g. after a ROM folder setting changed)
    void Clear();
@@ -299,6 +310,7 @@ private:
    bool Fresh(const std::filesystem::path& table, const Entry& e) const;
 
    Job m_job;
+   std::function<Report(Report)> m_filter; // Set once at startup, before the views ask (guarded by m_mutex)
    mutable std::mutex m_mutex;
    std::condition_variable m_cv;
    std::condition_variable m_idleCv;

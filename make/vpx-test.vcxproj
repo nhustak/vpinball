@@ -108,6 +108,15 @@
     <ClCompile Include="../../tests/core/test-collectionsmouse.cpp">
         <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="../../tests/core/test-titlematch.cpp">
+        <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="../../tests/core/test-tablemerge.cpp">
+        <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="../../tests/core/test-auditignore.cpp">
+        <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="../../tests/core/test-exitfeedback.cpp">
         <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>

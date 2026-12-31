@@ -113,6 +113,15 @@
     <ClCompile Include="../../tests/core/test-collectionsmouse.cpp">
       <Filter>core</Filter>
     </ClCompile>
+    <ClCompile Include="../../tests/core/test-titlematch.cpp">
+      <Filter>core</Filter>
+    </ClCompile>
+    <ClCompile Include="../../tests/core/test-tablemerge.cpp">
+      <Filter>core</Filter>
+    </ClCompile>
+    <ClCompile Include="../../tests/core/test-auditignore.cpp">
+      <Filter>core</Filter>
+    </ClCompile>
     <ClCompile Include="../../tests/core/test-exitfeedback.cpp">
       <Filter>core</Filter>
     </ClCompile>
