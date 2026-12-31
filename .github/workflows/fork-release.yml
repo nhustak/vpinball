@@ -141,19 +141,36 @@ jobs:
         if: env.PREBUILT_RUN == ''
         shell: bash
         run: |
-          # --needed: no-op on the self-hosted runner where the packages are already installed
-          /c/msys64/usr/bin/bash.exe -l -c "pacman -S --needed --noconfirm make diffutils nasm bison git autoconf automake libtool"
-          /c/msys64/usr/bin/bash.exe -l -c "pacman -S --needed --noconfirm mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-zlib mingw-w64-ucrt-x86_64-libwinpthread mingw-w64-ucrt-x86_64-libiconv mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-tools"
+          PKGS1="make diffutils nasm bison git autoconf automake libtool"
+          PKGS2="mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-zlib mingw-w64-ucrt-x86_64-libwinpthread mingw-w64-ucrt-x86_64-libiconv mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-tools"
+          if [ "${{ runner.environment }}" = "self-hosted" ]; then
+            # The self-hosted runner keeps its MSYS2 install; never let pacman prompt or hang a release.
+            if [ -x /c/msys64/usr/bin/bash.exe ] && /c/msys64/usr/bin/bash.exe -l -c "pacman -Q $PKGS1 $PKGS2" >/dev/null 2>&1; then
+              echo "MSYS2 build tools already installed"
+            else
+              echo "::warning::MSYS2 build tools are not installed on this runner. Cached third-party libraries still work, but if any must be rebuilt, re-run with runner=hosted."
+            fi
+            exit 0
+          fi
+          /c/msys64/usr/bin/bash.exe -l -c "pacman -S --needed --noconfirm $PKGS1"
+          /c/msys64/usr/bin/bash.exe -l -c "pacman -S --needed --noconfirm $PKGS2"
 
       - name: Calculate external cache hash
         if: env.PREBUILT_RUN == ''
         shell: bash
         run: |
-          echo "EXT_HASH=$(cat platforms/config.sh platforms/windows-x64/external.sh | sha256sum | cut -c1-12)" >> "$GITHUB_ENV"
+          EXT_HASH=$(cat platforms/config.sh platforms/windows-x64/external.sh | sha256sum | cut -c1-12)
+          echo "EXT_HASH=$EXT_HASH" >> "$GITHUB_ENV"
+          # Self-hosted: external/ is kept between runs, so only pull the GitHub cache when it is missing or stale
+          if [ -f external/.ext-hash ] && [ "$(cat external/.ext-hash)" = "$EXT_HASH" ]; then
+            echo "EXT_LOCAL=true" >> "$GITHUB_ENV"
+          else
+            echo "EXT_LOCAL=false" >> "$GITHUB_ENV"
+          fi
 
       - name: Restore external third-party cache
-        # Self-hosted keeps external/ between runs; external.sh rebuilds only libraries whose SHA changed
-        if: env.PREBUILT_RUN == '' && runner.environment == 'github-hosted'
+        # Self-hosted keeps external/ between runs and only restores when it is missing or stale
+        if: env.PREBUILT_RUN == '' && env.EXT_LOCAL != 'true'
         id: cache
         uses: actions/cache/restore@v5
         with:
@@ -169,6 +186,7 @@ jobs:
           # The guard retries and checks the downloads, including those of the dependencies' own build scripts
           ./platforms/download-guard/test.sh
           PATH="$PWD/platforms/download-guard:$PATH" BUILD_TYPE=Release ./platforms/windows-x64/external.sh
+          echo "$EXT_HASH" > external/.ext-hash
 
       - name: Clean external cache
         if: env.PREBUILT_RUN == '' && runner.environment == 'github-hosted' && steps.cache.outputs.cache-hit != 'true'
