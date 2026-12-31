@@ -240,6 +240,7 @@ const char* DetailButtonLabel(DetailButton button, bool favorite, bool listView)
    case DetailButton::OpenSource: return "Open Source Page";
    case DetailButton::CheckNewer: return "Check for Newer Version";
    case DetailButton::Audit: return "Audit Table";
+   case DetailButton::CheckDownloads: return "Check Downloads / Import now";
    case DetailButton::MoveTable: return "Move to Group";
    case DetailButton::DeleteTable: return "Delete Table";
    case DetailButton::OpenGroup: return "Open";
@@ -261,6 +262,7 @@ std::vector<DetailButton> DetailButtonsFor(ItemKind kind, bool canCreateGroup)
    {
    case ItemKind::Table:
       b = { DetailButton::Launch, DetailButton::Favorite, DetailButton::TableActions, DetailButton::OpenSource, DetailButton::CheckNewer, DetailButton::Audit, DetailButton::MoveTable, DetailButton::DeleteTable, DetailButton::OpenFolder };
+      b = { DetailButton::Launch, DetailButton::Favorite, DetailButton::TableActions, DetailButton::OpenSource, DetailButton::CheckNewer, DetailButton::CheckDownloads, DetailButton::MoveTable, DetailButton::DeleteTable, DetailButton::OpenFolder };
       break;
    case ItemKind::Group: b = { DetailButton::OpenGroup, DetailButton::RenameGroup, DetailButton::DeleteGroup, DetailButton::OpenFolder }; break;
    case ItemKind::RootGroup: b = { DetailButton::OpenGroup, DetailButton::OpenFolder }; break;
@@ -495,6 +497,7 @@ Result Navigator::RunButton(DetailButton button, uint64_t nowMs)
    case DetailButton::OpenSource: return table ? Result { Outcome::OpenSource, *table } : Result {};
    case DetailButton::CheckNewer: return table ? Result { Outcome::CheckNewer, *table } : Result {};
    case DetailButton::Audit: return table ? Result { Outcome::Audit, *table } : Result {};
+   case DetailButton::CheckDownloads: return table ? Result { Outcome::CheckDownloads, *table } : Result {};
    case DetailButton::MoveTable: return table ? Result { Outcome::MoveTable, *table } : Result {};
    case DetailButton::DeleteTable: return table ? Result { Outcome::DeleteTable, *table } : Result {};
    case DetailButton::OpenGroup:

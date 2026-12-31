@@ -4,6 +4,23 @@ Changes made in this fork (Visual Pinball X, Windows x64 BGFX builds). Upstream 
 
 The release workflow (`.github/workflows/fork-release.yml`) uses the section of the version being released as its release notes, so add a section here before cutting a release.
 
+## [v10.9.0-nh.30] - 2026-12-30
+
+### Fixed
+- **Download detection**: downloads that belong to a table are recognized more reliably.
+  - A browser duplicate suffix is ignored: `bk2k_l4 (1).zip` is recognized as the ROM `bk2k_l4` and stored as `bk2k_l4.zip`, so PinMAME finds it.
+  - ROM set names, abbreviations built from the initials and the numbers (`BK2K`, `BK2000` for Black Knight 2000), names without separators (`BlackKnight2000`), underscores and punctuation, and VPS file names all count.
+  - When the archive name says nothing, the names inside the archive (.vpx, .directb2s, ROM sets) are checked.
+  - When a shorter game name is part of a longer one (`Black Knight` vs `Black Knight 2000`), the more specific game wins. When several different games match equally well, nothing is imported automatically and the download is listed under Unrecognized downloads so it can be assigned.
+  - At startup, older files in the Downloads folder (downloaded before tracking started) that clearly belong to a tracked table, such as its ROM, are imported too.
+
+### Added
+- **Check Downloads / Import now** on a table in the Table Browser (details pane) and on an installed table in the Collections home (detail panel). It lists the files in the Downloads folder that belong to that table, including loose matches and files already imported (not pre-ticked), with checkboxes. Import selected imports the ticked files into that table's folder. Works for tables that were never tracked.
+- **Unrecognized downloads** in the Table Browser's Downloads list: recent .vpx, .zip, .7z, .rar and .directb2s files that were not matched to a tracked table, or that match several tables. **Assign to table...** searches VPS (type the name, or use the letter picker on a cabinet) and imports the file for the chosen table.
+- **Rescan Downloads now** in the Table Browser top bar: re-checks every file in the Downloads folder, including older ones.
+- All of these work with the keyboard and with the cabinet controls (flippers move, Start / Launch Ball tick or choose, Exit / Esc cancels).
+- Unit tests: the Black Knight 2000 files (`bk2k_l4 (1).zip`, `bk2k_l4.zip`, `Black Knight 2000 FullDMD.zip`), aliases, ROM names, abbreviations, punctuation and numbers, archive peeking, ambiguous matches, the manual check list, unrecognized downloads, assign to table and manual ROM import.
+
 ## [v10.9.0-nh.29] - 2026-12-30
 
 ### Added

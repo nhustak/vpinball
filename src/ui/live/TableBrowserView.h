@@ -5,6 +5,7 @@
 #include "utils/TableBrowserLayout.h"
 #include "utils/TableBrowserNav.h"
 #include "utils/VpsCatalog.h"
+#include "utils/DownloadMatch.h"
 
 #include <array>
 #include <memory>
@@ -76,6 +77,13 @@ private:
    void RenderLetterPicker(float dpi);
    void RenderPreview(float dpi);
    void RenderConfirm(float dpi);
+   void RenderDownloadsDialog(float dpi);
+   void RenderUnrecognized(float dpi);
+   void OpenCheckDownloads(const Vps::Game& game);
+   void OpenAssignDownload(const std::string& file);
+   void ApplyDownloadsDialog(TableBrowserNav::Command cmd, bool fromCabinet);
+   bool DownloadsDialogChar(char c);
+   void RefreshUnrecognized();
    void RenderHints(float dpi);
    struct StatusLine
    {
@@ -135,6 +143,23 @@ private:
    bool m_previewOpen = false;
    bool m_confirmOpen = false;
    bool m_confirmYes = false;
+
+   // Downloads dialog: Check Downloads / Import now, Unrecognized downloads -> Assign to table
+   enum class DlDialog : uint8_t { None, Check, Assign };
+   DlDialog m_dlDialog = DlDialog::None;
+   VPX::DownloadMatch::Target m_dlTarget;
+   std::string m_dlFile;                                     // Assign: the download being assigned
+   std::vector<VPX::DownloadMatch::TableHit> m_dlHits;       // Check: files found for the table
+   std::vector<char> m_dlChecked;
+   int m_dlCursor = 0;                                       // Row: files, then the action buttons
+   std::string m_dlQuery;                                    // Assign: search text
+   std::vector<size_t> m_dlResults;                          // Assign: catalog indexes
+   std::vector<VPX::DownloadMatch::Target> m_dlCatalog;
+   bool m_dlPicker = false;                                  // Assign: on-screen letter picker (cabinet)
+   VPX::TableBrowserNav::LetterPicker m_dlLetterPicker;
+   std::vector<VPX::DownloadMatch::Unrecognized> m_unrecognized;
+   uint64_t m_unrecognizedAtMs = 0;
+   bool m_unrecognizedDirty = true;
    TableBrowserNav::HoldTracker m_startHold, m_launchHold;
    std::array<bool, 512> m_keySuppressed {}; // Keys held when the browser opened: ignored until released
    std::vector<std::string> m_visibleNames;  // Display names of the filtered rows (jump by letter)

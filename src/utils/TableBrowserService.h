@@ -23,6 +23,7 @@
 #include "VpsCatalog.h"
 #include "TableProvenance.h"
 #include "DownloadTracking.h"
+#include "DownloadMatch.h"
 #include "TableImport.h"
 #include "TableImporter.h"
 #include "TableKit.h"
@@ -169,6 +170,22 @@ public:
    // Tracked tables still waiting for downloads (the "Downloads (n)" status / menu entry)
    size_t GetTrackedDownloadsCount() const;
    std::string GetDownloadsLabel() const;
+
+   // Manual download check / import (keyboard and cabinet friendly UI actions) ------------------------------
+   // The table-like files of the Downloads folder, with the names inside archives (for peeking)
+   std::vector<DownloadMatch::DownloadFile> ListDownloadFiles() const;
+   // Picks, tracked downloads and catalog games as match targets
+   std::vector<DownloadMatch::Target> KnownTargets() const;
+   std::vector<DownloadMatch::Target> CatalogTargets() const;
+   // "Check Downloads / Import now" for one table
+   std::vector<DownloadMatch::TableHit> CheckDownloadsFor(const DownloadMatch::Target& table) const;
+   // "Unrecognized downloads": recent files not matched to a tracked table
+   std::vector<DownloadMatch::Unrecognized> UnrecognizedDownloads() const;
+   // Imports the given Downloads files for a table (assigned by hand), on the import thread. Returns false when busy.
+   bool ImportAssigned(const std::vector<std::string>& files, const DownloadMatch::Target& table);
+   // "Rescan Downloads now": re-checks every file of the Downloads folder, including older ones
+   void RescanDownloads();
+   std::filesystem::path DownloadsFolder() const;
    // The tracking toast of a kit is shown for a short while after its start / progress only
    bool ShowKitToast(const std::string& gameId) const;
    // Folder of the import journals (crash / quit recovery)
@@ -222,7 +239,7 @@ private:
    void PushEvent(Event e);
    // Writes where the imported table / companion files came from into the table's provenance sidecar (watcher thread)
    void RecordProvenance(const TableImport::ImportResult& result, const std::string& downloadName);
-   void HandleDownload(const std::filesystem::path& folder, const std::string& name, const WatchConfig& config);
+   void HandleDownload(const std::filesystem::path& folder, const std::string& name, const WatchConfig& config, const DownloadMatch::Target* assigned = nullptr);
    void LoadTrackingAndResume(const WatchConfig& config);
    void SaveTracking();
    void RestoreKits(); // Main thread: rebuilds the kits of the tracking restored at startup once the catalog is loaded
@@ -260,7 +277,14 @@ private:
    DownloadTracking::State m_tracking;                   // Persisted (downloads.json)
    std::vector<DownloadTracking::Entry> m_restoreEntries; // Loaded at startup, kits rebuilt once the catalog is ready
    bool m_trackingLoaded = false;
-   std::deque<std::string> m_resumeQueue; // Downloads to import first (finished while closed / interrupted)
+   std::deque<std::string> m_resumeQueue;
+   struct ManualImport
+   {
+      std::string file;
+      DownloadMatch::Target table;
+   };
+   std::deque<ManualImport> m_manualQueue; // Assigned imports (manual check / assign to table)
+   bool m_rescanRequested = false; // Downloads to import first (finished while closed / interrupted)
    TableImport::ImportControl m_importControl;
    std::atomic<bool> m_importActive { false };
    std::atomic<bool> m_quitRequested { false };
