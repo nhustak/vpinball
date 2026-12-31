@@ -633,6 +633,93 @@ namespace
    }
 }
 
+namespace
+{
+   // Standalone years (1930..2039) in a name once the game name's own words are taken out, so the 2000 of
+   // "Black Knight 2000" is not a year: "Big Trouble in Little China (Original 2026)" -> 2026
+   std::vector<int> YearsOutsideGameName(std::string_view name, std::string_view gameName)
+   {
+      const auto words = [](std::string_view s)
+      {
+         std::vector<std::string> out;
+         std::string cur;
+         for (const char ch : s)
+         {
+            const unsigned char c = static_cast<unsigned char>(ch);
+            if (std::isalnum(c))
+               cur.push_back(static_cast<char>(std::tolower(c)));
+            else if (!cur.empty())
+            {
+               out.push_back(cur);
+               cur.clear();
+            }
+         }
+         if (!cur.empty())
+            out.push_back(cur);
+         return out;
+      };
+      std::vector<std::string> nameWords = words(name);
+      const std::vector<std::string> gameWords = words(gameName);
+      if (!gameWords.empty())
+         for (size_t i = 0; i + gameWords.size() <= nameWords.size(); i++)
+            if (std::equal(gameWords.begin(), gameWords.end(), nameWords.begin() + static_cast<std::ptrdiff_t>(i)))
+            {
+               nameWords.erase(nameWords.begin() + static_cast<std::ptrdiff_t>(i), nameWords.begin() + static_cast<std::ptrdiff_t>(i + gameWords.size()));
+               break;
+            }
+      std::vector<int> years;
+      for (const std::string& w : nameWords)
+         if (w.size() == 4 && std::all_of(w.begin(), w.end(), [](char c) { return c >= '0' && c <= '9'; }))
+            if (const int y = std::stoi(w); y >= 1930 && y <= 2039)
+               years.push_back(y);
+      return years;
+   }
+}
+
+std::optional<fs::path> MatchIncompleteFolder(std::string_view downloadFileName, const std::vector<std::string>& archiveEntries, const fs::path& tableRoot)
+{
+   if (tableRoot.empty())
+      return std::nullopt;
+   const std::vector<VPX::TableHealth::IncompleteFolder> folders = VPX::TableHealth::FindIncompleteTableFolders({ tableRoot }, 1);
+   if (folders.empty())
+      return std::nullopt;
+   std::vector<Pick> candidates;
+   std::vector<fs::path> candidateFolders;
+   for (const VPX::TableHealth::IncompleteFolder& f : folders)
+   {
+      Pick p;
+      p.folderName = PathToUtf8(f.folder.filename());
+      p.gameName = p.folderName.substr(0, p.folderName.find(" ("));
+      while (!p.gameName.empty() && p.gameName.back() == ' ')
+         p.gameName.pop_back();
+      p.gameId = p.folderName;
+      p.installedTableFolder = PathToUtf8(f.folder);
+      for (const fs::path& romDir : { f.folder / "pinmame" / "roms", f.folder / "roms" })
+      {
+         std::error_code ec;
+         for (fs::directory_iterator it(romDir, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec))
+         {
+            std::error_code fec;
+            if (it->is_regular_file(fec) && LowerExtension(PathToUtf8(it->path().filename())) == ".zip")
+               p.romNames.push_back(PathToUtf8(it->path().stem()));
+         }
+      }
+      // A year in the download that differs from the folder's: another release of the same title
+      // ("Big Trouble in Little China (Original 2026)" is not the 2022 folder)
+      const std::vector<int> folderYears = YearsOutsideGameName(p.folderName, p.gameName);
+      const std::vector<int> downloadYears = YearsOutsideGameName(downloadFileName, p.gameName);
+      if (!folderYears.empty() && !downloadYears.empty()
+         && std::none_of(downloadYears.begin(), downloadYears.end(), [&](int y) { return std::find(folderYears.begin(), folderYears.end(), y) != folderYears.end(); }))
+         continue;
+      candidates.push_back(std::move(p));
+      candidateFolders.push_back(f.folder);
+   }
+   const PickMatch m = MatchPickDetailed(downloadFileName, archiveEntries, candidates);
+   if (!m.pick.has_value())
+      return std::nullopt;
+   return candidateFolders[*m.pick];
+}
+
 ImportResult ImportDownload(const fs::path& downloadPath, const ImportSettings& settings, const std::vector<Pick>& picks, int64_t nowMs)
 {
    ImportResult r;
@@ -716,7 +803,9 @@ ImportResult ImportDownload(const fs::path& downloadPath, const ImportSettings& 
       return false;
    };
 
-   auto setTableFolder = [&](const std::string& fallbackTitle)
+   // adoptEntries (table files only): when the download has no folder of its own yet, an incomplete folder of the
+   // same table (backglass / ROM imported earlier, no table file) receives it instead of a new folder
+   auto setTableFolder = [&](const std::string& fallbackTitle, const std::vector<std::string>* adoptEntries = nullptr)
    {
       r.gameId = pick.has_value() ? allPicks[*pick].gameId : std::string();
       if (pick.has_value() && !allPicks[*pick].installedTableFolder.empty())
@@ -728,6 +817,13 @@ ImportResult ImportDownload(const fs::path& downloadPath, const ImportSettings& 
       {
          r.tableName = MakeSafeFolderName(pick.has_value() && !allPicks[*pick].folderName.empty() ? allPicks[*pick].folderName : fallbackTitle);
          r.tableFolder = settings.tableRoot / PathFromUtf8(r.tableName);
+         std::error_code existsEc;
+         if (adoptEntries != nullptr && !fs::exists(r.tableFolder, existsEc))
+            if (const std::optional<fs::path> incomplete = MatchIncompleteFolder(fileName, *adoptEntries, settings.tableRoot))
+            {
+               r.tableFolder = *incomplete;
+               r.tableName = PathToUtf8(r.tableFolder.filename());
+            }
       }
       r.romsFolder = ResolveRomsFolder(settings, r.tableFolder);
    };
@@ -760,7 +856,8 @@ ImportResult ImportDownload(const fs::path& downloadPath, const ImportSettings& 
 
    if (kind == DownloadKind::Table || kind == DownloadKind::Backglass)
    {
-      setTableFolder(StemOf(fileName));
+      static const std::vector<std::string> kNoEntries;
+      setTableFolder(StemOf(fileName), kind == DownloadKind::Table ? &kNoEntries : nullptr);
       // A backglass is named after the table next to it so B2S picks it up
       const std::string name = kind == DownloadKind::Backglass ? TableKit::BackglassFileName(ListFolderFiles(r.tableFolder), fileName) : fileName;
       const bool ok = place(r.tableFolder, name, downloadSize, Destination::TableFolder,
@@ -939,7 +1036,7 @@ ImportResult ImportDownload(const fs::path& downloadPath, const ImportSettings& 
          firstTable = PathToUtf8(PathFromUtf8(e).stem());
          break;
       }
-   setTableFolder(firstTable.empty() ? StemOf(fileName) : firstTable);
+   setTableFolder(firstTable.empty() ? StemOf(fileName) : firstTable, firstTable.empty() ? nullptr : &rawNames);
    std::vector<std::string> archiveTables; // Table files of the archive (flattened names)
    for (const auto& e : safeNames)
       if (LowerExtension(e) == ".vpx")

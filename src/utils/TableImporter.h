@@ -15,6 +15,7 @@
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
+#include <string_view>
 #include <optional>
 #include <string>
 #include <vector>
@@ -98,6 +99,13 @@ bool ListArchiveEntries(const std::filesystem::path& archivePath, std::vector<st
 // Imports one finished download. picks are the tables chosen in the browser (may be empty).
 // nowMs (when not 0) lets pack archives whose name matches no pick go to the most recent pick (2 hours).
 ImportResult ImportDownload(const std::filesystem::path& downloadPath, const ImportSettings& settings, const std::vector<Pick>& picks, int64_t nowMs = 0);
+
+// The incomplete table folder directly under tableRoot (a backglass and / or ROM but no table file yet, e.g. only
+// those were downloaded so far) that a table download belongs to, matched by name like a browser pick: the folder
+// name without its "(Manufacturer Year)" part is the game name and its ROM sets are its ROM names, so the year
+// and word rules of the pick matching apply ("Black Knight" and "Black Knight 2000" stay apart).
+// archiveEntries: the entry names of an archive download (empty for a single file). nullopt when none matches.
+std::optional<std::filesystem::path> MatchIncompleteFolder(std::string_view downloadFileName, const std::vector<std::string>& archiveEntries, const std::filesystem::path& tableRoot);
 
 // Resolves the roms folder for a table folder
 std::filesystem::path ResolveRomsFolder(const ImportSettings& settings, const std::filesystem::path& tableFolder);

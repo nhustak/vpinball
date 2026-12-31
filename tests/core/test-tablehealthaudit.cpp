@@ -3,7 +3,8 @@
 // Table health audit: ROM name extraction from real script snippets (Babylon 5 / Genie style), ROM path
 // resolution across the folders PinMAME looks in, script dependency detection, the B2S backglass check,
 // table file sanity, caching and invalidation, badge state, the not-hosted ROM message and the launch
-// warning.
+// warning. EM / original tables (B2S controller, unused embedded LoadVPM) need no ROM, UNC table paths, complete
+// and incomplete folders, and the reasons shown at the top of the detail panel.
 
 #include "utils/TableHealthAudit.h"
 
@@ -84,30 +85,30 @@ void MakeScripts(const fs::path& app)
 TEST_CASE("TableHealth: ROM name extraction from script snippets")
 {
    CHECK(ExtractRomName(kBabylon) == "genie");
-   CHECK(ExtractRomName("Const cGameName = \"mm_109c\"\nController.Run") == "mm_109c");
+   CHECK(ExtractRomName("Const cGameName = \"mm_109c\"\nvpmInit Me") == "mm_109c");
    CHECK(ExtractRomName("Const GameName = \"afm_113b\"\nLoadVPM 1, 2, 3") == "afm_113b");
    CHECK(ExtractRomName("Dim cGameName\ncGameName = \"tz_92\"\nSet Controller = CreateObject(\"VPinMAME.Controller\")") == "tz_92");
-   CHECK(ExtractRomName("Controller.GameName = \"bk2k_l4\"") == "bk2k_l4");
-   CHECK(ExtractRomName(".GameName = \"GENIE\"\nController.Run") == "genie");
+   CHECK(ExtractRomName("Controller.GameName = \"bk2k_l4\"\nLoadVPM 1, 2, 3") == "bk2k_l4");
+   CHECK(ExtractRomName(".GameName = \"GENIE\"\nvpmInit Me") == "genie");
    // Constants and concatenation
-   CHECK(ExtractRomName("Const Base = \"mm_\"\nConst cGameName = Base & \"109c\"\nController.Run") == "mm_109c");
-   CHECK(ExtractRomName("Const a = \"bk\"\nConst b = \"2k\"\ncGameName = a & b & \"_l4\"\nController.Run") == "bk2k_l4");
-   CHECK(ExtractRomName("Const cGameName = (\"wd\" & \"131b\")\nController.Run") == "wd131b");
+   CHECK(ExtractRomName("Const Base = \"mm_\"\nConst cGameName = Base & \"109c\"\nvpmInit Me") == "mm_109c");
+   CHECK(ExtractRomName("Const a = \"bk\"\nConst b = \"2k\"\ncGameName = a & b & \"_l4\"\nvpmInit Me") == "bk2k_l4");
+   CHECK(ExtractRomName("Const cGameName = (\"wd\" & \"131b\")\nvpmInit Me") == "wd131b");
    // The assigned GameName wins over cGameName (DOF name vs ROM)
-   CHECK(ExtractRomName("Const cGameName = \"dofname\"\nController.GameName = \"realrom\"\nController.Run") == "realrom");
+   CHECK(ExtractRomName("Const cGameName = \"dofname\"\nController.GameName = \"realrom\"\nvpmInit Me") == "realrom");
    // Commented out: not used
-   CHECK(ExtractRomName("'Const cGameName = \"genie\"\nRem Const cGameName = \"x\"\nController.Run") == "");
-   CHECK(ExtractRomName("x = 1 ' cGameName = \"genie\"\nController.Run") == "");
+   CHECK(ExtractRomName("'Const cGameName = \"genie\"\nRem Const cGameName = \"x\"\nvpmInit Me") == "");
+   CHECK(ExtractRomName("x = 1 ' cGameName = \"genie\"\nvpmInit Me") == "");
    // Original table: cGameName only for DOF, no PinMAME
    CHECK(ExtractRomName("Const cGameName = \"myoriginal\"\nPlaySound \"x\"") == "");
    // Empty
-   CHECK(ExtractRomName("Const cGameName = \"\"\nController.Run") == "");
+   CHECK(ExtractRomName("Const cGameName = \"\"\nvpmInit Me") == "");
    // Colon separated statements
    CHECK(ExtractRomName("Const cGameName = \"genie\" : LoadVPM \"1\", \"gts1.vbs\", 3") == "genie");
    // ROM written with extension
-   CHECK(ExtractRomName("cGameName = \"genie.zip\"\nController.Run") == "genie");
+   CHECK(ExtractRomName("cGameName = \"genie.zip\"\nvpmInit Me") == "genie");
    // Strings containing quotes and apostrophes
-   CHECK(ExtractRomName("MsgBox \"It's \"\"fine\"\"\"\nConst cGameName=\"genie\"\nController.Run") == "genie");
+   CHECK(ExtractRomName("MsgBox \"It's \"\"fine\"\"\"\nConst cGameName=\"genie\"\nvpmInit Me") == "genie");
 }
 
 TEST_CASE("TableHealth: script dependencies and B2S detection")
@@ -201,7 +202,7 @@ TEST_CASE("TableHealth: ROM folder resolution across locations")
    FolderInputs none;
    none.tablePath = "/tables/x/x.vpx";
    none.vpinmameRomPaths = { "/vpm/roms" };
-   CHECK(ResolveFolders(none).preferredRomsFolder == fs::path("/vpm/roms"));
+   CHECK(ResolveFolders(none).preferredRomsFolder == fs::path("/tables/x/pinmame/roms"));
    FolderInputs bare;
    bare.tablePath = "/tables/x/x.vpx";
    CHECK(ResolveFolders(bare).preferredRomsFolder == fs::path("/tables/x/pinmame/roms"));
@@ -246,7 +247,7 @@ TEST_CASE("TableHealth: Babylon 5 without the genie ROM is broken, with it is OK
    CHECK(f.kind == Kind::Rom);
    CHECK(f.summary == "Missing ROM genie");
    CHECK(f.hint.find("ROM genie isn't hosted on the table sites; copy genie.zip into") == 0);
-   CHECK(f.hint.find((root / "VPinMAME" / "roms").string()) != std::string::npos);
+   CHECK(f.hint.find((table.parent_path() / "pinmame" / "roms").string()) != std::string::npos);
    CHECK(f.action == Action::OpenRomsFolder);
    CHECK(r.Summary() == "Broken: missing ROM genie");
    CHECK(std::string(BadgeText(r.status)) == "BROKEN");
@@ -556,4 +557,300 @@ TEST_CASE("TableHealth: backglass-only / ROM-only imports report that the table 
    CHECK_FALSE(FolderLacksTableFile(ok));
    CHECK(FolderLacksTableFile(b2s));
    fs::remove_all(root);
+}
+
+
+namespace
+{
+// controller.vbs as embedded by Orbital's Leprechaun King: every table type's loader is there, LoadVPM and
+// LoadVPinMAME included, but the table itself only ever calls LoadEM
+const char* kEmbeddedController = R"(
+Option Explicit
+Const cGameName = "leprechaun"
+Dim Controller, B2SController
+LoadEM
+
+Sub LoadEM
+	LoadController("EM")
+End Sub
+
+Sub LoadPROC(VPMver, VBSfile, VBSver)
+	LoadController("PROC")
+End Sub
+
+Sub LoadVPM(VPMver, VBSfile, VBSver)
+	LoadController("VPM")
+End Sub
+
+Sub LoadVPMALT(VPMver, VBSfile, VBSver)
+	LoadController("VPMALT")
+End Sub
+
+Sub LoadVPinMAME
+	Set Controller = CreateObject("VPinMAME.Controller")
+	If Err Then MsgBox "Can't load VPinMAME." & vbNewLine & Err.Description
+	If VPMver > "" Then If Controller.Version < VPMver Or Err Then MsgBox "VPinMAME ver " & VPMver & " required."
+End Sub
+
+Sub LoadController(TableType)
+	Select Case TableType
+	Case "EM"
+		Set Controller = CreateObject("B2S.Server")
+		Controller.B2SName = cGameName
+		Controller.Run()
+	Case "VPM"
+		LoadVPinMAME
+	End Select
+End Sub
+
+Sub Table1_Init
+	Controller.B2SSetData 1, 1
+	PuPlayer.Init pBackglass, cGameName
+End Sub
+)";
+
+// Space Odyssey (Williams 1976) style EM table: controller.vbs, a B2S Controller and cGameName for B2S / DOF
+const char* kEmTable = R"(
+Option Explicit
+ExecuteGlobal GetTextFile("Controller.vbs")
+If Err Then MsgBox "Unable to open Controller.vbs. Ensure that it is in the scripts folder."
+Const cGameName = "SpaceOdyssey_1976"
+Dim Controller	' B2S
+Sub Table1_Init
+	LoadEM
+	Controller.B2SSetData 60, 1
+	Controller.B2SSetMatch 10
+End Sub
+)";
+
+// RoidBeltRacers style original table: B2S.Server as Controller, with .GameName set inside With Controller
+const char* kOriginalB2S = R"(
+Const cGameName = "RoidBeltRacers"
+Dim Controller
+ExecuteGlobal GetTextFile("controller.vbs")
+Sub LoadControllerSub
+ Set Controller = CreateObject("B2S.Server")
+ With Controller
+   .GameName = cGameName
+   .B2SName = "RoidBeltRacers"
+   .Run()
+ End With
+End Sub
+Sub Table1_Init
+ LoadControllerSub
+End Sub
+)";
+
+// A PinMAME table (Battlestar Galactica mod on the scrpn_l1 ROM)
+const char* kPinMameTable = R"(
+Option Explicit
+On Error Resume Next
+ExecuteGlobal GetTextFile("controller.vbs")
+If Err Then MsgBox "Can't open controller.vbs"
+On Error Goto 0
+Const cGameName = "scrpn_l1"
+LoadVPM "01560000", "S6.VBS", 3.36
+SolCallback(sOutHole)="bsTrough.SolIn"
+Sub Table1_Init
+	vpmInit Me
+	With Controller
+		.GameName=cGameName
+		.Run
+	End With
+End Sub
+Sub sw14_Hit:Controller.Switch(14)=1:End Sub
+)";
+
+FolderInputs EmptyMachine(const fs::path& table, const fs::path& app)
+{
+   FolderInputs in;
+   in.tablePath = table;
+   in.appPath = app;
+   return in;
+}
+} // namespace
+
+TEST_CASE("TableHealth: only a table that drives PinMAME in code that runs needs a ROM")
+{
+   // Embedded controller.vbs with unused LoadVPM / LoadVPinMAME (Leprechaun King, a bundled demo table)
+   const ScriptFacts lep = AnalyzeScript(kEmbeddedController);
+   CHECK_FALSE(lep.usesPinMame);
+   CHECK(lep.romName.empty());
+   // EM table with a B2S controller: no ROM
+   CHECK_FALSE(AnalyzeScript(kEmTable).usesPinMame);
+   CHECK(ExtractRomName(kEmTable).empty());
+   // Original table, B2S.Server .GameName: no ROM
+   CHECK_FALSE(AnalyzeScript(kOriginalB2S).usesPinMame);
+   CHECK(ExtractRomName(kOriginalB2S).empty());
+   // A real PinMAME table still needs its ROM
+   const ScriptFacts bsg = AnalyzeScript(kPinMameTable);
+   CHECK(bsg.usesPinMame);
+   CHECK(bsg.romName == "scrpn_l1");
+
+   // The embedded loaders do count once the table calls them
+   CHECK(ExtractRomName(std::string(kEmbeddedController) + "\nLoadVPM \"01560000\", \"S6.VBS\", 3.36\n") == "leprechaun");
+   CHECK(ExtractRomName(std::string(kEmbeddedController) + "\nLoadController \"VPM\"\n") == "leprechaun");
+   CHECK(ExtractRomName(std::string(kEmbeddedController) + "\nSub Table1_KeyDown(k)\nLoadVPMALT 1, \"wpc.vbs\", 3\nEnd Sub\n") == "leprechaun");
+   // LoadController with another table type: no ROM
+   CHECK(ExtractRomName("Const cGameName = \"x\"\nLoadController(\"EM\")\nLoadController \"PROC\"") == "");
+   // VPinMAME created in an event handler, in a routine it calls, or in a routine started by name (timer string)
+   CHECK(ExtractRomName("Const cGameName = \"tz_92\"\nSub Table1_Init\nSet Controller = CreateObject(\"VPinMAME.Controller\")\nEnd Sub") == "tz_92");
+   CHECK(ExtractRomName("Const cGameName = \"tz_92\"\nSub Table1_Init\nStartGame\nEnd Sub\nSub StartGame()\nStartMame\nEnd Sub\nFunction StartMame\nSet Controller = CreateObject(\"VPinMAME.Controller\")\nEnd Function")
+      == "tz_92");
+   CHECK(ExtractRomName("Const cGameName = \"tz_92\"\nvpmTimer.AddTimer 100, \"StartMame '\"\nSub StartMame\nSet Controller = CreateObject(\"VPinMAME.Controller\")\nEnd Sub") == "tz_92");
+   // ... but not in a helper nothing calls
+   CHECK(ExtractRomName("Const cGameName = \"tz_92\"\nSub UnusedHelper\nSet Controller = CreateObject(\"VPinMAME.Controller\")\nEnd Sub") == "");
+   // A routine that only calls itself is not live
+   CHECK(ExtractRomName("Const cGameName = \"tz_92\"\nSub Loop\nLoop\nvpmInit Me\nEnd Sub") == "");
+   // Exit Sub does not end the routine, Private / Property definitions are routines too
+   CHECK(ExtractRomName("Const cGameName = \"x1\"\nPrivate Sub Helper\nIf a Then Exit Sub\nvpmInit Me\nEnd Sub") == "");
+   CHECK(ExtractRomName("Const cGameName = \"x1\"\nPrivate Sub Helper\nIf a Then Exit Sub\nvpmInit Me\nEnd Sub\nHelper") == "x1");
+   CHECK(ExtractRomName("Const cGameName = \"x2\"\nClass C\nPublic Property Get Mame\nvpmInit Me\nEnd Property\nEnd Class") == "");
+   // Commented out loaders don't count
+   CHECK(ExtractRomName("Const cGameName = \"x3\"\n' LoadVPM \"1\", \"s6.vbs\", 3\nRem vpmInit Me") == "");
+   // Optional PinMAME (Big Trouble in Little China 2026): Controller.Switch only behind a flag, no loader: no ROM
+   CHECK(ExtractRomName("Const cGameName = \"BTILC\"\nDim UsingROM\nSub Kick_Hit\nIf UsingROM Then controller.Switch(10) = 1\nEnd Sub") == "");
+}
+
+TEST_CASE("TableHealth: EM and original tables audit OK with no ROM anywhere")
+{
+   REQUIRE(fs::exists(kSampleVpx));
+   const fs::path root = TempRoot("noroms");
+   MakeScripts(root / "app");
+   Write(root / "app" / "scripts" / "Controller.vbs", "' controller");
+   for (const char* script : { kEmbeddedController, kEmTable, kOriginalB2S })
+   {
+      const fs::path table = MakeTable(root / "t", "Table", script);
+      Write(root / "t" / "Table.directb2s", "b2s");
+      FolderInputs in = EmptyMachine(table, root / "app");
+      in.vpinmameRomPaths = { root / "old 10.8 install" / "VPinMAME" / "roms" }; // Empty
+      const Report r = Audit(ResolveFolders(in));
+      CHECK(r.status == Status::Ok);
+      CHECK(r.romName.empty());
+      CHECK(r.Count(Severity::Broken) == 0);
+      CHECK(r.AttentionLines().empty());
+      fs::remove_all(root / "t");
+   }
+   // The PinMAME table without its ROM is broken, and says which ROM and where to put it
+   const fs::path table = MakeTable(root / "Battlestar Galactica (Williams 1980) Mod", "Battlestar", kPinMameTable);
+   Write(root / "app" / "scripts" / "S6.VBS", "' s6");
+   FolderInputs in = EmptyMachine(table, root / "app");
+   in.vpinmameRomPaths = { root / "old 10.8 install" / "VPinMAME" / "roms" };
+   Report r = Audit(ResolveFolders(in));
+   CHECK(r.status == Status::Broken);
+   CHECK(r.romName == "scrpn_l1");
+   CHECK(r.Summary() == "Broken: missing ROM scrpn_l1");
+   const std::vector<std::string> why = r.AttentionLines();
+   REQUIRE(why.size() == 2);
+   CHECK(why[0] == "Broken: missing ROM scrpn_l1");
+   // The hint points at the table's own pinmame/roms, not the old Visual PinMAME install
+   CHECK(why[1].find("Copy scrpn_l1.zip into " + (table.parent_path() / "pinmame" / "roms").string()) == 0);
+   CHECK(why[1].find("Looked in:") == std::string::npos); // The long folder list stays on the Audit Table page
+   CHECK(r.findings.front().hint.find("Looked in:") != std::string::npos);
+   // ROM in the old install's folder: found (still searched)
+   Write(root / "old 10.8 install" / "VPinMAME" / "roms" / "scrpn_l1.zip", "rom");
+   r = Audit(ResolveFolders(in));
+   CHECK(r.status == Status::Ok);
+   CHECK(r.romFoundIn == (root / "old 10.8 install" / "VPinMAME" / "roms").string());
+   fs::remove_all(root);
+}
+
+TEST_CASE("TableHealth: where a missing ROM should go")
+{
+   FolderInputs in;
+   in.tablePath = "/tables/Black Knight (Williams 1980)/Black Knight.vpx";
+   CHECK(ResolveFolders(in).preferredRomsFolder == fs::path("/tables/Black Knight (Williams 1980)/pinmame/roms"));
+   // Visual PinMAME's registry folders are searched but not suggested (often an old install)
+   in.vpinmameRomPaths = { "/old/VPinMAME/roms" };
+   in.vpinmameInstallPath = "/old/VPinMAME";
+   const Folders f = ResolveFolders(in);
+   CHECK(f.preferredRomsFolder == fs::path("/tables/Black Knight (Williams 1980)/pinmame/roms"));
+   CHECK(std::find(f.romFolders.begin(), f.romFolders.end(), fs::path("/old/VPinMAME/roms")) != f.romFolders.end());
+   CHECK(std::find(f.romFolders.begin(), f.romFolders.end(), fs::path("/old/VPinMAME/roms")) != f.romFolders.end());
+   // The PinMAME plugin folder, then the configured ROMs folder, take precedence
+   in.pinmamePluginPath = "/pinmame";
+   CHECK(ResolveFolders(in).preferredRomsFolder == fs::path("/pinmame/roms"));
+   in.configuredRomsFolder = "/shared/roms";
+   CHECK(ResolveFolders(in).preferredRomsFolder == fs::path("/shared/roms"));
+}
+
+#ifdef _WIN32
+TEST_CASE("TableHealth: tables on a network share (UNC paths)")
+{
+   FolderInputs in;
+   in.tablePath = fs::path(L"\\\\stormnas\\Backup\\VPinball_Tables\\Space Odyssey (Williams 1976)\\Space Odyssey (Williams 1976).vpx");
+   const Folders f = ResolveFolders(in);
+   REQUIRE_FALSE(f.romFolders.empty());
+   CHECK(f.romFolders.front() == fs::path(L"\\\\stormnas\\Backup\\VPinball_Tables\\Space Odyssey (Williams 1976)\\pinmame\\roms"));
+   CHECK(f.backglassFolder == fs::path(L"\\\\stormnas\\Backup\\VPinball_Tables\\Space Odyssey (Williams 1976)"));
+   CHECK(f.preferredRomsFolder == fs::path(L"\\\\stormnas\\Backup\\VPinball_Tables\\Space Odyssey (Williams 1976)\\pinmame\\roms"));
+   CHECK(f.scriptFolders.front() == fs::path(L"\\\\stormnas\\Backup\\VPinball_Tables\\Space Odyssey (Williams 1976)"));
+   // The placeholder table of an incomplete folder on the share stays on the share
+   CHECK(IncompleteTablePath(fs::path(L"\\\\stormnas\\Backup\\VPinball_Tables\\Goldeneye (Sega 1996)"))
+      == fs::path(L"\\\\stormnas\\Backup\\VPinball_Tables\\Goldeneye (Sega 1996)\\Goldeneye (Sega 1996).vpx"));
+}
+#endif
+
+TEST_CASE("TableHealth: complete and incomplete folders, and why they need attention")
+{
+   REQUIRE(fs::exists(kSampleVpx));
+   const fs::path root = TempRoot("why");
+   MakeScripts(root / "app");
+   Write(root / "app" / "scripts" / "Controller.vbs", "' controller");
+   // Complete folder (table + backglass): OK
+   const fs::path complete = MakeTable(root / "Tables" / "Space Odyssey (Williams 1976)", "Space Odyssey (Williams 1976)", kEmTable);
+   Write(complete.parent_path() / "Space Odyssey (Williams 1976).directb2s", "b2s");
+   CHECK(Audit(ResolveFolders(EmptyMachine(complete, root / "app"))).status == Status::Ok);
+   // Incomplete folders: backglass + ROM, no table file
+   const fs::path bk = root / "Tables" / "Black Knight (Williams 1980)";
+   Write(bk / "Black Knight (Williams 1980) full dmd.directb2s", "b2s");
+   Write(bk / "pinmame" / "roms" / "bk_l4.zip", "rom");
+   const fs::path gold = root / "Tables" / "Goldeneye (Sega 1996)";
+   Write(gold / "Goldeneye (Sega 1996).directb2s", "b2s");
+   const std::vector<IncompleteFolder> inc = FindIncompleteTableFolders({ root / "Tables" });
+   REQUIRE(inc.size() == 2);
+   CHECK(inc[0].folder == bk);
+   CHECK(inc[1].folder == gold);
+   const Report r = Audit(ResolveFolders(EmptyMachine(inc[0].tablePath, root / "app")));
+   CHECK(r.status == Status::Broken);
+   REQUIRE_FALSE(r.findings.empty());
+   CHECK(r.findings.front().kind == Kind::TableFile);
+   CHECK(r.findings.front().action == Action::GetTableFile);
+   const std::vector<std::string> why = r.AttentionLines();
+   REQUIRE(why.size() >= 2);
+   CHECK(why[0].find("Broken: table file (.vpx) missing") == 0);
+   CHECK(why[1].find("Get the table file") == 0);
+   fs::remove_all(root);
+}
+
+TEST_CASE("TableHealth: attention lines")
+{
+   Report ok;
+   ok.status = Status::Ok;
+   CHECK(ok.AttentionLines().empty());
+   Report unknown;
+   CHECK(unknown.AttentionLines().empty());
+
+   Report broken;
+   broken.status = Status::Broken;
+   broken.findings.push_back({ Severity::Warning, Kind::Backglass, "t.directb2s", "Backglass file is missing", "Put it next to the table.", Action::None, {}, {} });
+   broken.findings.push_back({ Severity::Broken, Kind::Rom, "bk_l4", "Missing ROM bk_l4", "Copy bk_l4.zip into X.", Action::None, {}, {} });
+   broken.findings.push_back({ Severity::Broken, Kind::Script, "core.vbs", "Missing script core.vbs", "Install the scripts.", Action::None, {}, {} });
+   broken.findings.push_back({ Severity::Info, Kind::AltSound, "bk_l4", "Alt sound pack not installed", "Optional.", Action::None, {}, {} });
+   std::vector<std::string> l = broken.AttentionLines();
+   REQUIRE(l.size() == 4);
+   CHECK(l[0] == "Broken: missing ROM bk_l4");
+   CHECK(l[1] == "Also: Missing script core.vbs");
+   CHECK(l[2] == "Also: Backglass file is missing");
+   CHECK(l[3] == "Copy bk_l4.zip into X.");
+   l = broken.AttentionLines(1);
+   REQUIRE(l.size() == 3);
+   CHECK(l[1] == "and 2 more (Audit Table lists them)");
+
+   Report warning;
+   warning.status = Status::Warning;
+   warning.findings.push_back({ Severity::Warning, Kind::Script, "ledcontrol.vbs", "Optional script ledcontrol.vbs is missing", "", Action::None, {}, {} });
+   l = warning.AttentionLines();
+   REQUIRE(l.size() == 1);
+   CHECK(l[0] == "Warning: Optional script ledcontrol.vbs is missing");
 }
