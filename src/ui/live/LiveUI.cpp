@@ -6,6 +6,7 @@
 #include "utils/CollectionsMouse.h"
 #include "utils/TableBrowserLayout.h"
 #include "utils/UserMessageText.h"
+#include "utils/WindowFocusClaim.h"
 
 #include "core/VPApp.h"
 #include "core/VPXPluginAPIImpl.h"
@@ -1321,6 +1322,7 @@ void LiveUI::BuildMainUI(const int width, const int height)
       RenderDownloadsStatus();
       UpdateQuitGuard(); // Drawn above the browser and every page
       UpdateTransitionFeedback(); // "Returning to menu..." the instant a table is left
+      UpdateNoKeyboardFocusNotice(); // "VPX doesn't have keyboard focus" while another window is in front
       UpdateExitFeedback(); // Last: "Exiting VPX..." above everything
    }
 
@@ -1772,6 +1774,32 @@ void LiveUI::UpdateExitFeedback()
       PLOGI << m_exitFeedback.TimingLine(now);
       m_player->SetCloseStateUnguarded(static_cast<Player::CloseState>(m_exitFeedback.GetCloseState()));
    }
+}
+
+void LiveUI::UpdateNoKeyboardFocusNotice()
+{
+   if (m_player == nullptr || !m_player->ShowNoKeyboardFocusNotice())
+      return;
+   // Solid centered panel on the foreground draw list, above the frontend: never a silent dead keyboard
+   const ImGuiIO &io = ImGui::GetIO();
+   ImDrawList *const dl = ImGui::GetForegroundDrawList();
+   ImFont *const font = m_overlayFont != nullptr ? m_overlayFont : ImGui::GetFont();
+   const float size = std::clamp(std::min(io.DisplaySize.x, io.DisplaySize.y) * 0.055f, 22.f, 140.f);
+   const char *const title = VPX::WindowFocusClaim::NoFocusNoticeTitle();
+   const char *const text = VPX::WindowFocusClaim::NoFocusNoticeText();
+   const float wrap = io.DisplaySize.x * 0.8f;
+   const ImVec2 ts1 = font->CalcTextSizeA(size, FLT_MAX, 0.f, title);
+   const ImVec2 ts2 = font->CalcTextSizeA(size * 0.6f, FLT_MAX, wrap, text);
+   const float padX = size * 0.9f, padY = size * 0.55f;
+   const float boxW = std::min(io.DisplaySize.x * 0.94f, std::max(ts1.x, ts2.x) + padX * 2.f);
+   const float boxH = ts1.y + ts2.y + size * 0.4f + padY * 2.f;
+   const ImVec2 c(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f);
+   const ImVec2 a(c.x - boxW * 0.5f, c.y - boxH * 0.5f), b(c.x + boxW * 0.5f, c.y + boxH * 0.5f);
+   dl->AddRectFilled(ImVec2(0.f, 0.f), io.DisplaySize, IM_COL32(0, 0, 0, 120));
+   dl->AddRectFilled(a, b, IM_COL32(150, 20, 20, 250), size * 0.3f);
+   dl->AddRect(a, b, IM_COL32(255, 210, 60, 255), size * 0.3f, 0, std::max(3.f, size * 0.08f));
+   dl->AddText(font, size, ImVec2(c.x - ts1.x * 0.5f, a.y + padY), IM_COL32(255, 255, 255, 255), title);
+   dl->AddText(font, size * 0.6f, ImVec2(c.x - ts2.x * 0.5f, a.y + padY + ts1.y + size * 0.4f), IM_COL32(255, 255, 255, 255), text, nullptr, wrap);
 }
 
 void LiveUI::DrawCenteredNotice(const char *const text)

@@ -147,6 +147,9 @@
     <ClCompile Include="../../tests/core/test-updateprompt.cpp">
         <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="../../tests/core/test-windowfocusclaim.cpp">
+        <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="../../tests/core/test-outputplacement.cpp">
         <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>

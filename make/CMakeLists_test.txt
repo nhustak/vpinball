@@ -44,6 +44,7 @@ set(VPX_TEST_SOURCES
    tests/core/test-manualimport.cpp
    tests/core/test-getitfeedback.cpp
    tests/core/test-updateprompt.cpp
+   tests/core/test-windowfocusclaim.cpp
    tests/core/test-frontendnotices.cpp
    tests/core/test-exitfeedback.cpp
    tests/core/test-tabletransition.cpp
