@@ -160,6 +160,8 @@ struct ScriptFacts
    bool mentionsAltSound = false;
    bool mentionsAltColor = false;
    bool mentionsPup = false;
+   std::string pupPackName;  // Folder name from cPuPPack = "...", empty when the script has none
+   std::vector<std::string> referencedRoms; // Lower case ROM sets named by Controller.Games("<rom>") in code
 };
 
 // ROM set the script asks for: Const cGameName = "genie", cGameName = "...", GameName = "...",
