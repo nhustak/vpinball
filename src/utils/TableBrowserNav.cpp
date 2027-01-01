@@ -38,7 +38,9 @@ Zone ZoneOf(Kind kind)
    case Kind::Rom:
    case Kind::CheckDownloads:
    case Kind::Unrecognized:
-   case Kind::AssignDownload: return Zone::Details;
+   case Kind::AssignDownload:
+   case Kind::PaneSplitter:
+   case Kind::ImageSplitter: return Zone::Details;
    }
    return Zone::List;
 }
@@ -73,6 +75,8 @@ const char* KindName(Kind kind)
    case Kind::RescanDownloads: return "Rescan Downloads now";
    case Kind::Unrecognized: return "Unrecognized download";
    case Kind::AssignDownload: return "Assign to table";
+   case Kind::PaneSplitter: return "List / details size bar";
+   case Kind::ImageSplitter: return "Image size bar";
    }
    return "";
 }
@@ -723,6 +727,7 @@ std::vector<std::string> HintLines()
 {
    return {
       "Keyboard: Arrows move  Tab next area  Enter/Space select  Esc/Backspace back  PgUp/PgDn/Home/End scroll  / search  G Get it  X + extras  O open  C check  T stop tracking  R refresh  F8 close",
+      "Size bars: focus a drag bar (below the images, or between the list and the details)  Left/Right or flippers resize it  Enter/Start or double-click resets it  Up/Down or MagnaSaves leave it",
       "Cabinet: Flippers move  Start/Launch select  Exit back  MagnaSaves jump by letter (page in details)  Start on Search: letter picker  Hold Start: VPX only  Hold Launch: hide installed  Staged flippers: filters  Menu close",
    };
 }

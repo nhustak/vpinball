@@ -4,6 +4,15 @@ Changes made in this fork (Visual Pinball X, Windows x64 BGFX builds). Upstream 
 
 The release workflow (`.github/workflows/fork-release.yml`) uses the section of the version being released as its release notes, so add a section here before cutting a release.
 
+## [v10.9.0-nh.48] - 2026-12-31
+
+### Added
+- **Resizable image area in the Table Browser.** A drag bar with a visible grip sits right under the VPS images in the details pane. Drag it down to make the images much taller, or up to make them smaller; the mouse shows a resize cursor over it. The images grow with the area and keep their proportions, and when they no longer fit side by side they wrap onto more rows. Once an image is drawn larger than the small thumbnail texture, the full-resolution art is loaded so it stays sharp. Double-clicking the bar puts the images back to their original size.
+- **The bar between the game list and the details pane is a drag bar too**, so the details pane (and the images in it) can be made wider. Double-clicking it restores the default split.
+- **Keyboard and cabinet:** both bars are in the focus order. With a bar focused, Left / Right or the flippers resize it one step at a time, and Enter / Start resets it; Up / Down or the MagnaSaves move the focus off the bar. Every change shows a message in the browser's status band (for example "Bigger images: image area height 140 (was 120)"), and a press at the limit says so.
+- The sizes are saved in VPinballX.ini under [TableBrowser] as ImageHeight (60 to 1600, default 120) and PaneListShare (percent, 0 = default split).
+- Unit tests: size clamping, limits, the keyboard / cabinet steps, the pane split on landscape and rotated portrait screens, the image strip layout and aspect fit, and the texture size chosen when enlarged.
+
 ## [v10.9.0-nh.46] - 2026-12-31
 
 ### Fixed
