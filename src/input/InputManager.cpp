@@ -1923,7 +1923,7 @@ bool InputManager::OnInputActionStateChanged(InputAction* action)
          else if (target == Layer::TableBrowser)
             RouteToTableBrowser(id, isPressed, fromKeyboard);
          else if (target == Layer::UpdatePrompt && isPressed)
-            m_player->m_liveUI->OnUpdatePromptInput(VPX::InputLayers::MapPromptInput(ToLayerAction(id)));
+            m_player->m_liveUI->OnUpdatePromptInput(ToLayerAction(id), fromKeyboard);
          // Keep the gameplay gate tracker in sync (no gameplay forwarding while captured)
          // Result intentionally ignored: input is captured by a UI layer, so nothing is forwarded to gameplay
          static_cast<void>(m_uiGateTracker.OnActionEvent(id, isPressed, GetUiGateState()));
