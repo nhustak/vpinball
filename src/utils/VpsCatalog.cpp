@@ -3,10 +3,14 @@
 // Standalone (no precompiled header): pure logic shared with the unit tests
 
 #include "VpsCatalog.h"
+#include "TableProvenance.h"
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <cctype>
 #include <charconv>
 #include <cstdio>
@@ -507,6 +511,7 @@ void LibraryIndex::Clear()
    m_names.clear();
    m_paths.clear();
    m_exact.clear();
+   m_gameIds.clear();
 }
 
 void LibraryIndex::Add(std::string_view tableNameOrStem) { Add(tableNameOrStem, std::string_view()); }
@@ -612,8 +617,17 @@ bool LibraryIndex::Matches(const std::string& n, const Game& game)
    return SuffixAgrees(n, g, game);
 }
 
+void LibraryIndex::AddGameId(std::string_view vpsGameId, std::string_view tablePath)
+{
+   if (vpsGameId.empty())
+      return;
+   m_gameIds.emplace_back(std::string(vpsGameId), std::string(tablePath));
+}
+
 bool LibraryIndex::Contains(const Game& game) const
 {
+   if (!game.id.empty() && std::any_of(m_gameIds.begin(), m_gameIds.end(), [&](const auto& e) { return e.first == game.id; }))
+      return true;
    const std::string g = NormalizeTitle(game.name);
    if (g.empty())
       return false;
@@ -624,6 +638,10 @@ bool LibraryIndex::Contains(const Game& game) const
 
 std::string LibraryIndex::FindPath(const Game& game) const
 {
+   if (!game.id.empty())
+      for (const auto& e : m_gameIds)
+         if (e.first == game.id && !e.second.empty())
+            return e.second;
    const std::string g = NormalizeTitle(game.name);
    if (g.empty())
       return {};
@@ -684,6 +702,71 @@ bool LooksLikeRomName(std::string_view name)
          return false;
    }
    return letter && name.front() != '.' && name.front() != '-';
+}
+
+}
+
+namespace VPX::Vps
+{
+
+namespace
+{
+std::filesystem::path Utf8Path(std::string_view s) { return std::filesystem::path(std::u8string(s.begin(), s.end())); }
+
+std::string FromU8(const std::u8string& s) { return std::string(s.begin(), s.end()); }
+
+std::string LowerPath(std::string s)
+{
+   for (char& c : s)
+   {
+      c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+      if (c == '\\')
+         c = '/';
+   }
+   while (s.size() > 1 && s.back() == '/')
+      s.pop_back();
+   return s;
+}
+}
+
+std::string SourceGameId(std::string_view tablePath)
+{
+   const std::filesystem::path sidecar = Utf8Path(Provenance::SidecarPathFor(tablePath));
+   std::error_code ec;
+   if (!std::filesystem::is_regular_file(sidecar, ec) || std::filesystem::file_size(sidecar, ec) > 1024 * 1024)
+      return {};
+   std::ifstream in(sidecar, std::ios::binary);
+   if (!in)
+      return {};
+   const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+   const std::optional<Provenance::Record> record = Provenance::FromJson(text);
+   if (!record.has_value())
+      return {};
+   if (!record->vpsGameId.empty())
+      return record->vpsGameId;
+   if (record->table.has_value())
+      return record->table->vpsGameId;
+   return {};
+}
+
+void IndexInstalledTable(LibraryIndex& index, std::string_view tablePath, std::string_view title, const std::vector<std::string>& tableRoots)
+{
+   const std::filesystem::path path = Utf8Path(tablePath);
+   const std::string stem = FromU8(path.stem().u8string());
+   index.Add(stem, tablePath);
+   if (!title.empty() && title != stem)
+      index.Add(title, tablePath);
+   const std::filesystem::path folder = path.parent_path();
+   const std::string folderName = FromU8(folder.filename().u8string());
+   if (!folderName.empty() && folderName != stem)
+   {
+      const std::string f = LowerPath(FromU8(folder.u8string()));
+      const bool isRoot = std::any_of(tableRoots.begin(), tableRoots.end(), [&](const std::string& r) { return !r.empty() && LowerPath(r) == f; });
+      if (!isRoot)
+         index.Add(folderName, tablePath);
+   }
+   if (const std::string id = SourceGameId(tablePath); !id.empty())
+      index.AddGameId(id, tablePath);
 }
 
 }

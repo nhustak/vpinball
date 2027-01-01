@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <utility>
 #include <string>
 #include <string_view>
 #include <unordered_set>
@@ -163,6 +164,9 @@ public:
    void Add(std::string_view tableNameOrStem);
    // Same, remembering the local table file (UTF-8 path) for FindPath
    void Add(std::string_view tableNameOrStem, std::string_view tablePath);
+   // A local table whose source file (.source.json, written by the Table Browser) records its VPS game id.
+   // It belongs to exactly that game, whatever the table file or its folder is called.
+   void AddGameId(std::string_view vpsGameId, std::string_view tablePath);
    size_t Size() const { return m_names.size(); }
    // True when a local table name equals the normalized game name, or starts with it at a word
    // boundary (the following word must not be a digit-only sequel marker like "2" or "ii" when the
@@ -177,7 +181,18 @@ private:
    std::vector<std::string> m_names;
    std::vector<std::string> m_paths; // Parallel to m_names, empty when unknown
    std::unordered_set<std::string> m_exact;
+   std::vector<std::pair<std::string, std::string>> m_gameIds; // VPS game id -> local table file (UTF-8 path)
 };
+
+// Adds an installed table file to the library index the way the Table Browser sees it:
+//  - its file name (stem), and its title when the table info gives one,
+//  - the name of the folder it is in ("Big Trouble in Little China (Original 2022)"), unless that folder is the
+//    table root itself: a table file named "Big Trouble 1.7-DOF-nFozzy-Scorbit.vpx" is still that game,
+//  - the VPS game id recorded in its source file ("<table>.source.json"), when there is one.
+// tableRoots are the scanned roots (UTF-8), used only to skip the root folder's own name.
+void IndexInstalledTable(LibraryIndex& index, std::string_view tablePath, std::string_view title, const std::vector<std::string>& tableRoots);
+// The VPS game id recorded in a table's source file, empty when there is none (or no source file)
+std::string SourceGameId(std::string_view tablePath);
 
 // True when localName is this game's title followed by a year or manufacturer of a different
 // release, e.g. folder "Big Trouble in Little China (Original 2022)" for the 2026 game.
