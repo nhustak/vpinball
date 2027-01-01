@@ -4,6 +4,14 @@ Changes made in this fork (Visual Pinball X, Windows x64 BGFX builds). Upstream 
 
 The release workflow (`.github/workflows/fork-release.yml`) uses the section of the version being released as its release notes, so add a section here before cutting a release.
 
+## [v10.9.0-nh.52] - 2026-12-31
+
+### Added
+- **Broken folder in Collections.** The Collections home now has a Broken folder listing every table the health audit marks broken: unignored errors such as a missing ROM, a missing script, a damaged table file, or a folder that has a backglass or ROM but no .vpx. Broken tables are kept out of every other collection (Favorites, Recently / Most Played, New Downloads, All Tables, the table folders and their groups such as TV, By Manufacturer / Decade / Era, Utility) and out of the classic wheel, including its jukebox / attract mode, and the counts follow. The "needs attention" list now only holds tables with warnings. A table comes back to its normal place on its own once it is fixed (the next audit passes) or its issues are ignored. The Broken folder is always shown, even when empty ("No broken tables"), and sits just before the Utility collection. The details panel shows why a table is broken, as before. The Table Browser still lists broken tables with their badge. Nothing is moved on disk.
+- **Setting "Broken Tables Folder"** (Frontend settings, Frontend/BrokenTablesFolder), on by default. Turn it off to keep broken tables in every collection, as before.
+- The Broken folder uses the cached background audit results, so nothing slow runs on the main thread. It works with the keyboard, the cabinet buttons and the mouse like the other folders.
+- Unit tests: Broken membership (missing ROM, broken utility table, incomplete folder), exclusion from every other collection and the counts, warnings not counted as broken, a broken table's folder not becoming an empty group, the empty Broken folder, the setting off, ignoring one issue / all issues / unignoring, and a fixed table coming back.
+
 ## [v10.9.0-nh.51] - 2026-12-31
 
 ### Fixed

@@ -297,7 +297,7 @@ TEST_CASE("Collections: the top level and favorites")
    std::vector<std::string> ids;
    for (const Collection& c : top)
       ids.push_back(c.id);
-   CHECK(ids == std::vector<std::string> { "favorites", "recent", "most", "new", "all", "folder:c:\\t", "by-mfr", "by-decade", "by-era" });
+   CHECK(ids == std::vector<std::string> { "favorites", "recent", "most", "new", "all", "folder:c:\\t", "by-mfr", "by-decade", "by-era", "broken" });
    CHECK(Titles(tables, Top(top, "favorites")->tables) == std::vector<std::string> { "Bravo" });
    CHECK(Titles(tables, Top(top, "all")->tables) == std::vector<std::string> { "Alpha", "Bravo" });
    CHECK(Top(top, "all")->alphabetical);
@@ -592,7 +592,7 @@ TEST_CASE("Utility tables: startup audit needs-attention count leaves hidden uti
 TEST_CASE("Collections model: empty collections have a readable empty state caption")
 {
    for (const Kind k : { Kind::Favorites, Kind::RecentlyPlayed, Kind::MostPlayed, Kind::NewDownloads, Kind::AllTables, Kind::Folder, Kind::ByManufacturer,
-           Kind::ByDecade, Kind::ByEra, Kind::Group, Kind::Utility })
+           Kind::ByDecade, Kind::ByEra, Kind::Group, Kind::Utility, Kind::Broken })
    {
       const std::string text = EmptyCollectionText(k);
       CHECK_FALSE(text.empty());
@@ -615,10 +615,192 @@ TEST_CASE("Collections model: home tile icons are in the merged icon font range"
       REQUIRE((u[0] & 0xF0) == 0xE0); // 3 byte UTF-8 sequence (private use area)
       return static_cast<unsigned int>(((u[0] & 0x0F) << 12) | ((u[1] & 0x3F) << 6) | (u[2] & 0x3F));
    };
-   for (const char* icon : { ICON_LC_STAR, ICON_LC_TIMER, ICON_LC_CROWN, ICON_LC_DOWNLOAD, ICON_LC_FOLDER, ICON_LC_GAMEPAD_2, ICON_LC_SETTINGS, ICON_LC_LAYERS })
+   for (const char* icon : { ICON_LC_STAR, ICON_LC_TIMER, ICON_LC_CROWN, ICON_LC_DOWNLOAD, ICON_LC_FOLDER, ICON_LC_GAMEPAD_2, ICON_LC_SETTINGS, ICON_LC_LAYERS, ICON_LC_TRIANGLE_ALERT })
    {
       const unsigned int cp = codepoint(icon);
       CHECK(cp >= ICON_MIN_LC);
       CHECK(cp <= ICON_MAX_LC);
    }
+}
+
+#include "utils/AuditIgnore.h"
+
+namespace
+{
+// Every table listed anywhere in a collection or its children, except inside the collection with id skip
+void CollectListed(const Collection& c, const std::vector<Table>& tables, const std::string& skip, std::vector<std::string>& out)
+{
+   if (c.id == skip)
+      return;
+   for (const std::string& t : Titles(tables, c.tables))
+      out.push_back(t);
+   for (const Collection& ch : c.children)
+      CollectListed(ch, tables, skip, out);
+}
+
+std::vector<std::string> ListedOutsideBroken(const std::vector<Collection>& top, const std::vector<Table>& tables)
+{
+   std::vector<std::string> out;
+   for (const Collection& c : top)
+      CollectListed(c, tables, "broken", out);
+   std::sort(out.begin(), out.end());
+   out.erase(std::unique(out.begin(), out.end()), out.end());
+   return out;
+}
+
+const Collection* BrokenOf(const std::vector<Collection>& top)
+{
+   for (const Collection& c : top)
+      if (c.id == "broken")
+         return &c;
+   return nullptr;
+}
+}
+
+TEST_CASE("Broken folder: broken tables are listed in Broken and kept out of every other collection")
+{
+   std::vector<Table> tables {
+      T("C:\\T\\BSG\\Battlestar Galactica Mod.vpx", "Battlestar Galactica Mod", "Stern", 1979),
+      T("C:\\T\\AFM\\AFM.vpx", "Attack From Mars", "Bally", 1995),
+      T("C:\\T\\TV\\Comet\\Comet.vpx", "Comet", "Williams", 1985),
+      T("C:\\T\\Warn\\Warn.vpx", "Warning Only", "Gottlieb", 1975),
+      T("C:\\T\\Utility\\Cal\\Cal.vpx", "Broken Utility", "Bally", 1985),
+      T("C:\\T\\Inc\\Inc.vpx", "Incomplete Folder", "", 0),
+   };
+   tables[0].broken = true; // Missing ROM
+   tables[0].favorite = true;
+   tables[0].playCount = 4;
+   tables[0].lastPlayed = "2026-12-29T10:00:00Z";
+   tables[0].importedAt = "2026-12-29";
+   tables[1].favorite = true;
+   tables[1].playCount = 2;
+   tables[1].lastPlayed = "2026-12-28T10:00:00Z";
+   tables[2].playCount = 1;
+   tables[2].lastPlayed = "2026-12-27T10:00:00Z";
+   tables[4].broken = true;
+   tables[4].utility = true;
+   tables[5].broken = true; // Folder with a backglass / ROM but no .vpx: the audit marks it broken
+   const std::vector<Root> roots { { "C:\\T", true } };
+   const std::vector<std::string> folders { "C:\\T\\BSG", "C:\\T\\AFM", "C:\\T\\TV", "C:\\T\\TV\\Comet", "C:\\T\\Warn", "C:\\T\\Utility", "C:\\T\\Utility\\Cal", "C:\\T\\Inc" };
+   Options o;
+   o.nowDays = *IsoDays("2026-12-30");
+   REQUIRE(o.separateBrokenTables); // On by default
+
+   const std::vector<Collection> top = BuildCollections(tables, roots, o, folders);
+   const Collection* broken = BrokenOf(top);
+   REQUIRE(broken != nullptr);
+   CHECK(broken->kind == Kind::Broken);
+   CHECK(broken->title == "Broken");
+   CHECK(Titles(tables, broken->tables) == std::vector<std::string> { "Battlestar Galactica Mod", "Broken Utility", "Incomplete Folder" });
+   CHECK(broken->totalCount == 3);
+   // Broken is listed before Utility
+   std::vector<std::string> ids;
+   for (const Collection& c : top)
+      ids.push_back(c.id);
+   CHECK(ids.back() == "broken"); // The only utility table is broken, so no Utility collection
+
+   const std::vector<std::string> outside = ListedOutsideBroken(top, tables);
+   CHECK(outside == std::vector<std::string> { "Attack From Mars", "Comet", "Warning Only" }); // Warnings are not broken
+   // Counts leave the broken tables out
+   CHECK(TopById(top, "all")->totalCount == 3);
+   CHECK(TopById(top, "favorites")->totalCount == 1);
+   CHECK(TopById(top, "recent")->totalCount == 2);
+   const Collection* root = TopById(top, "folder:c:\\t");
+   REQUIRE(root != nullptr);
+   CHECK(root->totalCount == 3);
+   // The folder of a broken table does not turn into an empty group
+   for (const Collection& ch : root->children)
+      CHECK(ch.title != "BSG");
+   // The TV group keeps only its working tables
+   const Collection* tv = Child(*root, "TV");
+   REQUIRE(tv != nullptr);
+   CHECK(tv->totalCount == 1);
+   // Broken utility table: not in the Utility collection either (it would be the only one, so Utility is absent)
+   CHECK(TopById(top, "utility") == nullptr);
+   tables[4].broken = false;
+   const std::vector<Collection> utilOk = BuildCollections(tables, roots, o, folders);
+   REQUIRE(TopById(utilOk, "utility") != nullptr);
+   CHECK(Titles(tables, TopById(utilOk, "utility")->tables) == std::vector<std::string> { "Broken Utility" });
+   CHECK(BrokenOf(utilOk)->totalCount == 2);
+   tables[4].broken = true;
+
+   // Setting off: no Broken folder, broken tables stay everywhere as before
+   Options off = o;
+   off.separateBrokenTables = false;
+   const std::vector<Collection> plain = BuildCollections(tables, roots, off, folders);
+   CHECK(BrokenOf(plain) == nullptr);
+   CHECK(TopById(plain, "all")->totalCount == 5); // The hidden utility table stays out
+   CHECK(HasTitle(ListedOutsideBroken(plain, tables), "Battlestar Galactica Mod"));
+}
+
+TEST_CASE("Broken folder: shown even when empty, with its own empty caption")
+{
+   std::vector<Table> tables { T("C:\\T\\a\\a.vpx", "Alpha", "Williams", 1995) };
+   Options o;
+   const std::vector<Collection> top = BuildCollections(tables, { { "C:\\T", true } }, o, {});
+   const Collection* broken = BrokenOf(top);
+   REQUIRE(broken != nullptr);
+   CHECK(broken->tables.empty());
+   CHECK(broken->totalCount == 0);
+   CHECK(std::string(EmptyCollectionText(Kind::Broken)) == "No broken tables");
+}
+
+TEST_CASE("Broken folder: ignoring the issues or fixing the table moves it back automatically")
+{
+   using namespace VPX::TableHealth;
+   const std::filesystem::path bsg = "C:\\T\\BSG\\Battlestar Galactica Mod.vpx";
+   Report rom;
+   rom.tablePath = bsg;
+   rom.status = Status::Broken;
+   Finding f;
+   f.severity = Severity::Broken;
+   f.kind = VPX::TableHealth::Kind::Rom;
+   f.subject = "scrpn_l1";
+   f.summary = "Missing ROM scrpn_l1";
+   rom.findings.push_back(f);
+   Finding warn;
+   warn.severity = Severity::Warning;
+   warn.kind = VPX::TableHealth::Kind::Backglass;
+   warn.subject = "bsg.directb2s";
+   warn.summary = "Missing backglass";
+   rom.findings.push_back(warn);
+
+   std::vector<Table> tables { T("C:\\T\\BSG\\Battlestar Galactica Mod.vpx", "Battlestar Galactica Mod", "Stern", 1979), T("C:\\T\\AFM\\AFM.vpx", "Attack From Mars") };
+   const std::vector<Root> roots { { "C:\\T", true } };
+   Options o;
+   const auto build = [&](Status status) {
+      tables[0].broken = status == Status::Broken;
+      return BuildCollections(tables, roots, o, { "C:\\T\\BSG", "C:\\T\\AFM" });
+   };
+
+   // Broken: in Broken only
+   std::vector<Collection> top = build(rom.status);
+   CHECK(Titles(tables, BrokenOf(top)->tables) == std::vector<std::string> { "Battlestar Galactica Mod" });
+   CHECK_FALSE(HasTitle(Titles(tables, TopById(top, "all")->tables), "Battlestar Galactica Mod"));
+
+   // Ignore the missing ROM: the warning is left, so the table is no longer broken and comes back
+   IgnoreList list;
+   list.Ignore(bsg, f);
+   const Report ignored = ApplyIgnores(rom, list);
+   CHECK(ignored.status == Status::Warning);
+   top = build(ignored.status);
+   CHECK(BrokenOf(top)->tables.empty());
+   CHECK(HasTitle(Titles(tables, TopById(top, "all")->tables), "Battlestar Galactica Mod"));
+
+   // Unignore: broken again, back in Broken
+   list.Unignore(bsg, f);
+   top = build(ApplyIgnores(rom, list).status);
+   CHECK(Titles(tables, BrokenOf(top)->tables) == std::vector<std::string> { "Battlestar Galactica Mod" });
+
+   // Ignore all issues of the table
+   list.IgnoreAll(bsg);
+   top = build(ApplyIgnores(rom, list).status);
+   CHECK(BrokenOf(top)->tables.empty());
+   CHECK(HasTitle(Titles(tables, TopById(top, "all")->tables), "Battlestar Galactica Mod"));
+
+   // Fixed: the next audit passes
+   top = build(Status::Ok);
+   CHECK(BrokenOf(top)->tables.empty());
+   CHECK(HasTitle(Titles(tables, TopById(top, "all")->tables), "Battlestar Galactica Mod"));
+   CHECK(Titles(tables, TopById(top, "all")->tables).size() == 2);
 }

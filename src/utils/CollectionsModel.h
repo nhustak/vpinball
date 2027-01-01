@@ -53,6 +53,7 @@ struct Table
    std::string importedAt; // ISO 8601 date the Table Browser imported it, empty when unknown
    std::optional<VpsInfo> vps;
    bool utility = false; // Utility table (see IsUtilityTable), set by the caller or by BuildCollections
+   bool broken = false;  // Broken table (audit status Broken, ignored issues left out), set by the caller
 };
 
 // Effective metadata: the VPS catalog first (normalized spelling, better grouping), else the table's own info
@@ -120,6 +121,7 @@ enum class Kind : uint8_t
    ByEra,
    Group,          // One value of a smart group (a manufacturer, a decade, an era)
    Utility,        // The utility tables (calibration, physics tests, demos), listed last
+   Broken,         // The broken tables (audit errors), listed before Utility
 };
 
 // Short caption of the empty state tile of a collection with no table ("Nothing played yet", ...)
@@ -155,6 +157,7 @@ struct Options
    bool showUtilityTables = false; // Show Utility Tables: utility tables appear everywhere, as before
    std::string utilityFolderName = "Utility"; // Utility Folder Name (empty = "Utility")
    std::vector<std::string> utilityTables;    // Frontend/UtilityTables: file names always treated as utility tables
+   bool separateBrokenTables = true; // Frontend/BrokenTablesFolder: broken tables only in the Broken collection
 };
 
 // Utility tables ---------------------------------------------------------------------------------
@@ -201,16 +204,16 @@ std::vector<Collection> BuildCollections(const std::vector<Table>& tables, const
 
 // Individual builders (exposed for tests)
 std::vector<int> SortedByTitle(const std::vector<Table>& tables, std::vector<int> indices);
-std::vector<int> RecentlyPlayed(const std::vector<Table>& tables, size_t limit, bool hideUtility = false);
-std::vector<int> MostPlayed(const std::vector<Table>& tables, size_t limit, bool hideUtility = false);
-std::vector<int> NewDownloads(const std::vector<Table>& tables, int64_t nowDays, int windowDays, bool hideUtility = false);
+std::vector<int> RecentlyPlayed(const std::vector<Table>& tables, size_t limit, bool hideUtility = false, bool hideBroken = false);
+std::vector<int> MostPlayed(const std::vector<Table>& tables, size_t limit, bool hideUtility = false, bool hideBroken = false);
+std::vector<int> NewDownloads(const std::vector<Table>& tables, int64_t nowDays, int windowDays, bool hideUtility = false, bool hideBroken = false);
 std::vector<Collection> FolderTree(const std::vector<Table>& tables, const std::vector<Root>& roots, const std::vector<std::string>& folders = {}, bool hideUtility = false,
-   std::string_view utilityFolderName = "Utility");
+   std::string_view utilityFolderName = "Utility", bool hideBroken = false);
 // Every folder group of a tree, depth first (parents before children), with its depth (roots = 0)
 std::vector<std::pair<const Collection*, int>> FlattenGroups(const std::vector<Collection>& folderTree);
-std::vector<Collection> GroupByManufacturer(const std::vector<Table>& tables, bool hideUtility = false);
-std::vector<Collection> GroupByDecade(const std::vector<Table>& tables, bool hideUtility = false);
-std::vector<Collection> GroupByEra(const std::vector<Table>& tables, bool hideUtility = false);
+std::vector<Collection> GroupByManufacturer(const std::vector<Table>& tables, bool hideUtility = false, bool hideBroken = false);
+std::vector<Collection> GroupByDecade(const std::vector<Table>& tables, bool hideUtility = false, bool hideBroken = false);
+std::vector<Collection> GroupByEra(const std::vector<Table>& tables, bool hideUtility = false, bool hideBroken = false);
 
 // Resolves a collection from a path of ids (top level first), nullptr when it does not exist anymore
 const Collection* FindByIdPath(const std::vector<Collection>& top, const std::vector<std::string>& idPath);

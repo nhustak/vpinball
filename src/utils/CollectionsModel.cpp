@@ -100,6 +100,7 @@ const char* EmptyCollectionText(Kind kind)
    case Kind::MostPlayed: return "Nothing played yet";
    case Kind::NewDownloads: return "No new downloads";
    case Kind::Utility: return "No utility tables";
+   case Kind::Broken: return "No broken tables";
    case Kind::Folder: return "No tables in this folder";
    case Kind::AllTables:
    case Kind::ByManufacturer:
@@ -450,11 +451,11 @@ std::vector<int> SortedByTitle(const std::vector<Table>& tables, std::vector<int
    return indices;
 }
 
-std::vector<int> RecentlyPlayed(const std::vector<Table>& tables, size_t limit, bool hideUtility)
+std::vector<int> RecentlyPlayed(const std::vector<Table>& tables, size_t limit, bool hideUtility, bool hideBroken)
 {
    std::vector<int> out;
    for (int i = 0; i < static_cast<int>(tables.size()); i++)
-      if (!tables[i].lastPlayed.empty() && !(hideUtility && tables[i].utility))
+      if (!tables[i].lastPlayed.empty() && !(hideUtility && tables[i].utility) && !(hideBroken && tables[i].broken))
          out.push_back(i);
    std::sort(out.begin(), out.end(),
       [&](int a, int b)
@@ -468,11 +469,11 @@ std::vector<int> RecentlyPlayed(const std::vector<Table>& tables, size_t limit, 
    return out;
 }
 
-std::vector<int> MostPlayed(const std::vector<Table>& tables, size_t limit, bool hideUtility)
+std::vector<int> MostPlayed(const std::vector<Table>& tables, size_t limit, bool hideUtility, bool hideBroken)
 {
    std::vector<int> out;
    for (int i = 0; i < static_cast<int>(tables.size()); i++)
-      if (tables[i].playCount > 0 && !(hideUtility && tables[i].utility))
+      if (tables[i].playCount > 0 && !(hideUtility && tables[i].utility) && !(hideBroken && tables[i].broken))
          out.push_back(i);
    std::sort(out.begin(), out.end(),
       [&](int a, int b)
@@ -488,7 +489,7 @@ std::vector<int> MostPlayed(const std::vector<Table>& tables, size_t limit, bool
    return out;
 }
 
-std::vector<int> NewDownloads(const std::vector<Table>& tables, int64_t nowDays, int windowDays, bool hideUtility)
+std::vector<int> NewDownloads(const std::vector<Table>& tables, int64_t nowDays, int windowDays, bool hideUtility, bool hideBroken)
 {
    std::vector<int> out;
    if (windowDays <= 0)
@@ -497,7 +498,7 @@ std::vector<int> NewDownloads(const std::vector<Table>& tables, int64_t nowDays,
    {
       const std::optional<int64_t> days = IsoDays(tables[i].importedAt);
       // A date slightly in the future (clock skew) still counts as new
-      if (days && nowDays - *days < windowDays && !(hideUtility && tables[i].utility))
+      if (days && nowDays - *days < windowDays && !(hideUtility && tables[i].utility) && !(hideBroken && tables[i].broken))
          out.push_back(i);
    }
    std::sort(out.begin(), out.end(),
@@ -556,7 +557,7 @@ bool IsAssetFolderName(std::string_view name)
 }
 
 std::vector<Collection> FolderTree(const std::vector<Table>& tables, const std::vector<Root>& roots, const std::vector<std::string>& folders, bool hideUtility,
-   std::string_view utilityFolderName)
+   std::string_view utilityFolderName, bool hideBroken)
 {
    std::vector<Collection> out;
    // Folders directly holding a table file: each is a table (or, holding several, a group of loose tables)
@@ -642,7 +643,7 @@ std::vector<Collection> FolderTree(const std::vector<Table>& tables, const std::
       {
          if (ownerRoot(tableFolder[t]) != static_cast<int>(r))
             continue;
-         if (hideUtility && tables[t].utility)
+         if ((hideUtility && tables[t].utility) || (hideBroken && tables[t].broken))
             continue;
          const auto tf = tablesPerFolder.find(NormalizePathKey(tableFolder[t]));
          // A table alone in its folder belongs to the group above that folder; several tables sharing
@@ -681,13 +682,13 @@ std::vector<std::pair<const Collection*, int>> FlattenGroups(const std::vector<C
    return out;
 }
 
-std::vector<Collection> GroupByManufacturer(const std::vector<Table>& tables, bool hideUtility)
+std::vector<Collection> GroupByManufacturer(const std::vector<Table>& tables, bool hideUtility, bool hideBroken)
 {
    std::map<std::string, std::pair<std::string, std::vector<int>>> groups; // lower -> (label, tables)
    std::vector<int> unknown;
    for (int i = 0; i < static_cast<int>(tables.size()); i++)
    {
-      if (hideUtility && tables[i].utility)
+      if ((hideUtility && tables[i].utility) || (hideBroken && tables[i].broken))
          continue;
       const std::string m = EffectiveManufacturer(tables[i]);
       if (m.empty())
@@ -708,13 +709,13 @@ std::vector<Collection> GroupByManufacturer(const std::vector<Table>& tables, bo
    return out;
 }
 
-std::vector<Collection> GroupByDecade(const std::vector<Table>& tables, bool hideUtility)
+std::vector<Collection> GroupByDecade(const std::vector<Table>& tables, bool hideUtility, bool hideBroken)
 {
    std::map<int, std::vector<int>> groups;
    std::vector<int> unknown;
    for (int i = 0; i < static_cast<int>(tables.size()); i++)
    {
-      if (hideUtility && tables[i].utility)
+      if ((hideUtility && tables[i].utility) || (hideBroken && tables[i].broken))
          continue;
       const int y = EffectiveYear(tables[i]);
       if (y < 1000)
@@ -730,12 +731,12 @@ std::vector<Collection> GroupByDecade(const std::vector<Table>& tables, bool hid
    return out;
 }
 
-std::vector<Collection> GroupByEra(const std::vector<Table>& tables, bool hideUtility)
+std::vector<Collection> GroupByEra(const std::vector<Table>& tables, bool hideUtility, bool hideBroken)
 {
    std::vector<int> groups[5];
    for (int i = 0; i < static_cast<int>(tables.size()); i++)
    {
-      if (hideUtility && tables[i].utility)
+      if ((hideUtility && tables[i].utility) || (hideBroken && tables[i].broken))
          continue;
       groups[static_cast<int>(EraOf(tables[i]))].push_back(i);
    }
@@ -762,6 +763,7 @@ std::vector<Collection> BuildCollections(const std::vector<Table>& inTables, con
       t.utility = t.utility || IsUtilityTable(t.path, rootPaths, options.utilityFolderName, options.utilityTables);
    const std::vector<Table>& tables = classified;
    const bool hideUtility = !options.showUtilityTables;
+   const bool hideBroken = options.separateBrokenTables;
    const auto add = [&top](Kind kind, std::string id, std::string title, std::vector<int> list, bool alphabetical)
    {
       Collection c;
@@ -776,19 +778,19 @@ std::vector<Collection> BuildCollections(const std::vector<Table>& inTables, con
    std::vector<int> favorites, all;
    for (int i = 0; i < static_cast<int>(tables.size()); i++)
    {
-      if (hideUtility && tables[i].utility)
+      if ((hideUtility && tables[i].utility) || (hideBroken && tables[i].broken))
          continue;
       all.push_back(i);
       if (tables[i].favorite)
          favorites.push_back(i);
    }
    add(Kind::Favorites, "favorites", "Favorites", SortedByTitle(tables, favorites), true);
-   add(Kind::RecentlyPlayed, "recent", "Recently Played", RecentlyPlayed(tables, options.recentLimit, hideUtility), false);
-   add(Kind::MostPlayed, "most", "Most Played", MostPlayed(tables, options.mostPlayedLimit, hideUtility), false);
-   add(Kind::NewDownloads, "new", "New Downloads", NewDownloads(tables, options.nowDays, options.newDownloadsDays, hideUtility), false);
+   add(Kind::RecentlyPlayed, "recent", "Recently Played", RecentlyPlayed(tables, options.recentLimit, hideUtility, hideBroken), false);
+   add(Kind::MostPlayed, "most", "Most Played", MostPlayed(tables, options.mostPlayedLimit, hideUtility, hideBroken), false);
+   add(Kind::NewDownloads, "new", "New Downloads", NewDownloads(tables, options.nowDays, options.newDownloadsDays, hideUtility, hideBroken), false);
    top.back().subtitle = "Imported in the last " + std::to_string(options.newDownloadsDays) + " days";
    add(Kind::AllTables, "all", "All Tables", SortedByTitle(tables, all), true);
-   for (Collection& folder : FolderTree(tables, roots, folders, hideUtility, options.utilityFolderName))
+   for (Collection& folder : FolderTree(tables, roots, folders, hideUtility, options.utilityFolderName, hideBroken))
       top.push_back(std::move(folder));
    const auto addSmart = [&top](Kind kind, std::string id, std::string title, std::vector<Collection> groups)
    {
@@ -800,14 +802,31 @@ std::vector<Collection> BuildCollections(const std::vector<Table>& inTables, con
       ComputeTotals(c);
       top.push_back(std::move(c));
    };
-   addSmart(Kind::ByManufacturer, "by-mfr", "By Manufacturer", GroupByManufacturer(tables, hideUtility));
-   addSmart(Kind::ByDecade, "by-decade", "By Decade", GroupByDecade(tables, hideUtility));
-   addSmart(Kind::ByEra, "by-era", "By Era", GroupByEra(tables, hideUtility));
+   addSmart(Kind::ByManufacturer, "by-mfr", "By Manufacturer", GroupByManufacturer(tables, hideUtility, hideBroken));
+   addSmart(Kind::ByDecade, "by-decade", "By Decade", GroupByDecade(tables, hideUtility, hideBroken));
+   addSmart(Kind::ByEra, "by-era", "By Era", GroupByEra(tables, hideUtility, hideBroken));
+   if (hideBroken)
+   {
+      // Always listed (even empty, like Favorites): the broken tables, and only they
+      std::vector<int> broken;
+      for (int i = 0; i < static_cast<int>(tables.size()); i++)
+         if (tables[i].broken)
+            broken.push_back(i);
+      Collection c;
+      c.kind = Kind::Broken;
+      c.id = "broken";
+      c.title = "Broken";
+      c.subtitle = broken.empty() ? "Tables the audit marks broken" : std::to_string(broken.size()) + (broken.size() == 1 ? " table the audit marks broken" : " tables the audit marks broken")
+         + " (kept out of the other collections until fixed or ignored)";
+      c.tables = SortedByTitle(tables, broken);
+      c.totalCount = static_cast<int>(c.tables.size());
+      top.push_back(std::move(c));
+   }
    if (hideUtility)
    {
       std::vector<int> utility;
       for (int i = 0; i < static_cast<int>(tables.size()); i++)
-         if (tables[i].utility)
+         if (tables[i].utility && !(hideBroken && tables[i].broken))
             utility.push_back(i);
       if (!utility.empty())
       {
