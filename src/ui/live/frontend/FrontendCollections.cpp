@@ -145,6 +145,7 @@ const char *KindIcon(Col::Kind kind)
    case Col::Kind::Folder: return ICON_LC_FOLDER;
    case Col::Kind::AllTables: return ICON_LC_GAMEPAD_2;
    case Col::Kind::Utility: return ICON_LC_SETTINGS;
+   case Col::Kind::Broken: return ICON_LC_TRIANGLE_ALERT;
    default: return ICON_LC_LAYERS;
    }
 }
@@ -227,6 +228,7 @@ struct CollectionsState
    int newDownloadsDays = -1;
    // Utility tables
    int showUtility = -1;
+   int brokenFolderSetting = -1;
    string utilityFolderName, utilityList;
    vector<char> utility; // Indexed like tables
    bool catalogRequested = false;
@@ -911,6 +913,12 @@ struct CollectionsState
          utilityList = settings.GetFrontend_UtilityTables();
          dirty = true;
       }
+      const int brokenFolder = settings.GetFrontend_BrokenTablesFolder() ? 1 : 0;
+      if (brokenFolder != brokenFolderSetting)
+      {
+         brokenFolderSetting = brokenFolder;
+         dirty = true;
+      }
    }
 
    void Rebuild()
@@ -986,6 +994,11 @@ struct CollectionsState
       options.showUtilityTables = settings.GetFrontend_ShowUtilityTables();
       options.utilityFolderName = settings.GetFrontend_UtilityFolderName();
       options.utilityTables = Col::ParseUtilityList(settings.GetFrontend_UtilityTables());
+      options.separateBrokenTables = settings.GetFrontend_BrokenTablesFolder();
+      brokenFolderSetting = options.separateBrokenTables ? 1 : 0;
+      // Broken tables: the cached audit status (ignored issues already left out) is Broken
+      for (size_t i = 0; i < tables.size(); i++)
+         tables[i].broken = Health::SharedCache().StatusOf(tablePaths[i]) == Health::Status::Broken;
       vector<string> rootPaths;
       for (const Col::Root &r : rootsNow)
          rootPaths.push_back(r.path);
@@ -1005,7 +1018,8 @@ struct CollectionsState
          if (hideUtility && tables[i].utility)
             continue;
          const Health::Status hs = Health::SharedCache().StatusOf(tablePaths[i]);
-         if (hs == Health::Status::Broken || hs == Health::Status::Warning)
+         // With the Broken folder on, broken tables are listed there instead
+         if (hs == Health::Status::Warning || (hs == Health::Status::Broken && !options.separateBrokenTables))
             attention.push_back(static_cast<int>(i));
       }
       attentionCount = static_cast<int>(attention.size());

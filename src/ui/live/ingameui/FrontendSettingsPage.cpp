@@ -125,6 +125,10 @@ void FrontendSettingsPage::BuildPage()
       []() { return g_settingsService.GetActiveSettings().GetFrontend_ShowUtilityTables(); }, //
       [](bool v) { g_settingsService.GetActiveSettings().SetFrontend_ShowUtilityTables(v, false); }));
    AddItem(std::make_unique<InGameUIItem>( //
+      Settings::m_propFrontend_BrokenTablesFolder, //
+      []() { return g_settingsService.GetActiveSettings().GetFrontend_BrokenTablesFolder(); }, //
+      [](bool v) { g_settingsService.GetActiveSettings().SetFrontend_BrokenTablesFolder(v, false); }));
+   AddItem(std::make_unique<InGameUIItem>( //
       Settings::m_propFrontend_UtilityFolderName, //
       [this]() { return g_settingsService.GetActiveSettings().GetFrontend_UtilityFolderName(); }, //
       [this](const string&, const string& v) { g_settingsService.GetActiveSettings().SetFrontend_UtilityFolderName(v, false); }));

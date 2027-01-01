@@ -1392,13 +1392,17 @@ void FrontendUI::UpdateNavView()
    const string utilityFolder = settings.GetFrontend_UtilityFolderName();
    const string utilityList = settings.GetFrontend_UtilityTables();
    const string utilityRoots = settings.GetFrontend_TableFolders();
-   if (!m_navViewDirty && filter == m_navFilter && sort == m_navSort && ascending == m_navSortAscending && ignoreArticles == m_navSortIgnoreThe && filterValue == m_navFilterValue
+   const int brokenFolder = settings.GetFrontend_BrokenTablesFolder() ? 1 : 0;
+   const uint64_t auditCompleted = brokenFolder ? VPX::TableHealth::SharedCache().Completed() : 0;
+   if (!m_navViewDirty && filter == m_navFilter && brokenFolder == m_navBrokenFolder && auditCompleted == m_navAuditCompleted && sort == m_navSort && ascending == m_navSortAscending && ignoreArticles == m_navSortIgnoreThe && filterValue == m_navFilterValue
       && showUtility == m_navShowUtility && utilityFolder == m_navUtilityFolder && utilityList == m_navUtilityList && utilityRoots == m_navUtilityRoots)
       return;
    m_navShowUtility = showUtility;
    m_navUtilityFolder = utilityFolder;
    m_navUtilityList = utilityList;
    m_navUtilityRoots = utilityRoots;
+   m_navBrokenFolder = brokenFolder;
+   m_navAuditCompleted = auditCompleted;
 
    // The selection is carried across the rebuild by table path, in the view ordering valid
    // before the rebuild
@@ -1422,6 +1426,12 @@ void FrontendUI::UpdateNavView()
       const vector<string> listed = VPX::Collections::ParseUtilityList(utilityList);
       const auto &entries = m_catalog.GetEntries();
       std::erase_if(m_viewOrder, [&](const int i) { return VPX::Collections::IsUtilityTable(PathToUTF8(entries[static_cast<size_t>(i)].tablePath), roots, utilityFolder, listed); });
+   }
+   if (brokenFolder)
+   {
+      // Broken tables (cached audit status, ignored issues left out) stay out of the classic wheel and its jukebox / attract mode
+      const auto &entries = m_catalog.GetEntries();
+      std::erase_if(m_viewOrder, [&](const int i) { return VPX::TableHealth::SharedCache().StatusOf(entries[static_cast<size_t>(i)].tablePath) == VPX::TableHealth::Status::Broken; });
    }
    m_navViewDirty = false;
    SelectPathInView(wanted);

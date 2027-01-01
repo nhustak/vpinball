@@ -170,6 +170,9 @@ private:
    // Utility tables hidden from the classic wheel (Show Utility Tables off)
    int m_navShowUtility = -1;
    string m_navUtilityFolder, m_navUtilityList, m_navUtilityRoots;
+   // Broken tables hidden from the classic wheel (Broken Tables Folder on); rebuilt when an audit finishes
+   int m_navBrokenFolder = -1;
+   uint64_t m_navAuditCompleted = 0;
 
    // Jukebox mode state machine and wake-only input capture
    void UpdateJukebox();
