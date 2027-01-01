@@ -68,6 +68,7 @@ enum class Kind : uint8_t
    Unrecognized,                                                                     // Downloads list: an unrecognized download (index = row)
    AssignDownload,                                                                   // Downloads list: "Assign to table..." of an unrecognized download
    InstallFilter,                                                                    // TopBar: Installed / Incomplete / Not installed quick filters (index = button)
+   HideOriginals,                                                                    // TopBar: hide fan-made original games (combines with every other filter)
 };
 
 Zone ZoneOf(Kind kind);

@@ -234,6 +234,20 @@ std::string FileEntry::AuthorsLabel(size_t maxAuthors) const
    return out;
 }
 
+bool Game::IsOriginal() const
+{
+   const auto isOriginalLabel = [](std::string_view text)
+   {
+      const std::string_view whitespace = " \t\r\n";
+      const size_t b = text.find_first_not_of(whitespace);
+      if (b == std::string_view::npos)
+         return false;
+      const size_t e = text.find_last_not_of(whitespace);
+      return ToLower(text.substr(b, e - b + 1)) == "original";
+   };
+   return originalFlag || isOriginalLabel(manufacturer) || isOriginalLabel(type);
+}
+
 bool Game::HasVpxTable() const
 {
    return std::any_of(tableFiles.begin(), tableFiles.end(), [](const FileEntry& f) { return f.IsVpx(); });
@@ -282,6 +296,12 @@ bool ParseCatalog(std::string_view jsonText, Catalog& outCatalog, std::string& o
       game.year = (year > 1800 && year < 3000) ? static_cast<int>(year) : 0;
       game.type = GetString(g, "type");
       game.theme = GetStringArray(g, "theme");
+      for (const char* key : { "original", "isOriginal" })
+      {
+         const auto flag = g.find(key);
+         if (flag != g.end() && flag->is_boolean() && flag->get<bool>())
+            game.originalFlag = true;
+      }
       game.updatedAt = GetInt64(g, "updatedAt");
       game.tableFiles = GetFiles(g, "tableFiles", outCatalog.skippedEntries);
       game.b2sFiles = GetFiles(g, "b2sFiles", outCatalog.skippedEntries);
@@ -449,6 +469,8 @@ std::vector<size_t> FilterGames(const Catalog& catalog, const Filter& filter)
    {
       const Game& g = catalog.games[i];
       if (filter.vpxOnly && !g.HasVpxTable())
+         continue;
+      if (filter.hideOriginals && g.IsOriginal())
          continue;
       if (!terms.empty())
       {

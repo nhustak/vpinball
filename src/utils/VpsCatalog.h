@@ -74,6 +74,7 @@ struct Game
    int year = 0; // 0 when unknown
    std::string type; // "SS", "EM", "PM", ...
    std::vector<std::string> theme;
+   bool originalFlag = false; // VPS game-level "original" / "isOriginal" boolean flag, when present
    std::vector<FileEntry> tableFiles;
    std::vector<FileEntry> b2sFiles;
    std::vector<FileEntry> romFiles;
@@ -87,6 +88,9 @@ struct Game
    int64_t updatedAt = 0;
 
    bool HasVpxTable() const;
+   // Fan-made game, not a recreation of a real machine: VPS manufacturer or type "Original"
+   // (case insensitive, surrounding whitespace ignored), or the VPS original flag. Never based on the name.
+   bool IsOriginal() const;
    // "Medieval Madness (Williams 1997)" style label
    std::string DisplayName() const;
 };
@@ -142,6 +146,7 @@ struct Filter
 {
    std::string query; // Space separated terms, all of which must match the name, manufacturer or year
    bool vpxOnly = true;
+   bool hideOriginals = false; // Leave out fan-made original games (Game::IsOriginal)
 };
 
 // Matching game indices, sorted by name (case insensitive) then year

@@ -4,6 +4,11 @@ Changes made in this fork (Visual Pinball X, Windows x64 BGFX builds). Upstream 
 
 The release workflow (`.github/workflows/fork-release.yml`) uses the section of the version being released as its release notes, so add a section here before cutting a release.
 
+## [v10.9.0-nh.49] - 2026-12-31
+
+### Added
+- **Table Browser: "Hide originals" filter.** A toggle next to the other quick filters hides fan-made original tables and keeps recreations of real machines. It uses the Virtual Pinball Spreadsheet metadata (manufacturer or type "Original", or the game's original flag), never the table's name. It combines with the search, VPX only, Hide installed, Downloads and the Installed / Incomplete / Not installed filters. Works with the keyboard, the cabinet buttons and the mouse, flashes when pressed and shows the new state and the number of games right away. Off by default, and kept while VPX runs like the other quick filters. "Find in Table Browser" clears it, as it does the other filters, so the requested table is shown.
+
 ## [v10.9.0-nh.46] - 2026-12-31
 
 ### Fixed
