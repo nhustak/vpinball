@@ -611,6 +611,8 @@ TEST_CASE("VpsCatalog: Big Trouble 1.7 merged into its 2022 folder still counts 
 
    std::error_code ec;
    fs::remove_all(root, ec);
+}
+
 namespace
 {
 std::vector<std::string> OriginalTestIds(const Catalog& c, const Filter& f)
