@@ -156,6 +156,9 @@
     <ClCompile Include="../../tests/core/test-tablebrowserlayout.cpp">
         <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="../../tests/core/test-browserimagesize.cpp">
+        <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="../../tests/core/test-downloadtracking.cpp">
         <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>

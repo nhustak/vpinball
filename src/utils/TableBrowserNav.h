@@ -68,6 +68,8 @@ enum class Kind : uint8_t
    Unrecognized,                                                                     // Downloads list: an unrecognized download (index = row)
    AssignDownload,                                                                   // Downloads list: "Assign to table..." of an unrecognized download
    InstallFilter,                                                                    // TopBar: Installed / Incomplete / Not installed quick filters (index = button)
+   PaneSplitter,                                                                     // Between the list and the details: drag bar for the pane split
+   ImageSplitter,                                                                    // Details: drag bar under the images (image area height)
 };
 
 Zone ZoneOf(Kind kind);
