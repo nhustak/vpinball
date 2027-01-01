@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <vector>
 #include <string_view>
 
 namespace VPX::TableBrowserLayout
@@ -33,6 +34,55 @@ struct Panes
    float detailsW = 0.f, detailsH = 0.f;
 };
 Panes ComputePanes(float availW, float availH, float dpi, float spacing);
+// Same, with the list share chosen by the user with the pane drag bar (percent of the usable body, 0 = automatic
+// default split). Clamped so both panes keep their minimum size.
+Panes ComputePanes(float availW, float availH, float dpi, float spacing, int listSharePercent);
+
+// Resizable image area of the details pane (the VPS screenshots) and the list / details split.
+// Sizes are stored in VPinballX.ini ([TableBrowser] ImageHeight = logical pixels at DPI 1, PaneListShare = percent).
+inline constexpr int kImageHeightDefault = 120; // The fixed thumbnail height before the area became resizable
+inline constexpr int kImageHeightMin = 60;
+inline constexpr int kImageHeightMax = 1600;
+inline constexpr int kImageHeightStep = 20;    // One keyboard / cabinet press
+inline constexpr int kPaneShareAuto = 0;
+inline constexpr int kPaneShareMin = 15;
+inline constexpr int kPaneShareMax = 75;
+inline constexpr int kPaneShareStep = 3;       // One keyboard / cabinet press
+inline constexpr unsigned kThumbnailTexSize = 768; // Loaded size of the small thumbnails
+
+int ClampImageHeight(int logicalHeight);
+int ClampPaneShare(int percent); // 0 stays 0 (automatic)
+// Image area height in pixels: the stored logical height scaled by DPI, never more than leaves room for the
+// text below it in the details pane (detailsH), never less than the minimum (unless the pane is tiny).
+float ImageAreaHeight(int logicalHeight, float dpi, float detailsH);
+// Largest logical height that still fits in this details pane (for the "already at its largest" feedback)
+int MaxImageHeightFor(float dpi, float detailsH);
+// One keyboard / cabinet step: direction > 0 grows the image area. Returns the new stored logical height.
+int StepImageHeight(int logicalHeight, int direction, float dpi, float detailsH);
+// One keyboard / cabinet step of the pane split: direction > 0 grows the details pane (images get wider).
+// currentShare: the share the list has now (percent), used when the stored share is automatic.
+int StepPaneShare(int storedShare, int currentShare, int direction);
+// Share (percent) of the list from a drag of the pane bar to listSize (pixels) of usable (pixels)
+int PaneShareFromDrag(float listSize, float usable);
+
+// Places the images of one strip inside areaW x areaH: as tall as the area allows, aspect kept, wrapping to more
+// rows when they do not fit side by side. Order is preserved.
+struct ImageStrip
+{
+   float imageH = 0.f;
+   int rows = 0;
+   struct Item
+   {
+      float w = 0.f, h = 0.f;
+      int row = 0;
+   };
+   std::vector<Item> items;
+};
+ImageStrip LayoutImageStrip(const std::vector<float>& aspects, float areaW, float areaH, float spacingX, float spacingY);
+
+// Texture size to load: the thumbnail size while the image is drawn no larger than it, the full-resolution art
+// (0 = no limit) once it is drawn larger, so enlarged images stay sharp.
+unsigned ScreenshotTexLimit(float drawnW, float drawnH, float framebufferScale);
 
 // A row made of an optional fixed leading column (state icon, version buttons), a flexible text column
 // (wrapped) and an optional fixed trailing column (button). When the text column would get narrower than

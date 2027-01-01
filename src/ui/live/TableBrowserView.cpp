@@ -20,6 +20,7 @@
 #include "imgui/imgui_stdlib.h"
 
 #include <algorithm>
+#include <cmath>
 #include <filesystem>
 #include <set>
 #include <utility>
@@ -444,6 +445,8 @@ void TableBrowserView::Apply(Command cmd, bool fromCabinet)
       return;
    }
    m_lastInput.OnKeyOrButton();
+   if (HandleSplitterCommand(cmd))
+      return;
    auto& service = TableBrowserService::GetInstance();
    const int previousRow = m_list.selected;
    switch (cmd)
@@ -843,25 +846,39 @@ void TableBrowserView::OpenFocusedResource()
       Notify("Select a table first"s, 3000, 2);
 }
 
-std::shared_ptr<Sampler> TableBrowserView::GetScreenshot(const std::string& url, bool& failed)
+std::shared_ptr<Sampler> TableBrowserView::GetScreenshot(const std::string& url, bool& failed, unsigned maxTexDimension)
 {
    Screenshot& slot = m_screenshots[url];
    slot.lastUsedFrame = m_frame;
    failed = slot.failed;
-   if (slot.sampler || slot.failed)
+   if (slot.failed)
+      return nullptr;
+   const auto side = [](const std::shared_ptr<Sampler>& s) { return static_cast<unsigned>(std::max(s->GetWidth(), s->GetHeight())); };
+   // Already loaded sharp enough: full resolution, the whole file, or at least the requested size
+   const bool sharper = maxTexDimension == 0 || maxTexDimension > slot.loadedLimit;
+   if (slot.sampler && (slot.fullSource || slot.loadedLimit == 0 || !sharper))
       return slot.sampler;
    std::filesystem::path path;
    switch (TableBrowserService::GetInstance().RequestImage(url, path))
    {
-   case TableBrowserService::ImageState::Loading: return nullptr;
-   case TableBrowserService::ImageState::Failed: slot.failed = failed = true; return nullptr;
+   case TableBrowserService::ImageState::Loading: return slot.sampler;
+   case TableBrowserService::ImageState::Failed:
+      if (slot.sampler)
+         return slot.sampler;
+      slot.failed = failed = true;
+      return nullptr;
    case TableBrowserService::ImageState::Ready: break;
    }
    std::shared_ptr<const BaseTexture> tex;
    if (m_player != nullptr && m_player->m_renderer != nullptr)
-      tex = BaseTexture::CreateFromFile(path, 768);
+      tex = BaseTexture::CreateFromFile(path, maxTexDimension);
    if (tex == nullptr)
    {
+      if (slot.sampler)
+      {
+         slot.fullSource = true; // Keep what is shown
+         return slot.sampler;
+      }
       // Unreadable / corrupt cached image: dropped so a later visit downloads it again
       std::error_code ec;
       std::filesystem::remove(path, ec);
@@ -869,6 +886,8 @@ std::shared_ptr<Sampler> TableBrowserView::GetScreenshot(const std::string& url,
       return nullptr;
    }
    slot.sampler = std::make_shared<Sampler>(m_player->m_renderer->m_renderDevice, "TableBrowserScreenshot"s, tex, false);
+   slot.loadedLimit = maxTexDimension;
+   slot.fullSource = maxTexDimension == 0 || side(slot.sampler) < maxTexDimension;
    return slot.sampler;
 }
 
@@ -922,15 +941,47 @@ void TableBrowserView::Render()
       const float statusH = ImGui::GetTextLineHeightWithSpacing() * static_cast<float>(status.size());
       const float bodyH = std::max(160.f * dpi, avail.y - HintsHeight(avail.x) - statusH - style.ItemSpacing.y);
       const bool narrow = avail.x < TableBrowserLayout::kStackBelowWidth * dpi;
-      const TableBrowserLayout::Panes panes = TableBrowserLayout::ComputePanes(avail.x, bodyH, dpi, narrow ? style.ItemSpacing.y : style.ItemSpacing.x);
+      const float barThickness = 10.f * dpi; // Drag bar between the list and the details
+      const int paneShare = TableBrowserLayout::ClampPaneShare(g_settingsService.GetAppSettings().GetTableBrowser_PaneListShare());
+      const TableBrowserLayout::Panes panes = TableBrowserLayout::ComputePanes(avail.x, bodyH, dpi, barThickness, paneShare);
+      m_bodyOriginX = ImGui::GetCursorScreenPos().x;
+      m_bodyOriginY = ImGui::GetCursorScreenPos().y;
+      m_paneUsable = panes.stacked ? panes.listH + panes.detailsH : panes.listW + panes.detailsW;
+      m_paneListShareNow = m_paneUsable > 0.f ? static_cast<int>(std::lround((panes.stacked ? panes.listH : panes.listW) / m_paneUsable * 100.f)) : 38;
 
       // Each pane is a child window: opaque background and its own clip rectangle, so neither draws into the other
       ImGui::PushStyleColor(ImGuiCol_ChildBg, PaneBackground());
       RenderList(panes.listW, panes.listH);
       if (!panes.stacked)
-         ImGui::SameLine();
+         ImGui::SameLine(0.f, 0.f);
+      {
+         float dragPos = 0.f;
+         bool doubleClicked = false;
+         const bool dragging = panes.stacked ? RenderSplitter(Kind::PaneSplitter, false, panes.listW, barThickness, dpi, dragPos, doubleClicked)
+                                             : RenderSplitter(Kind::PaneSplitter, true, panes.listH, barThickness, dpi, dragPos, doubleClicked);
+         if (doubleClicked)
+            ResetSplitter(Kind::PaneSplitter);
+         else if (dragging)
+         {
+            const float listSize = dragPos - (panes.stacked ? m_bodyOriginY : m_bodyOriginX);
+            const int share = TableBrowserLayout::PaneShareFromDrag(listSize, m_paneUsable);
+            if (share != paneShare && share > 0)
+            {
+               ChangePaneShare(share, "Dragged");
+               m_paneDragged = true;
+            }
+         }
+         if (m_paneDragged && ImGui::IsMouseReleased(ImGuiMouseButton_Left))
+         {
+            m_paneDragged = false;
+            SaveBrowserLayout();
+         }
+      }
+      if (!panes.stacked)
+         ImGui::SameLine(0.f, 0.f);
       if (ImGui::BeginChild("##tbDetails", ImVec2(panes.detailsW, panes.detailsH), ImGuiChildFlags_Borders, kNoNav))
       {
+         m_detailsPaneH = panes.detailsH;
          if (const Vps::Game* game = GetSelectedGame())
          {
             if (game->id != m_detailsGameId)
@@ -1350,56 +1401,158 @@ void TableBrowserView::RenderScreenshots(const Vps::Game& game, size_t tableInde
       ImGui::TextDisabled(ICON_LC_IMAGE " No screenshot on VPS");
       return;
    }
-   const float height = 120.f * dpi;
-   const float maxW = ImGui::GetContentRegionAvail().x;
-   float usedW = 0.f;
-   int shown = 0, failedCount = 0;
+   const ImGuiStyle& style = ImGui::GetStyle();
+   const int stored = TableBrowserLayout::ClampImageHeight(g_settingsService.GetAppSettings().GetTableBrowser_ImageHeight());
+   const float areaH = TableBrowserLayout::ImageAreaHeight(stored, dpi, m_detailsPaneH);
+   const float areaW = ImGui::GetContentRegionAvail().x;
+   m_imageAreaTop = ImGui::GetCursorScreenPos().y;
+   const float fbScale = ImGui::GetIO().DisplayFramebufferScale.x;
+
+   // First pass: the thumbnails (loaded ones give the aspect ratios)
+   struct Entry
+   {
+      std::string url;
+      std::shared_ptr<Sampler> sampler;
+   };
+   std::vector<Entry> entries;
+   int failedCount = 0;
    for (const std::string& url : urls)
    {
       bool failed = false;
-      const std::shared_ptr<Sampler> sampler = GetScreenshot(url, failed);
+      std::shared_ptr<Sampler> sampler = GetScreenshot(url, failed);
       if (failed)
       {
          failedCount++;
          continue;
       }
-      float w = height * 0.75f;
-      if (sampler && sampler->GetHeight() > 0)
-         w = height * static_cast<float>(sampler->GetWidth()) / static_cast<float>(sampler->GetHeight());
-      w = std::min(w, std::max(maxW - usedW, 40.f * dpi));
-      if (shown > 0)
-      {
-         if (usedW + w > maxW)
-            break;
-         ImGui::SameLine();
-      }
-      ImGui::PushID(4000000 + shown);
-      if (sampler)
-         ImGui::Image(sampler, ImVec2(w, height));
+      entries.push_back({ url, std::move(sampler) });
+   }
+   if (entries.empty())
+   {
+      if (failedCount > 0)
+         ImGui::TextDisabled(ICON_LC_IMAGE " Screenshots unavailable (offline?)");
       else
       {
-         // Placeholder while downloading
-         const ImVec2 pos = ImGui::GetCursorScreenPos();
-         ImDrawList* dl = ImGui::GetWindowDrawList();
-         dl->AddRect(pos, ImVec2(pos.x + w, pos.y + height), IM_COL32(128, 128, 128, 160), 4.f);
-         dl->AddText(ImVec2(pos.x + 6.f * dpi, pos.y + height * 0.5f - ImGui::GetTextLineHeight() * 0.5f), IM_COL32(160, 160, 160, 255), ICON_LC_IMAGE " Loading...");
-         ImGui::Dummy(ImVec2(w, height));
+         // Still downloading: keep the area so the drag bar does not jump
+         ImGui::Dummy(ImVec2(areaW, areaH));
+         ImGui::GetWindowDrawList()->AddText(ImVec2(ImGui::GetItemRectMin().x + 6.f * dpi, m_imageAreaTop + areaH * 0.5f), IM_COL32(160, 160, 160, 255), ICON_LC_IMAGE " Loading...");
       }
-      const bool clicked = ImGui::IsItemClicked();
-      if (m_lastInput.ShowTooltips() && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
-         ImGui::SetTooltip("%s", url.c_str());
-      m_screenshotUrls.push_back(url);
-      if (Control(Kind::Screenshot, shown, true, clicked))
-      {
-         m_previewUrl = url;
-         m_previewOpen = true;
-      }
-      ImGui::PopID();
-      usedW += w + ImGui::GetStyle().ItemSpacing.x;
-      shown++;
    }
-   if (shown == 0 && failedCount > 0)
-      ImGui::TextDisabled(ICON_LC_IMAGE " Screenshots unavailable (offline?)");
+   else
+   {
+      const auto aspectOf = [](const std::shared_ptr<Sampler>& smp) {
+         return smp && smp->GetHeight() > 0 ? static_cast<float>(smp->GetWidth()) / static_cast<float>(smp->GetHeight()) : 0.75f;
+      };
+      std::vector<float> aspects;
+      for (const Entry& e : entries)
+         aspects.push_back(aspectOf(e.sampler));
+      TableBrowserLayout::ImageStrip strip = TableBrowserLayout::LayoutImageStrip(aspects, areaW, areaH, style.ItemSpacing.x, style.ItemSpacing.y);
+      // Enlarged images load the full-resolution art instead of the thumbnail texture
+      bool relayout = false;
+      for (size_t i = 0; i < entries.size() && i < strip.items.size(); i++)
+      {
+         const unsigned limit = TableBrowserLayout::ScreenshotTexLimit(strip.items[i].w, strip.items[i].h, fbScale);
+         if (limit != TableBrowserLayout::kThumbnailTexSize)
+         {
+            bool failed = false;
+            if (std::shared_ptr<Sampler> sharp = GetScreenshot(entries[i].url, failed); sharp && sharp != entries[i].sampler)
+            {
+               entries[i].sampler = std::move(sharp);
+               relayout = true;
+            }
+         }
+      }
+      if (relayout)
+      {
+         aspects.clear();
+         for (const Entry& e : entries)
+            aspects.push_back(aspectOf(e.sampler));
+         strip = TableBrowserLayout::LayoutImageStrip(aspects, areaW, areaH, style.ItemSpacing.x, style.ItemSpacing.y);
+      }
+
+      const ImVec2 origin(ImGui::GetCursorScreenPos().x, m_imageAreaTop);
+      const float rowsH = static_cast<float>(strip.rows) * strip.imageH + static_cast<float>(std::max(strip.rows - 1, 0)) * style.ItemSpacing.y;
+      float rowTop = origin.y + std::max(0.f, (areaH - rowsH) * 0.5f);
+      int row = 0;
+      float x = origin.x;
+      // Centre each row horizontally
+      const auto rowWidth = [&](int r) {
+         float w = 0.f;
+         int n = 0;
+         for (const auto& it : strip.items)
+            if (it.row == r)
+            {
+               w += it.w;
+               n++;
+            }
+         return w + static_cast<float>(std::max(n - 1, 0)) * style.ItemSpacing.x;
+      };
+      x = origin.x + std::max(0.f, (areaW - rowWidth(0)) * 0.5f);
+      int shown = 0;
+      for (size_t i = 0; i < entries.size() && i < strip.items.size(); i++)
+      {
+         const auto& it = strip.items[i];
+         if (it.row != row)
+         {
+            row = it.row;
+            rowTop += strip.imageH + style.ItemSpacing.y;
+            x = origin.x + std::max(0.f, (areaW - rowWidth(row)) * 0.5f);
+         }
+         ImGui::SetCursorScreenPos(ImVec2(x, rowTop));
+         ImGui::PushID(4000000 + shown);
+         const std::shared_ptr<Sampler>& sampler = entries[i].sampler;
+         if (sampler)
+            ImGui::Image(sampler, ImVec2(it.w, it.h));
+         else
+         {
+            // Placeholder while downloading
+            const ImVec2 pos = ImGui::GetCursorScreenPos();
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            dl->AddRect(pos, ImVec2(pos.x + it.w, pos.y + it.h), IM_COL32(128, 128, 128, 160), 4.f);
+            dl->AddText(ImVec2(pos.x + 6.f * dpi, pos.y + it.h * 0.5f - ImGui::GetTextLineHeight() * 0.5f), IM_COL32(160, 160, 160, 255), ICON_LC_IMAGE " Loading...");
+            ImGui::Dummy(ImVec2(it.w, it.h));
+         }
+         const bool clicked = ImGui::IsItemClicked();
+         if (m_lastInput.ShowTooltips() && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
+            ImGui::SetTooltip("%s", entries[i].url.c_str());
+         m_screenshotUrls.push_back(entries[i].url);
+         if (Control(Kind::Screenshot, shown, true, clicked))
+         {
+            m_previewUrl = entries[i].url;
+            m_previewOpen = true;
+         }
+         ImGui::PopID();
+         x += it.w + style.ItemSpacing.x;
+         shown++;
+      }
+      // The area keeps its height whatever the images: the drag bar sits right under it
+      ImGui::SetCursorScreenPos(ImVec2(origin.x, m_imageAreaTop));
+      ImGui::Dummy(ImVec2(areaW, areaH));
+   }
+
+   // Drag bar under the images
+   {
+      float dragPos = 0.f;
+      bool doubleClicked = false;
+      const bool dragging = RenderSplitter(Kind::ImageSplitter, false, ImGui::GetContentRegionAvail().x, 10.f * dpi, dpi, dragPos, doubleClicked);
+      if (doubleClicked)
+         ResetSplitter(Kind::ImageSplitter);
+      else if (dragging)
+      {
+         const int logical = static_cast<int>(std::lround((dragPos - m_imageAreaTop) / std::max(dpi, 0.1f)));
+         const int clamped = std::min(TableBrowserLayout::ClampImageHeight(logical), std::max(TableBrowserLayout::MaxImageHeightFor(dpi, m_detailsPaneH), TableBrowserLayout::kImageHeightMin));
+         if (clamped != stored)
+         {
+            ChangeImageHeight(clamped, "Dragged");
+            m_imageDragged = true;
+         }
+      }
+      if (m_imageDragged && ImGui::IsMouseReleased(ImGuiMouseButton_Left))
+      {
+         m_imageDragged = false;
+         SaveBrowserLayout();
+      }
+   }
 }
 
 void TableBrowserView::RenderChecklist(const Vps::Game& game, size_t tableIndex)
@@ -1663,6 +1816,162 @@ namespace
    }
 }
 
+
+bool TableBrowserView::RenderSplitter(Kind kind, bool vertical, float length, float thickness, float dpi, float& dragPos, bool& doubleClicked)
+{
+   ImGui::PushID(kind == Kind::PaneSplitter ? "##tbPaneSplitter" : "##tbImageSplitter");
+   const ImVec2 size = vertical ? ImVec2(thickness, length) : ImVec2(length, thickness);
+   ImGui::InvisibleButton("##bar", ImVec2(std::max(size.x, 1.f), std::max(size.y, 1.f)));
+   const bool hovered = ImGui::IsItemHovered();
+   const bool active = ImGui::IsItemActive();
+   if (hovered || active)
+      ImGui::SetMouseCursor(vertical ? ImGuiMouseCursor_ResizeEW : ImGuiMouseCursor_ResizeNS);
+   doubleClicked = hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
+   const bool clicked = ImGui::IsItemClicked(ImGuiMouseButton_Left);
+   // Registered in the focus order: highlighted when focused, a click focuses it (never changes the list selection)
+   Control(kind, 0, true, clicked && !doubleClicked);
+   if (clicked && !doubleClicked)
+      Notify(kind == Kind::ImageSplitter
+            ? "Image size bar: drag it up / down, or Left / Right (flippers) while it is focused. Double-click or Enter / Start resets it"s
+            : "List / details size bar: drag it, or Left / Right (flippers) while it is focused. Double-click or Enter / Start resets it"s,
+         5000, 1);
+
+   const ImVec2 mn = ImGui::GetItemRectMin(), mx = ImGui::GetItemRectMax();
+   ImDrawList* dl = ImGui::GetWindowDrawList();
+   const bool focused = m_focus.IsFocused(kind, 0);
+   const ImU32 bg = active ? IM_COL32(255, 200, 90, 255) : hovered ? IM_COL32(120, 150, 200, 255) : focused ? IM_COL32(70, 110, 170, 255) : IM_COL32(60, 64, 74, 255);
+   dl->AddRectFilled(mn, mx, bg, 3.f * dpi);
+   // Grip: three short lines in the middle
+   const ImU32 grip = IM_COL32(230, 230, 230, 230);
+   const float cx = 0.5f * (mn.x + mx.x), cy = 0.5f * (mn.y + mx.y);
+   for (int i = -1; i <= 1; i++)
+   {
+      const float o = static_cast<float>(i) * 3.f * dpi;
+      if (vertical)
+         dl->AddLine(ImVec2(cx + o, cy - 18.f * dpi), ImVec2(cx + o, cy + 18.f * dpi), grip, 1.5f * dpi);
+      else
+         dl->AddLine(ImVec2(cx - 18.f * dpi, cy + o), ImVec2(cx + 18.f * dpi, cy + o), grip, 1.5f * dpi);
+   }
+   ImGui::PopID();
+   if (active && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 1.f))
+   {
+      const ImVec2 m = ImGui::GetIO().MousePos;
+      dragPos = vertical ? m.x : m.y;
+      return true;
+   }
+   return false;
+}
+
+void TableBrowserView::SaveBrowserLayout()
+{
+   g_settingsService.GetAppSettings().Save();
+}
+
+void TableBrowserView::ChangeImageHeight(int newHeight, const std::string& why)
+{
+   newHeight = TableBrowserLayout::ClampImageHeight(newHeight);
+   Settings& settings = g_settingsService.GetAppSettings();
+   const int before = TableBrowserLayout::ClampImageHeight(settings.GetTableBrowser_ImageHeight());
+   settings.SetTableBrowser_ImageHeight(newHeight, false);
+   m_flash = Element { Kind::ImageSplitter, 0, true };
+   m_flashMs = NowMs();
+   if (newHeight == before)
+      Notify(std::format("Image area is already at its {} size ({})", newHeight <= TableBrowserLayout::kImageHeightMin ? "smallest" : "largest", newHeight), 3000, 2);
+   else
+      Notify(std::format("{}: image area height {} (was {})", why, newHeight, before), 3000, 1);
+}
+
+void TableBrowserView::ChangePaneShare(int newShare, const std::string& why)
+{
+   newShare = TableBrowserLayout::ClampPaneShare(newShare);
+   Settings& settings = g_settingsService.GetAppSettings();
+   const int before = m_paneListShareNow;
+   settings.SetTableBrowser_PaneListShare(newShare, false);
+   m_flash = Element { Kind::PaneSplitter, 0, true };
+   m_flashMs = NowMs();
+   if (newShare == before)
+      Notify(std::format("The list / details split is already at its limit (list {}%)", before), 3000, 2);
+   else
+      Notify(std::format("{}: list {}% / details {}%", why, newShare, 100 - newShare), 3000, 1);
+}
+
+void TableBrowserView::ResetSplitter(Kind kind)
+{
+   Settings& settings = g_settingsService.GetAppSettings();
+   if (kind == Kind::ImageSplitter)
+   {
+      settings.SetTableBrowser_ImageHeight(TableBrowserLayout::kImageHeightDefault, false);
+      Notify(std::format("Image area reset to its default height ({})", TableBrowserLayout::kImageHeightDefault), 3000, 1);
+   }
+   else
+   {
+      settings.SetTableBrowser_PaneListShare(TableBrowserLayout::kPaneShareAuto, false);
+      Notify("List / details split reset to the default"s, 3000, 1);
+   }
+   m_flash = Element { kind, 0, true };
+   m_flashMs = NowMs();
+   SaveBrowserLayout();
+}
+
+bool TableBrowserView::HandleSplitterCommand(Command cmd)
+{
+   const auto f = m_focus.Focused();
+   if (!f || (f->kind != Kind::ImageSplitter && f->kind != Kind::PaneSplitter) || m_previewOpen)
+      return false;
+   const bool image = f->kind == Kind::ImageSplitter;
+   const float dpi = m_liveUI.GetDPI();
+   Settings& settings = g_settingsService.GetAppSettings();
+   int direction = 0;
+   switch (cmd)
+   {
+   case Command::MoveLeft: direction = -1; break;
+   case Command::StepPrev:
+      direction = -1;
+      break;
+   case Command::MoveRight:
+   case Command::StepNext: direction = 1; break;
+   case Command::Activate:
+      ResetSplitter(f->kind);
+      return true;
+   default:
+      // Up / Down, MagnaSaves (page), Tab, Back...: move the focus off the bar as usual
+      return false;
+   }
+   if (image)
+   {
+      const int current = TableBrowserLayout::ClampImageHeight(settings.GetTableBrowser_ImageHeight());
+      const int next = TableBrowserLayout::StepImageHeight(current, direction, dpi, m_detailsPaneH);
+      if (next == current)
+      {
+         m_flash = Element { Kind::ImageSplitter, 0, true };
+         m_flashMs = NowMs();
+         Notify(std::format("Image area is already at its {} size ({})", direction < 0 ? "smallest" : "largest", current), 3000, 2);
+      }
+      else
+      {
+         ChangeImageHeight(next, direction > 0 ? "Bigger images" : "Smaller images");
+         SaveBrowserLayout();
+      }
+   }
+   else
+   {
+      const int stored = TableBrowserLayout::ClampPaneShare(settings.GetTableBrowser_PaneListShare());
+      const int next = TableBrowserLayout::StepPaneShare(stored, m_paneListShareNow, direction);
+      if (next == m_paneListShareNow)
+      {
+         m_flash = Element { Kind::PaneSplitter, 0, true };
+         m_flashMs = NowMs();
+         Notify(std::format("The list / details split is already at its limit (list {}%)", m_paneListShareNow), 3000, 2);
+      }
+      else
+      {
+         ChangePaneShare(next, direction > 0 ? "Wider details (bigger images)" : "Wider list");
+         SaveBrowserLayout();
+      }
+   }
+   return true;
+}
+
 void TableBrowserView::RenderPreview(float dpi)
 {
    const auto f = m_focus.Focused();
@@ -1672,7 +1981,7 @@ void TableBrowserView::RenderPreview(float dpi)
    if (BeginOverlay("##tbPreview", ImVec2(0.f, 0.f)))
    {
       bool failed = false;
-      const std::shared_ptr<Sampler> sampler = m_previewUrl.empty() ? nullptr : GetScreenshot(m_previewUrl, failed);
+      const std::shared_ptr<Sampler> sampler = m_previewUrl.empty() ? nullptr : GetScreenshot(m_previewUrl, failed, 0);
       const float maxH = io.DisplaySize.y * 0.8f, maxW = io.DisplaySize.x * 0.85f;
       if (sampler && sampler->GetHeight() > 0)
       {

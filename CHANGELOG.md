@@ -9,6 +9,14 @@ The release workflow (`.github/workflows/fork-release.yml`) uses the section of 
 ### Added
 - **Table Browser: "Hide originals" filter.** A toggle next to the other quick filters hides fan-made original tables and keeps recreations of real machines. It uses the Virtual Pinball Spreadsheet metadata (manufacturer or type "Original", or the game's original flag), never the table's name. It combines with the search, VPX only, Hide installed, Downloads and the Installed / Incomplete / Not installed filters. Works with the keyboard, the cabinet buttons and the mouse, flashes when pressed and shows the new state and the number of games right away. Off by default, and kept while VPX runs like the other quick filters. "Find in Table Browser" clears it, as it does the other filters, so the requested table is shown.
 
+## [v10.9.0-nh.48] - 2026-12-31
+
+### Added
+- **Resizable image area in the Table Browser.** A drag bar with a visible grip sits right under the VPS images in the details pane. Drag it down to make the images much taller, or up to make them smaller; the mouse shows a resize cursor over it. The images grow with the area and keep their proportions, and when they no longer fit side by side they wrap onto more rows. Once an image is drawn larger than the small thumbnail texture, the full-resolution art is loaded so it stays sharp. Double-clicking the bar puts the images back to their original size.
+- **The bar between the game list and the details pane is a drag bar too**, so the details pane (and the images in it) can be made wider. Double-clicking it restores the default split.
+- **Keyboard and cabinet:** both bars are in the focus order. With a bar focused, Left / Right or the flippers resize it one step at a time, and Enter / Start resets it; Up / Down or the MagnaSaves move the focus off the bar. Every change shows a message in the browser's status band (for example "Bigger images: image area height 140 (was 120)"), and a press at the limit says so.
+- The sizes are saved in VPinballX.ini under [TableBrowser] as ImageHeight (60 to 1600, default 120) and PaneListShare (percent, 0 = default split).
+- Unit tests: size clamping, limits, the keyboard / cabinet steps, the pane split on landscape and rotated portrait screens, the image strip layout and aspect fit, and the texture size chosen when enlarged.
 ## [v10.9.0-nh.47] - 2026-12-31
 
 ### Changed
