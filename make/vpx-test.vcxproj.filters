@@ -161,6 +161,9 @@
     <ClCompile Include="../../tests/core/test-tablebrowserlayout.cpp">
       <Filter>core</Filter>
     </ClCompile>
+    <ClCompile Include="../../tests/core/test-browserimagesize.cpp">
+      <Filter>core</Filter>
+    </ClCompile>
     <ClCompile Include="../../tests/core/test-downloadtracking.cpp">
       <Filter>core</Filter>
     </ClCompile>

@@ -24,6 +24,8 @@ PropString(TableBrowser, PupVideosFolder, "PUP Packs Folder"s, "PUPVideos folder
 PropBool(TableBrowser, ShowScreenshots, "Show Screenshots"s, "Download and show the VPS screenshots of the selected game in the table browser"s, true);
 PropString(TableBrowser, SevenZipPath, "7-Zip Path"s, "7-Zip executable (7z.exe) or its folder, used to unpack the .rar downloads the built-in reader can't (solid RAR4, multi-volume). Empty finds an installed 7-Zip (registry, Program Files, PATH)"s, ""s);
 PropString(TableBrowser, CachePath, "Catalog Cache Folder"s, "Folder holding the cached VPS catalog (vpsdb.json). Empty uses a 'vps' folder in the VPX preferences folder"s, ""s);
+PropInt(TableBrowser, ImageHeight, "Image Area Height"s, "Height of the image area in the Table Browser details pane, in pixels at 100% scaling. Changed by dragging the bar under the images, or with Left/Right / the flippers while that bar is focused; double-click or Enter/Start on the bar resets it"s, 60, 1600, 120);
+PropInt(TableBrowser, PaneListShare, "List Pane Share"s, "Share of the Table Browser (percent) used by the game list, set by dragging the bar between the list and the details. 0 uses the default split; double-click or Enter/Start on the bar resets it"s, 0, 75, 0);
 
 // Remote Control (MCP): built-in Model Context Protocol server (docs/mcp.md)
 PropBool(Mcp, Enabled, "Enabled"s, "Run the built-in MCP server so an AI assistant on this PC can inspect and fix tables, downloads, logs and settings (localhost only unless Allow LAN is on)"s, true);

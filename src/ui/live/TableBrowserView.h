@@ -110,7 +110,16 @@ private:
    void GetIt(const Vps::Game& game, size_t tableIndex, bool includeOptional);
    void OpenFocusedResource();
    size_t ChecklistTable(const Vps::Game& game) const;
-   std::shared_ptr<Sampler> GetScreenshot(const std::string& url, bool& failed);
+   // maxTexDimension: largest texture side to load (kThumbnailTexSize for thumbnails, 0 = full-resolution art)
+   std::shared_ptr<Sampler> GetScreenshot(const std::string& url, bool& failed, unsigned maxTexDimension = TableBrowserLayout::kThumbnailTexSize);
+   // Drag bar: vertical = a vertical bar dragged left / right (pane split side by side), else a horizontal bar dragged up / down.
+   // dragPos: mouse position along the drag axis. Returns true while it is being dragged, with the mouse position.
+   bool RenderSplitter(TableBrowserNav::Kind kind, bool vertical, float length, float thickness, float dpi, float& dragPos, bool& doubleClicked);
+   bool HandleSplitterCommand(TableBrowserNav::Command cmd); // Focused size bar: flippers / Left / Right resize, Enter / Start resets
+   void ChangeImageHeight(int newHeight, const std::string& why);
+   void ChangePaneShare(int newShare, const std::string& why);
+   void ResetSplitter(TableBrowserNav::Kind kind);
+   void SaveBrowserLayout();
    void ToggleVpxOnly();
    void ToggleHideInstalled();
    void ToggleDownloadsOnly();
@@ -182,6 +191,8 @@ private:
       std::shared_ptr<Sampler> sampler;
       bool failed = false;
       uint64_t lastUsedFrame = 0;
+      unsigned loadedLimit = 0; // maxTexDimension the texture was loaded with (0 = full resolution)
+      bool fullSource = false;  // The texture has the full resolution of the cached file (nothing sharper to load)
    };
    std::unordered_map<std::string, Screenshot> m_screenshots;
    std::string m_previewUrl;
@@ -189,6 +200,14 @@ private:
    std::string m_checklistGameId;
    std::string m_checklistTableId;
    std::string m_detailsGameId;
+   // Resizable image area and pane split
+   float m_detailsPaneH = 0.f;    // Height of the details pane this frame
+   float m_imageAreaTop = 0.f;    // Screen y of the top of the image area
+   float m_bodyOriginX = 0.f, m_bodyOriginY = 0.f; // Screen position of the body (list + details)
+   float m_paneUsable = 0.f;      // Body size along the split axis minus the drag bar
+   int m_paneListShareNow = 38;   // Share of the list now (percent), for the first keyboard step from the automatic split
+   bool m_imageDragged = false;   // Drag bar moved during the current drag: saved when released
+   bool m_paneDragged = false;
 
    std::shared_ptr<const Vps::Catalog> m_catalog;
    std::string m_query;
