@@ -62,6 +62,19 @@ namespace
       return parts;
    }
 
+   // First count parts of a split path joined with '/'
+   std::string JoinPath(const std::vector<std::string>& parts, size_t count)
+   {
+      std::string out;
+      for (size_t i = 0; i < count && i < parts.size(); i++)
+      {
+         if (!out.empty())
+            out += '/';
+         out += parts[i];
+      }
+      return out;
+   }
+
    std::string FileNameOf(std::string_view path)
    {
       const size_t slash = path.find_last_of('/');
@@ -471,7 +484,19 @@ std::vector<PackPlan> PlanPacks(const std::vector<std::string>& sanitizedEntries
          continue;
       const std::string name = ToLower(FileNameOf(e));
       if (name == "screens.pup")
-         keepShortest(pupRoot, DirOf(e));
+      {
+         // Some packs (Aliens "alienspupver") ship screens.pup only in <pack>/PuP-Pack_Options/<option>/.
+         // The pack is the folder above PuP-Pack_Options, not the option folder.
+         std::string dir = DirOf(e);
+         const std::vector<std::string> parts = SplitPath(dir);
+         for (size_t i = 0; i < parts.size(); i++)
+            if (IEquals(parts[i], "PuP-Pack_Options"))
+            {
+               dir = i == 0 ? std::string() : JoinPath(parts, i) + '/';
+               break;
+            }
+         keepShortest(pupRoot, dir);
+      }
       else if (name == "altsound.csv" || name == "g-sound.csv")
          keepShortest(soundRoot, DirOf(e));
       else if (std::any_of(kColorExtensions.begin(), kColorExtensions.end(), [&](const char* ext) { return name.size() > std::strlen(ext) && name.ends_with(ext); }))

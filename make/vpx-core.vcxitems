@@ -1267,6 +1267,9 @@
     <ClCompile Include="$(SolutionDir)/../../src/utils/TableMerge.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../src/utils/PupPackRepair.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="$(SolutionDir)/../../src/utils/AuditIgnore.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
@@ -2656,6 +2659,7 @@
     <ClInclude Include="$(SolutionDir)/../../src/utils/CollectionsModel.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/CollectionsMouse.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/TableMerge.h" />
+    <ClInclude Include="$(SolutionDir)/../../src/utils/PupPackRepair.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/AuditIgnore.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/GetItFeedback.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/UpdatePromptModel.h" />

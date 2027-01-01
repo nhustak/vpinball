@@ -3,6 +3,7 @@
 // Standalone (no precompiled header): shared with the unit tests
 
 #include "TableImporter.h"
+#include "PupPackRepair.h"
 #include "ImportTransaction.h"
 #include "DownloadMatch.h"
 #include "TableHealthAudit.h"
@@ -1158,6 +1159,11 @@ ImportResult ImportDownload(const fs::path& downloadPath, const ImportSettings& 
          packNotes += std::string(TableKit::PackLabel(plans[p].kind)) + ' ' + plans[p].targetName;
       }
    Summarize(r, packNotes);
+    // PUP packs whose screens.pup only exists in PuP-Pack_Options, or whose folder name differs from the
+    // cPuPPack name of the table script: put the pack at pupvideos/<cPuPPack> (never overwrites)
+    if (!r.tableFolder.empty())
+       for (const std::string& line : PupPackRepair::RepairTableFolder(r.tableFolder, { downloadPath.parent_path() }, settings.pupVideosFolder, downloadPath))
+          r.message += " - " + line;
    if (r.unpackedWithSevenZip)
       r.message += " (unpacked with 7-Zip)";
    return r;

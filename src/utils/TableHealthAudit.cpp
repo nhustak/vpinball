@@ -679,6 +679,19 @@ ScriptFacts AnalyzeScript(std::string_view script)
       return false;
    };
    facts.mentionsPup = wordInCode("pinup") || wordInCode("pinupplayer") || wordInCode("pup") || wordInCode("pupvideos");
+   if (const auto it = consts.find("cpuppack"); it != consts.end())
+       facts.pupPackName = Trim(it->second);
+   // ROM sets the script names through Controller.Games("<rom>"): PUP tables often start PinMAME with an alias
+    // (Aliens: cGameName = "alienspupver", aliased to sorcr_l1) and address the real ROM set in Games(...)
+   for (const Statement& st : statements)
+      for (size_t k = 0; k + 3 < st.size(); k++)
+         if (st[k].type == Token::Type::Ident && st[k].text == "games" && st[k + 1].type == Token::Type::LParen && st[k + 2].type == Token::Type::String
+            && st[k + 3].type == Token::Type::RParen)
+         {
+            const std::string rom = CleanRom(st[k + 2].text);
+            if (!rom.empty() && std::ranges::find(facts.referencedRoms, rom) == facts.referencedRoms.end())
+               facts.referencedRoms.push_back(rom);
+          }
    return facts;
 }
 
@@ -1291,29 +1304,77 @@ Report Audit(const Folders& folders, const AuditOptions& options)
    r.usesB2S = facts.usesB2S;
 
    // ROM
+   std::string pupAliasRom; // Real ROM set behind a cGameName that is only a PinMAME alias named like the PUP pack
    if (!facts.romName.empty())
    {
-      std::optional<fs::path> found;
-      for (const fs::path& dir : folders.romFolders)
+      const auto findRom = [&](const std::string& rom) -> std::optional<fs::path>
       {
-         for (const char* ext : { ".zip", ".7z" })
-            if (const auto p = FindFileNoCase(dir, facts.romName + ext))
-            {
-               found = p;
-               break;
-            }
-         // Some sets are stored unzipped in a folder named after the ROM
-         if (!found)
-            if (const auto d = FindDirNoCase(dir, facts.romName); d && DirHasAnyFile(*d))
-               found = d;
-         if (found)
+         for (const fs::path& dir : folders.romFolders)
          {
-            r.romFoundIn = FromPath(dir);
-            break;
+            for (const char* ext : { ".zip", ".7z" })
+               if (FindFileNoCase(dir, rom + ext))
+                  return dir;
+            // Some sets are stored unzipped in a folder named after the ROM
+            if (const auto d = FindDirNoCase(dir, rom); d && DirHasAnyFile(*d))
+               return dir;
          }
+         return std::nullopt;
+      };
+      std::optional<fs::path> found = findRom(facts.romName);
+      // cGameName equals the PUP pack name (cPuPPack): the table starts PinMAME with an alias of that name
+      // (VPMAlias.txt maps it to the real set). When the alias file is missing, the ROM set the script
+      // addresses with Games("<rom>") stands in for it, so an installed sorcr_l1 is not "Missing ROM alienspupver".
+      if (!found && !facts.pupPackName.empty() && Lower(facts.pupPackName) == facts.romName)
+      {
+         std::vector<fs::path> aliasFiles;
+         for (const fs::path& dir : folders.romFolders)
+            if (!dir.empty())
+               aliasFiles.push_back(dir.parent_path() / "VPMAlias.txt");
+         for (const fs::path& f : aliasFiles)
+         {
+            std::ifstream in(f, std::ios::binary);
+            if (!in)
+               continue;
+            std::string line;
+            while (std::getline(in, line))
+            {
+               const size_t comma = line.find(',');
+               if (comma == std::string::npos)
+                  continue;
+               const std::string from = Lower(Trim(line.substr(0, comma)));
+               std::string to = Trim(line.substr(comma + 1));
+               if (const size_t cut = to.find_first_of(", \t\r"); cut != std::string::npos)
+                  to = to.substr(0, cut);
+               to = Lower(to);
+               if (from == facts.romName && !to.empty())
+                  if (const auto d = findRom(to))
+                  {
+                     found = d;
+                     pupAliasRom = to;
+                  }
+               if (found)
+                  break;
+            }
+            if (found)
+               break;
+         }
+         if (!found)
+            for (const std::string& rom : facts.referencedRoms)
+               if (rom != facts.romName)
+                  if (const auto d = findRom(rom))
+                  {
+                     found = d;
+                     pupAliasRom = rom;
+                     break;
+                  }
       }
       if (found)
-         r.notes.push_back("ROM " + facts.romName + " found in " + r.romFoundIn);
+         r.romFoundIn = FromPath(*found);
+      if (found)
+         if (pupAliasRom.empty())
+            r.notes.push_back("ROM " + facts.romName + " found in " + r.romFoundIn);
+         else
+            r.notes.push_back("ROM " + pupAliasRom + " found in " + r.romFoundIn + " (" + facts.romName + " is the table's PinMAME alias / PUP pack name)");
       else
       {
          std::string searched;
@@ -1413,10 +1474,15 @@ Report Audit(const Folders& folders, const AuditOptions& options)
          add(Severity::Info, Kind::AltColor, facts.romName, "Alt color pack not installed",
             "The script mentions alt color (Serum / Pin2DMD), but no pinmame/altcolor/" + facts.romName + " folder was found. Optional.", Action::FindInBrowser, tableFolder,
             options.tableTitle.empty() ? stem : options.tableTitle);
-      if (facts.mentionsPup && !packPresent(folders.pupFolders, facts.romName))
-         add(Severity::Info, Kind::PupPack, facts.romName, "PUP pack not installed",
-            "The script mentions PinUP Player, but no pupvideos/" + facts.romName + " folder was found. Optional.", Action::FindInBrowser, tableFolder,
-            options.tableTitle.empty() ? stem : options.tableTitle);
+      if (facts.mentionsPup)
+      {
+         // The PUP plugin opens pupvideos/<name the script passes to B2SInit>, which is cPuPPack when the script sets it
+         const std::string pack = facts.pupPackName.empty() ? facts.romName : Lower(facts.pupPackName);
+         if (!packPresent(folders.pupFolders, pack))
+            add(Severity::Info, Kind::PupPack, pack, "PUP pack not installed",
+               "The script mentions PinUP Player, but no pupvideos/" + pack + " folder was found. Optional.", Action::FindInBrowser, tableFolder,
+               options.tableTitle.empty() ? stem : options.tableTitle);
+      }
    }
 
    if (r.Count(Severity::Broken) > 0)

@@ -2,6 +2,7 @@
 
 #include "core/stdafx.h"
 #include "TableBrowserService.h"
+#include "PupPackRepair.h"
 #include "ExitGuard.h"
 #include "ImportTransaction.h"
 #include "TableMerge.h"
@@ -1158,6 +1159,9 @@ void TableBrowserService::LoadTrackingAndResume(const WatchConfig& config)
       PLOGI << "TableBrowser: cleared " << cleared << (cleared == 1 ? " download folder" : " download folders") << " that belonged to a different release of the same title";
    const size_t expired = DownloadTracking::PruneExpired(state, NowMs());
    MergeSplitTables(config, state);
+   // PUP packs imported into the wrong folder by earlier versions (Aliens: pupvideos/Option4-2screenDMDonBG)
+   for (const std::string& line : PupPackRepair::RepairAll(config.import.tableRoot, { config.downloadsFolder }, config.import.pupVideosFolder))
+      PLOGI << "TableBrowser: " << line;
 
    // Imports cut short by a quit / crash: finish (commit had started) or roll back and import again
    const TableImport::ImportTransaction::Recovery recovery = TableImport::ImportTransaction::Recover(JournalFolderFromSettings());

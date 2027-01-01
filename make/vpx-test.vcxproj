@@ -141,6 +141,9 @@
     <ClCompile Include="../../tests/core/test-tablehealthaudit.cpp">
         <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="../../tests/core/test-alienspup.cpp">
+        <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="../../tests/core/test-inputlayers.cpp">
         <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>

@@ -1323,6 +1323,9 @@
     <ClCompile Include="$(SolutionDir)/../../src/utils/TableMerge.cpp">
       <Filter>utils</Filter>
     </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../src/utils/PupPackRepair.cpp">
+      <Filter>utils</Filter>
+    </ClCompile>
     <ClCompile Include="$(SolutionDir)/../../src/utils/AuditIgnore.cpp">
       <Filter>utils</Filter>
     </ClCompile>

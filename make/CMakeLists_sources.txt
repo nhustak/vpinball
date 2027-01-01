@@ -658,7 +658,9 @@ set(VPX_SOURCES
    src/utils/FrontendNotices.cpp
    src/utils/CollectionsMouse.h
    src/utils/TableMerge.cpp
+   src/utils/PupPackRepair.cpp
    src/utils/TableMerge.h
+   src/utils/PupPackRepair.h
    src/utils/AuditIgnore.cpp
    src/utils/AuditIgnore.h
    src/utils/GetItFeedback.cpp
@@ -1228,6 +1230,7 @@ set_source_files_properties(
    src/utils/CollectionsNav.cpp
    src/utils/CollectionsMouse.cpp
    src/utils/TableMerge.cpp
+   src/utils/PupPackRepair.cpp
    src/utils/AuditIgnore.cpp
    src/utils/GetItFeedback.cpp
    src/utils/UpdatePromptModel.cpp
