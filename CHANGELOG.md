@@ -4,6 +4,12 @@ Changes made in this fork (Visual Pinball X, Windows x64 BGFX builds). Upstream 
 
 The release workflow (`.github/workflows/fork-release.yml`) uses the section of the version being released as its release notes, so add a section here before cutting a release.
 
+## [Unreleased]
+
+### Fixed
+- **Big Trouble in Little China (Original 2022) shows as installed in the Table Browser again.** The Table Browser decides whether a catalog game is installed from the names of the installed table files. Since nh.42 the startup merge keeps the 1.7 table in the folder "Big Trouble in Little China (Original 2022)", as "Big Trouble 1.7-DOF-nFozzy-Scorbit.vpx". Before the merge, that folder held only the backglass, so it counted as an incomplete table folder and was matched by its folder name, which gave the amber INCOMPLETE badge. Once the .vpx was moved in, the folder was no longer incomplete, and the only name left was the file name "Big Trouble 1.7-DOF-nFozzy-Scorbit", which doesn't start with "Big Trouble in Little China". So the game showed no INSTALLED badge and wasn't tracked as installed, even though the table, backglass and PUP pack are all in the folder. Now an installed table is also matched by the name of the folder it is in, and by the VPS game id recorded in its source file (.source.json) when it has one. The folder name keeps the years apart: the 2022 folder matches only the 2022 game, not the 2020 or 2026 one. A table lying directly in the tables folder doesn't take that folder's name. Nothing on disk or in the settings is changed.
+- Unit tests: the Big Trouble layout on the NAS after the merge (file name, folder name, source file with the VPS id), the folder name alone without a source file, the VPS id alone when neither name carries the title, the 2020 and 2026 games not matched by the 2022 folder, a table directly in the tables folder, a broken or missing source file, and the old behaviour that missed it.
+
 ## [v10.9.0-nh.47] - 2026-12-31
 
 ### Changed

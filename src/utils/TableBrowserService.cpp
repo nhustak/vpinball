@@ -613,15 +613,18 @@ void TableBrowserService::LibraryWorker(const vector<std::filesystem::path>& roo
 
    Vps::LibraryIndex index;
    size_t count = 0;
+   std::vector<std::string> rootNames;
+   for (const auto& r : roots)
+      rootNames.push_back(PathToUTF8(r));
+   if (!importRoot.empty())
+      rootNames.push_back(PathToUTF8(importRoot));
    // Frontend catalog cache: instant, no (network) folder walk
    TableCatalog cached;
    if (!roots.empty() && cached.LoadCacheFile(cachePath, roots))
    {
       for (const auto& e : cached.GetEntries())
       {
-         index.Add(PathToUTF8(e.tablePath.stem()), PathToUTF8(e.tablePath));
-         if (!e.title.empty())
-            index.Add(e.title, PathToUTF8(e.tablePath));
+         Vps::IndexInstalledTable(index, PathToUTF8(e.tablePath), e.title, rootNames);
          count++;
       }
    }
@@ -644,7 +647,7 @@ void TableBrowserService::LibraryWorker(const vector<std::filesystem::path>& roo
          }
          std::error_code ec2;
          if (it->is_regular_file(ec2) && TableImport::LowerExtension(PathToUTF8(it->path().filename())) == ".vpx")
-            index.Add(PathToUTF8(it->path().stem()), PathToUTF8(it->path()));
+            Vps::IndexInstalledTable(index, PathToUTF8(it->path()), std::string(), rootNames);
       }
    }
    // Incomplete table folders (a backglass / ROM but no .vpx) count as installed, broken tables

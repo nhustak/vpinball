@@ -4,7 +4,12 @@
 
 #include "doctest.h"
 
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <random>
 #include <string>
+#include <vector>
 
 using namespace VPX::Vps;
 
@@ -473,4 +478,135 @@ TEST_CASE("VpsCatalog: date formatting")
    CHECK(FormatDate(0).empty());
    CHECK(FormatDate(-1).empty());
    CHECK(FormatDate(1760313600000LL) == "2025-10-13");
+}
+
+TEST_CASE("VpsCatalog: Big Trouble 1.7 merged into its 2022 folder still counts as installed")
+{
+   namespace fs = std::filesystem;
+   auto game = [](const char* id, const char* name, int year) {
+      Game g;
+      g.id = id;
+      g.name = name;
+      g.manufacturer = "Original";
+      g.year = year;
+      return g;
+   };
+   const Game bt2020 = game("Ufi21R63RF", "Big Trouble in Little China", 2020);
+   const Game bt2022 = game("fMnJZ27R", "Big Trouble in Little China", 2022);
+   const Game bt2026 = game("njaR7FTf1J", "Big Trouble in Little China ", 2026);
+
+   const fs::path root = fs::temp_directory_path() / ("vpx-library-bt-" + std::to_string(std::random_device {}()) + "-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+   const fs::path folder2022 = root / "Big Trouble in Little China (Original 2022)";
+   const fs::path folder2026 = root / "BTILC_2026_Original_1.0.1";
+   const fs::path other = root / "Comet (Williams 1985)";
+   fs::create_directories(folder2022);
+   fs::create_directories(folder2026);
+   fs::create_directories(other);
+   const fs::path table2022 = folder2022 / "Big Trouble 1.7-DOF-nFozzy-Scorbit.vpx";
+   const fs::path table2026 = folder2026 / "BTILC_2026_Original_1.0.1.vpx";
+   const fs::path loose = root / "Loose Table.vpx";
+   const fs::path comet = other / "comet.vpx";
+   for (const fs::path& f : { table2022, table2026, loose, comet })
+      std::ofstream(f, std::ios::binary) << "vpx";
+   // The source file written when nh.42 merged the 1.7 table into the 2022 folder
+   std::ofstream(folder2022 / "Big Trouble 1.7-DOF-nFozzy-Scorbit.source.json", std::ios::binary) << R"json({
+  "companions": [
+    { "fileName": "Big Trouble 1.7-DOF-nFozzy-Scorbit.directb2s", "role": "Backglass", "vpsGameId": "fMnJZ27R" },
+    { "fileName": "BigTrouble-PupV1.06.zip", "role": "PUP pack", "vpsGameId": "fMnJZ27R" }
+  ],
+  "gameName": "Big Trouble in Little China",
+  "origin": "table-browser",
+  "schema": 1,
+  "table": { "fileName": "Big Trouble 1.7-DOF-nFozzy-Scorbit.vpx", "role": "Table", "vpsFileId": "rD2TMWYzPt", "vpsGameId": "fMnJZ27R" },
+  "vpsGameId": "fMnJZ27R"
+})json";
+   // The 2026 import recorded no VPS ids
+   std::ofstream(folder2026 / "BTILC_2026_Original_1.0.1.source.json", std::ios::binary) << R"json({ "companions": [], "origin": "table-browser", "schema": 1,
+  "table": { "fileName": "BTILC_2026_Original_1.0.1.vpx", "role": "Table" } })json";
+   // A source file naming another game, in a folder named after a third one
+   std::ofstream(other / "comet.source.json", std::ios::binary) << R"json({ "schema": 1, "vpsGameId": "sfiWmEeN" })json";
+
+   const auto utf8 = [](const fs::path& p) { const std::u8string s = p.u8string(); return std::string(s.begin(), s.end()); };
+   const std::vector<std::string> roots { utf8(root) };
+
+   // Before the fix the index only knew the file names, and none of them is the game title
+   LibraryIndex oldWay;
+   oldWay.Add("Big Trouble 1.7-DOF-nFozzy-Scorbit", utf8(table2022));
+   CHECK_FALSE(oldWay.Contains(bt2022));
+
+   LibraryIndex lib;
+   IndexInstalledTable(lib, utf8(table2022), "Big Trouble 1.7-DOF-nFozzy-Scorbit", roots);
+   CHECK(lib.Contains(bt2022));
+   CHECK(lib.FindPath(bt2022) == utf8(table2022));
+   CHECK_FALSE(lib.Contains(bt2026));
+   CHECK_FALSE(lib.Contains(bt2020));
+   CHECK(lib.FindPath(bt2026).empty());
+   CHECK(lib.FindPath(bt2020).empty());
+
+   // Folder name alone (no source file): still the 2022 game, not the 2020 or 2026 one
+   fs::remove(folder2022 / "Big Trouble 1.7-DOF-nFozzy-Scorbit.source.json");
+   LibraryIndex byFolder;
+   IndexInstalledTable(byFolder, utf8(table2022), std::string(), roots);
+   CHECK(byFolder.Contains(bt2022));
+   CHECK(byFolder.FindPath(bt2022) == utf8(table2022));
+   CHECK_FALSE(byFolder.Contains(bt2026));
+   CHECK_FALSE(byFolder.Contains(bt2020));
+
+   // Source file id alone, when neither the file nor the folder carries the title
+   const fs::path odd = root / "downloads-misc" / "bt.vpx";
+   fs::create_directories(odd.parent_path());
+   std::ofstream(odd, std::ios::binary) << "vpx";
+   std::ofstream(root / "downloads-misc" / "bt.source.json", std::ios::binary) << R"json({ "schema": 1, "table": { "vpsGameId": "njaR7FTf1J" } })json";
+   LibraryIndex byId;
+   IndexInstalledTable(byId, utf8(odd), std::string(), roots);
+   CHECK(byId.Contains(bt2026));
+   CHECK(byId.FindPath(bt2026) == utf8(odd));
+   CHECK_FALSE(byId.Contains(bt2022));
+   CHECK(SourceGameId(utf8(odd)) == "njaR7FTf1J");
+
+   // The 2026 folder as it is on the NAS: initials, no ids. Unchanged by this fix (not matched by name).
+   LibraryIndex y2026;
+   IndexInstalledTable(y2026, utf8(table2026), "BTILC_2026_Original_1.0.1", roots);
+   CHECK_FALSE(y2026.Contains(bt2022));
+   CHECK(SourceGameId(utf8(table2026)).empty());
+
+   // A table lying directly in the table root does not take the root folder's name
+   const fs::path namedRoot = root / "Medieval Madness (Williams 1997)";
+   fs::create_directories(namedRoot);
+   std::ofstream(namedRoot / "table1.vpx", std::ios::binary) << "vpx";
+   LibraryIndex rootLib;
+   IndexInstalledTable(rootLib, utf8(namedRoot / "table1.vpx"), std::string(), { utf8(namedRoot) + "/" });
+   Game mm;
+   mm.id = "mm";
+   mm.name = "Medieval Madness";
+   mm.manufacturer = "Williams";
+   mm.year = 1997;
+   CHECK_FALSE(rootLib.Contains(mm));
+   LibraryIndex subLib;
+   IndexInstalledTable(subLib, utf8(namedRoot / "table1.vpx"), std::string(), roots);
+   CHECK(subLib.Contains(mm));
+
+   // The id of a source file wins over names, and a broken or missing source file is ignored
+   LibraryIndex cometLib;
+   IndexInstalledTable(cometLib, utf8(comet), std::string(), roots);
+   Game cometGame;
+   cometGame.id = "sfiWmEeN";
+   cometGame.name = "Comet";
+   CHECK(cometLib.Contains(cometGame));
+   std::ofstream(other / "comet.source.json", std::ios::binary) << "{ not json";
+   CHECK(SourceGameId(utf8(comet)).empty());
+   CHECK(SourceGameId(utf8(loose)).empty());
+
+   // Windows separators and a trailing slash on the root
+   LibraryIndex winLib;
+   const std::string bs = "\\"; // one backslash
+   IndexInstalledTable(winLib, bs + bs + "stormnas" + bs + "Backup" + bs + "VPinball_Tables" + bs + "Big Trouble in Little China (Original 2022)" + bs + "Big Trouble 1.7-DOF-nFozzy-Scorbit.vpx",
+      std::string(), { bs + bs + "stormnas" + bs + "Backup" + bs + "VPinball_Tables" + bs });
+#ifdef _WIN32
+   CHECK(winLib.Contains(bt2022));
+   CHECK_FALSE(winLib.Contains(bt2026));
+#endif
+
+   std::error_code ec;
+   fs::remove_all(root, ec);
 }
