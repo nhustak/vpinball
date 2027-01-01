@@ -23,6 +23,7 @@
 #include "utils/ExitGuard.h"
 #include "utils/InputLayers.h"
 #include "utils/UpdateInstallFlow.h"
+#include "utils/UpdatePromptModel.h"
 #include "utils/UserMessageText.h"
 
 struct UIListGeometry;
@@ -111,8 +112,8 @@ public:
    bool IsExitPending() const { return m_exitFeedback.IsPending(); }
    // Cabinet buttons routed by InputManager while the quit guard dialog owns input
    void OnQuitGuardInput(VPX::InputLayers::PromptCommand command);
-   // Cabinet buttons routed by InputManager while the "Update available" prompt owns input
-   void OnUpdatePromptInput(VPX::InputLayers::PromptCommand command);
+   // Keys and cabinet buttons routed by InputManager while the centered "Update available" prompt owns input
+   void OnUpdatePromptInput(VPX::InputLayers::Action action, bool fromKeyboard);
 
    void ToggleFPS() { m_perfUI.NextPerfMode(); }
    bool IsShowingFPSDetails() const { return m_perfUI.GetPerfMode() != PerfUI::PerfMode::PM_DISABLED; }
@@ -270,7 +271,9 @@ private:
    bool m_updateToastShown = false;
    bool m_updatePromptOpen = false;
    int m_updatePromptFocusIndex = 0;
-   VPX::InputLayers::PromptCommand m_updatePromptPendingCommand = VPX::InputLayers::PromptCommand::None;
+   VPX::UpdatePrompt::Command m_updatePromptPendingCommand = VPX::UpdatePrompt::Command::None;
+   bool m_updatePromptPendingFromKeyboard = false;
+   string m_updatePromptLoggedTag; // "Update prompt shown" is logged once per release
    // Quit guard while a table install runs
    VPX::ExitGuard m_exitGuard;
    VPX::ExitFeedback m_exitFeedback;

@@ -4,6 +4,14 @@ Changes made in this fork (Visual Pinball X, Windows x64 BGFX builds). Upstream 
 
 The release workflow (`.github/workflows/fork-release.yml`) uses the section of the version being released as its release notes, so add a section here before cutting a release.
 
+## [v10.9.0-nh.47] - 2026-12-31
+
+### Changed
+- **The "Update available" prompt is now a large panel in the middle of the screen.** Before, it was a small window with normal-size text in the top-right corner. It doesn't take focus when it appears, so it could end up behind the frontend window. While it was up it still took every key and cabinet button, which made keys look broken. Now it's a centered, solid panel with a dimmed backdrop over everything else, sized from the shorter side of the screen so it reads the same from cabinet distance on a desktop and on the rotated (sideways) cabinet playfield. It's forced on top and focused every frame, and a line on it says that other controls are paused until you answer.
+- **Buttons: Update now, Details, Skip this version, Later**, stacked and full width. Flippers and arrows move the focus, Start, Launch Ball, Enter and Space select, and a MagnaSave, Esc or Exit means Later. A mouse click selects, and hovering only draws a faint outline, never the selection. The focused button is bright blue with a thick white frame and > < markers. Later and Skip show a confirmation notice, and Update now and Details open their own screens. A key seen twice in one frame (by the input manager and the UI) moves the focus only once.
+- The prompt takes input only in a frame where it's drawn on top. When settings, the editor, the Table Browser or the install screen is open, it isn't drawn and takes nothing. Answering it gives input back right away. The log records when it's shown (version, screen size, rotation) and how it was answered (button, and whether by keyboard, cabinet button or mouse). The update check itself and its timing are unchanged.
+- Unit tests: the panel is centered and fully on screen on landscape, 4K, portrait, rotated 90/180/270, small, very wide and very tall windows. The center of the glass is the panel center for every rotation, the rotated cabinet gets the same size as a 1080p desktop, and very short windows shrink the panel instead of clipping it. Also: the cabinet and keyboard mapping, wrapping, a MagnaSave or Esc meaning Later, one step for a doubled key, a mouse click selecting while hover never does, the prompt owning input only while drawn, every press routed to it while it's up and handed back right after, the release of the answering press not leaking, and the labels and log lines.
+
 ## [v10.9.0-nh.46] - 2026-12-31
 
 ### Fixed
