@@ -1938,10 +1938,14 @@ void LiveUI::UpdateQuitGuard()
 }
 
 
-void LiveUI::OnUpdatePromptInput(VPX::InputLayers::PromptCommand command)
+void LiveUI::OnUpdatePromptInput(VPX::InputLayers::Action action, bool fromKeyboard)
 {
-   if (m_updatePromptOpen && command != VPX::InputLayers::PromptCommand::None)
+   const VPX::UpdatePrompt::Command command = VPX::UpdatePrompt::MapAction(action);
+   if (m_updatePromptOpen && command != VPX::UpdatePrompt::Command::None)
+   {
       m_updatePromptPendingCommand = command;
+      m_updatePromptPendingFromKeyboard = fromKeyboard;
+   }
 }
 
 namespace
@@ -2074,108 +2078,160 @@ void LiveUI::UpdateAutoUpdaterUI()
    if (!m_updateToastShown)
    {
       m_updateToastShown = true;
-      Notice(VPX::FrontendNotices::Kind::UpdateAvailable, std::format("Update available: {}", tag)); // The prompt below is the visible part
+      Notice(VPX::FrontendNotices::Kind::UpdateAvailable, std::format("Update available: {}", tag)); // The centered prompt below is the visible part
    }
 
-   if (IsEditorUIOpened() || IsInGameUIOpened() || IsTableBrowserOpen())
-      return;
-
-   m_updatePromptOpen = true;
-
-   const ImVec2 displaySize = ImGui::GetIO().DisplaySize;
-   const float margin = 16.f * m_uiScale;
-   ImGui::SetNextWindowPos(ImVec2(displaySize.x - margin, margin), ImGuiCond_Always, ImVec2(1.f, 0.f));
-   ImGui::SetNextWindowBgAlpha(0.92f);
-   const ImGuiWindowFlags flags = ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_AlwaysAutoResize
-      | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoMove;
-
-   if (ImGui::Begin("Update Available##VPXUpdaterPrompt", nullptr, flags))
+   // Centered modal (VPX::UpdatePrompt): drawn and owning input in the same frames only, never hidden or off to the side
+   namespace UP = VPX::UpdatePrompt;
+   const ImGuiIO& io = ImGui::GetIO();
+   UP::ShowState show;
+   show.pending = true;
+   show.otherUiOpen = IsEditorUIOpened() || IsInGameUIOpened() || IsTableBrowserOpen() || IsQuitGuardOpen();
+   show.displayW = io.DisplaySize.x;
+   show.displayH = io.DisplaySize.y;
+   if (!UP::OwnsInput(show))
    {
-      constexpr int kPromptButtonCount = 4;
-      const ImGuiIO& io = ImGui::GetIO();
-      // Cabinet buttons (routed by InputManager): flippers / MagnaSaves move, Start / Launch Ball press, Exit = Later
-      using VPX::InputLayers::PromptCommand;
-      const PromptCommand cabinet = std::exchange(m_updatePromptPendingCommand, PromptCommand::None);
-      if (cabinet == PromptCommand::Prev)
-         m_updatePromptFocusIndex = (m_updatePromptFocusIndex + kPromptButtonCount - 1) % kPromptButtonCount;
-      else if (cabinet == PromptCommand::Next)
-         m_updatePromptFocusIndex = (m_updatePromptFocusIndex + 1) % kPromptButtonCount;
-      else if (cabinet == PromptCommand::Dismiss)
-         m_updatePromptFocusIndex = 3; // Later
-      if (!ImGui::IsAnyItemActive())
+      m_updatePromptPendingCommand = UP::Command::None; // A press meant for another layer never answers the prompt later
+      return;
+   }
+   m_updatePromptOpen = true;
+   if (m_updatePromptLoggedTag != tag)
+   {
+      m_updatePromptLoggedTag = tag;
+      PLOGI << UP::ShownLog(tag, VP_FORK_RELEASE_TAG, io.DisplaySize.x, io.DisplaySize.y, m_rotate);
+   }
+
+   // Keyboard seen by ImGui, merged with the keys / cabinet buttons routed by InputManager (one press, one step)
+   UP::Command keyboard = UP::Command::None;
+   if (!ImGui::IsAnyItemActive())
+   {
+      if (ImGui::IsKeyPressed(ImGuiKey_UpArrow) || ImGui::IsKeyPressed(ImGuiKey_LeftArrow) || (ImGui::IsKeyPressed(ImGuiKey_Tab) && io.KeyShift))
+         keyboard = UP::Command::Prev;
+      else if (ImGui::IsKeyPressed(ImGuiKey_DownArrow) || ImGui::IsKeyPressed(ImGuiKey_RightArrow) || ImGui::IsKeyPressed(ImGuiKey_Tab))
+         keyboard = UP::Command::Next;
+      else if (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false) || ImGui::IsKeyPressed(ImGuiKey_Space, false))
+         keyboard = UP::Command::Activate;
+      else if (ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+         keyboard = UP::Command::Back;
+   }
+   const UP::Command routed = std::exchange(m_updatePromptPendingCommand, UP::Command::None);
+   UP::Source source = routed != UP::Command::None && !m_updatePromptPendingFromKeyboard ? UP::Source::Cabinet : UP::Source::Keyboard;
+   UP::Step step = UP::Apply(m_updatePromptFocusIndex, UP::Merge(routed, keyboard));
+   m_updatePromptFocusIndex = step.focus;
+
+   if (!step.chosen.has_value())
+   {
+      const UP::Layout layout = UP::ComputeLayout(io.DisplaySize.x, io.DisplaySize.y);
+      // Full screen window, focused every frame: on top of the frontend and the game, nothing below can be clicked
+      ImGui::SetNextWindowPos(ImVec2(0.f, 0.f), ImGuiCond_Always);
+      ImGui::SetNextWindowSize(io.DisplaySize, ImGuiCond_Always);
+      ImGui::SetNextWindowFocus();
+      constexpr ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove
+         | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoNav;
+      ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.f, 0.f));
+      ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.f);
+      int hovered = -1, clicked = -1, held = -1;
+      if (ImGui::Begin("Update Available##VPXUpdaterPrompt", nullptr, flags))
       {
-         if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow) || (ImGui::IsKeyPressed(ImGuiKey_Tab) && io.KeyShift))
-            m_updatePromptFocusIndex = (m_updatePromptFocusIndex + kPromptButtonCount - 1) % kPromptButtonCount;
-         else if (ImGui::IsKeyPressed(ImGuiKey_RightArrow) || (ImGui::IsKeyPressed(ImGuiKey_Tab) && !io.KeyShift))
-            m_updatePromptFocusIndex = (m_updatePromptFocusIndex + 1) % kPromptButtonCount;
-         else if (ImGui::IsKeyPressed(ImGuiKey_Escape))
+         ImDrawList* const dl = ImGui::GetWindowDrawList();
+         ImFont* const font = ImGui::GetFont();
+         const auto toIm = [](float x, float y) { return ImVec2(x, y); };
+         const UP::RectF& p = layout.panel;
+         const float rounding = layout.bodyPx * 0.35f;
+         const ImU32 accent = IM_COL32(64, 156, 255, 255);
+         const ImU32 textCol = IM_COL32(242, 242, 247, 255);
+         const ImU32 dimCol = IM_COL32(176, 178, 190, 255);
+
+         // Dimmed backdrop: everything below is paused, and it shows
+         dl->AddRectFilled(toIm(0.f, 0.f), io.DisplaySize, IM_COL32(0, 0, 0, UP::kBackdropAlpha));
+         // Solid panel
+         dl->AddRectFilled(toIm(p.x, p.y), toIm(p.Right(), p.Bottom()), IM_COL32(26, 28, 36, 255), rounding);
+         dl->AddRect(toIm(p.x, p.y), toIm(p.Right(), p.Bottom()), accent, rounding, 0, std::max(2.f, layout.bodyPx * 0.08f));
+
+         const float left = p.x + layout.pad;
+         const auto centeredText = [&](float size, float y, ImU32 col, const std::string& text)
          {
-            updater.DismissStartupPrompt();
-            m_updatePromptFocusIndex = 0;
+            const ImVec2 sz = font->CalcTextSizeA(size, FLT_MAX, 0.f, text.c_str());
+            dl->AddText(font, size, toIm(p.CenterX() - std::min(sz.x, layout.innerW) * 0.5f, y), col, text.c_str(), nullptr, layout.innerW);
+         };
+         centeredText(layout.titlePx, layout.titleY, accent, UP::Title());
+         centeredText(layout.bodyPx, layout.versionY, textCol, UP::VersionLine(tag));
+         centeredText(layout.hintPx, layout.currentY, dimCol, UP::CurrentLine(VP_FORK_RELEASE_TAG));
+
+         for (int i = 0; i < UP::kButtonCount; i++)
+         {
+            const UP::RectF& b = layout.buttons[static_cast<size_t>(i)];
+            ImGui::SetCursorScreenPos(toIm(b.x, b.y));
+            ImGui::PushID(i);
+            if (ImGui::InvisibleButton("##UpdatePromptButton", ImVec2(b.w, b.h)))
+               clicked = i;
+            if (ImGui::IsItemHovered())
+               hovered = i;
+            if (ImGui::IsItemActive())
+               held = i;
+            ImGui::PopID();
          }
+         for (int i = 0; i < UP::kButtonCount; i++)
+         {
+            const UP::RectF& b = layout.buttons[static_cast<size_t>(i)];
+            const bool focused = i == m_updatePromptFocusIndex;
+            // Focus: bright fill and a thick white frame; mouse held: pressed look; hover: faint outline only (hover never selects)
+            ImU32 fill = focused ? accent : IM_COL32(56, 60, 74, 255);
+            if (held == i)
+               fill = focused ? IM_COL32(30, 110, 210, 255) : IM_COL32(90, 96, 116, 255);
+            dl->AddRectFilled(toIm(b.x, b.y), toIm(b.Right(), b.Bottom()), fill, rounding);
+            if (focused)
+               dl->AddRect(toIm(b.x, b.y), toIm(b.Right(), b.Bottom()), IM_COL32(255, 255, 255, 255), rounding, 0, std::max(3.f, layout.bodyPx * 0.12f));
+            else if (hovered == i)
+               dl->AddRect(toIm(b.x, b.y), toIm(b.Right(), b.Bottom()), IM_COL32(150, 154, 168, 255), rounding, 0, std::max(1.f, layout.bodyPx * 0.04f));
+            const std::string label = focused ? std::string("> ") + UP::Label(UP::ButtonAt(i)) + " <" : std::string(UP::Label(UP::ButtonAt(i)));
+            const ImVec2 sz = font->CalcTextSizeA(layout.bodyPx, FLT_MAX, 0.f, label.c_str());
+            dl->AddText(font, layout.bodyPx, toIm(b.CenterX() - sz.x * 0.5f, b.CenterY() - sz.y * 0.5f), focused ? IM_COL32(255, 255, 255, 255) : textCol, label.c_str());
+         }
+         const std::string hint = UP::ControlsHint();
+         dl->AddText(font, layout.hintPx, toIm(left, layout.hintY), dimCol, hint.c_str(), nullptr, layout.innerW);
       }
-      const bool activateFocused = cabinet == PromptCommand::Activate || cabinet == PromptCommand::Dismiss
-         || (!ImGui::IsAnyItemActive() && (ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter) || ImGui::IsKeyPressed(ImGuiKey_Space)));
-
-      ImGui::TextUnformatted(std::format("Visual Pinball X {} is available", tag).c_str());
-      ImGui::TextDisabled("%s", std::format("Current version: {}", VP_FORK_RELEASE_TAG).c_str());
-      ImGui::Spacing();
-
-      const auto promptButton = [this, activateFocused](const char* label, int index)
+      ImGui::End();
+      ImGui::PopStyleVar(2);
+      if (clicked >= 0)
       {
-         const bool focused = (m_updatePromptFocusIndex == index);
-         if (focused)
-            ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonHovered));
-         const bool clicked = ImGui::Button(label);
-         if (focused)
-         {
-            ImGui::PopStyleColor();
-            ImGui::GetWindowDrawList()->AddRect(
-               ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), IM_COL32(110, 180, 255, 255), ImGui::GetStyle().FrameRounding, 0, 2.f * m_uiScale);
-         }
-         return clicked || (focused && activateFocused);
-      };
+         step = UP::OnMouse(m_updatePromptFocusIndex, hovered, clicked);
+         m_updatePromptFocusIndex = step.focus;
+         source = UP::Source::Mouse;
+      }
+   }
 
-      bool installStarted = false;
-      if (promptButton("Install Update", 0))
+   if (step.chosen.has_value())
+   {
+      const UP::Button answer = *step.chosen;
+      PLOGI << UP::AnsweredLog(answer, source, tag);
+      m_updatePromptFocusIndex = 0;
+      m_updatePromptOpen = false; // Input goes back at once
+      updater.DismissStartupPrompt();
+      switch (answer)
       {
-         updater.DismissStartupPrompt();
-         m_updatePromptFocusIndex = 0;
+      case UP::Button::Install:
+      {
          OpenInGameUI("settings/updates"s);
          const int mode = appSettings.GetGlobal_UpdateInstallMode();
          if (mode == static_cast<int>(VPX::GitHubUpdater::InstallMode::SilentRelaunch))
-            installStarted = BeginUpdateInstall(VPX::GitHubUpdater::InstallMode::SilentRelaunch);
+            BeginUpdateInstall(VPX::GitHubUpdater::InstallMode::SilentRelaunch);
          else if (mode == static_cast<int>(VPX::GitHubUpdater::InstallMode::Wizard))
-            installStarted = BeginUpdateInstall(VPX::GitHubUpdater::InstallMode::Wizard);
+            BeginUpdateInstall(VPX::GitHubUpdater::InstallMode::Wizard);
          else
             m_inGameUI.OpenUpdateInstallModePrompt(tag);
+         break;
       }
-      ImGui::SameLine();
-      if (promptButton("Details", 1))
-      {
-         updater.DismissStartupPrompt();
-         m_updatePromptFocusIndex = 0;
-         OpenInGameUI("settings/updates"s);
-      }
-      ImGui::SameLine();
-      if (promptButton("Skip This Version", 2))
-      {
+      case UP::Button::Details: OpenInGameUI("settings/updates"s); break;
+      case UP::Button::Skip:
          appSettings.SetGlobal_SkippedUpdateVersion(tag, false);
          appSettings.Save();
-         updater.DismissStartupPrompt();
-         m_updatePromptFocusIndex = 0;
          Notice(VPX::FrontendNotices::Kind::UpdateSkipped, std::format("Skipped update {}", tag));
+         PushNotification(UP::Confirmation(answer, tag), 6000, 0, false);
+         break;
+      case UP::Button::Later: PushNotification(UP::Confirmation(answer, tag), 5000, 0, false); break;
       }
-      ImGui::SameLine();
-      if (promptButton("Later", 3))
-      {
-         updater.DismissStartupPrompt();
-         m_updatePromptFocusIndex = 0;
-      }
-      if (installStarted)
-         m_updatePromptOpen = false;
    }
-   ImGui::End();
 
    // Install confirmed from the prompt: show the blocking install screen on this very frame
    if (m_updateInstallFlow.IsActive())
