@@ -8,8 +8,10 @@
 #include <filesystem>
 #include <fstream>
 #include <random>
-#include <string>
+#include <algorithm>
 #include <vector>
+
+#include <string>
 
 using namespace VPX::Vps;
 
@@ -609,4 +611,105 @@ TEST_CASE("VpsCatalog: Big Trouble 1.7 merged into its 2022 folder still counts 
 
    std::error_code ec;
    fs::remove_all(root, ec);
+namespace
+{
+std::vector<std::string> OriginalTestIds(const Catalog& c, const Filter& f)
+{
+   std::vector<std::string> ids;
+   for (const size_t i : FilterGames(c, f))
+      ids.push_back(c.games[i].id);
+   std::sort(ids.begin(), ids.end());
+   return ids;
+}
+}
+
+TEST_CASE("VpsCatalog: original games are detected from VPS metadata only")
+{
+   const Catalog c = Load(R"json([
+    { "id": "mfr", "name": "Dark Chaos", "manufacturer": "Original", "type": "SS" },
+    { "id": "mfrEM", "name": "Rails", "manufacturer": "Original", "type": "EM" },
+    { "id": "case", "name": "A", "manufacturer": "  oRiGiNaL \t" },
+    { "id": "type", "name": "B", "manufacturer": "Some Builder", "type": "Original" },
+    { "id": "typeCase", "name": "C", "type": " original " },
+    { "id": "flag", "name": "D", "manufacturer": "Some Builder", "original": true },
+    { "id": "isFlag", "name": "E", "isOriginal": true },
+    { "id": "mixed", "name": "F", "manufacturer": "Original", "original": false },
+    { "id": "real", "name": "Medieval Madness", "manufacturer": "Williams", "type": "SS" },
+    { "id": "names", "name": "Original Sin (Original 2020)", "manufacturer": "Bally", "type": "EM",
+      "theme": ["Original"], "tableFiles": [ { "id": "t", "edition": "Original", "comment": "Original", "features": ["Original"] } ] },
+    { "id": "mod", "name": "G", "manufacturer": "Stern", "tableFiles": [ { "id": "m", "parentId": "p", "features": ["MOD"] } ] },
+    { "id": "partial1", "name": "H", "manufacturer": "Original Pinball Company" },
+    { "id": "partial2", "name": "I", "manufacturer": "Not Original", "type": "Originals" },
+    { "id": "missing", "name": "J" },
+    { "id": "empty", "name": "K", "manufacturer": "   ", "type": "" },
+    { "id": "false", "name": "L", "manufacturer": "Gottlieb", "original": false, "isOriginal": false },
+    { "id": "wrong", "name": "M", "manufacturer": null, "type": ["Original"], "original": "true", "isOriginal": 1 },
+    { "id": "wrong2", "name": "N", "manufacturer": ["Original"], "original": null }
+   ])json");
+   const std::vector<std::string> originals { "case", "flag", "isFlag", "mfr", "mfrEM", "mixed", "type", "typeCase" };
+   REQUIRE(c.games.size() == 18);
+   for (const Game& g : c.games)
+   {
+      CAPTURE(g.id);
+      CHECK(g.IsOriginal() == (std::find(originals.begin(), originals.end(), g.id) != originals.end()));
+   }
+   Filter f;
+   f.vpxOnly = false;
+   CHECK_FALSE(f.hideOriginals);
+   CHECK(FilterGames(c, f).size() == c.games.size());
+   f.hideOriginals = true;
+   CHECK(OriginalTestIds(c, f) == std::vector<std::string> { "empty", "false", "missing", "mod", "names", "partial1", "partial2", "real", "wrong", "wrong2" });
+}
+
+TEST_CASE("VpsCatalog: hide originals combines with search and VPX only")
+{
+   const Catalog c = Load(R"json([
+    { "id": "realVpx", "name": "Space Machine", "manufacturer": "Williams", "year": 2020, "tableFiles": [ { "id": "1", "tableFormat": "VPX" } ] },
+    { "id": "realFp", "name": "Space Future", "manufacturer": "Williams", "year": 2020, "tableFiles": [ { "id": "2", "tableFormat": "FP" } ] },
+    { "id": "origVpx", "name": "Space Fantasy", "manufacturer": "Original", "year": 2020, "tableFiles": [ { "id": "3", "tableFormat": "VPX" } ] },
+    { "id": "origFp", "name": "Space Other", "manufacturer": "Original", "year": 2020, "tableFiles": [ { "id": "4", "tableFormat": "FP" } ] },
+    { "id": "oldReal", "name": "Space Older", "manufacturer": "Bally", "year": 1980, "tableFiles": [ { "id": "5", "tableFormat": "VPX" } ] },
+    { "id": "noFiles", "name": "Space Nothing", "manufacturer": "Bally", "year": 1980 }
+   ])json");
+   using Ids = std::vector<std::string>;
+   for (const bool vpx : { false, true })
+      for (const bool hide : { false, true })
+         for (const char* query : { "", "space", "space 2020", "williams", "original", "1980", "no such game" })
+         {
+            CAPTURE(vpx);
+            CAPTURE(hide);
+            CAPTURE(query);
+            Filter f;
+            f.query = query;
+            f.vpxOnly = vpx;
+            f.hideOriginals = hide;
+            std::vector<size_t> shown = FilterGames(c, f);
+            Filter unhidden = f;
+            unhidden.hideOriginals = false;
+            std::vector<size_t> expected = FilterGames(c, unhidden);
+            if (hide)
+               expected.erase(std::remove_if(expected.begin(), expected.end(), [&](size_t i) { return c.games[i].IsOriginal(); }), expected.end());
+            CHECK(shown == expected); // Same games in the same order
+         }
+
+   Filter f;
+   f.hideOriginals = true;
+   f.query = "space 2020";
+   CHECK(OriginalTestIds(c, f) == Ids { "realVpx" });
+   f.vpxOnly = false;
+   CHECK(OriginalTestIds(c, f) == Ids { "realFp", "realVpx" });
+   f.query = "original";
+   CHECK(FilterGames(c, f).empty()); // Searching for originals still respects the filter
+   f.hideOriginals = false;
+   CHECK(OriginalTestIds(c, f) == Ids { "origFp", "origVpx" });
+   f.hideOriginals = true;
+   CHECK(FilterGames(Catalog {}, f).empty());
+
+   // Only original games: nothing is left, and turning the filter off brings them back
+   const Catalog only = Load(R"json([{ "id": "o", "name": "Only", "manufacturer": "Original", "tableFiles": [ { "id": "1", "tableFormat": "VPX" } ] }])json");
+   Filter g;
+   g.hideOriginals = true;
+   CHECK(FilterGames(only, g).empty());
+   g.hideOriginals = false;
+   CHECK(OriginalTestIds(only, g) == Ids { "o" });
 }

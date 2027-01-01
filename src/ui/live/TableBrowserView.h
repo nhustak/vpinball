@@ -122,6 +122,7 @@ private:
    void SaveBrowserLayout();
    void ToggleVpxOnly();
    void ToggleHideInstalled();
+   void ToggleHideOriginals();
    void ToggleDownloadsOnly();
    void PressInstallFilter(TableBrowserLayout::InstallFilter pressed);
    // Year-correct installed state of a catalog entry (library index match, then the table file / folder on disk)
@@ -220,6 +221,8 @@ private:
    bool m_appliedDownloadsOnly = false;
    TableBrowserLayout::InstallFilter m_installFilter = TableBrowserLayout::InstallFilter::All; // Kept while VPX runs, like the other filters
    TableBrowserLayout::InstallFilter m_appliedInstallFilter = TableBrowserLayout::InstallFilter::All;
+   bool m_hideOriginals = false; // Kept while VPX runs, like the other filters
+   bool m_appliedHideOriginals = false;
    std::vector<size_t> m_filtered;
    uint64_t m_lastRevision = ~0ull;
    int m_listPageSize = 10;

@@ -70,6 +70,7 @@ enum class Kind : uint8_t
    InstallFilter,                                                                    // TopBar: Installed / Incomplete / Not installed quick filters (index = button)
    PaneSplitter,                                                                     // Between the list and the details: drag bar for the pane split
    ImageSplitter,                                                                    // Details: drag bar under the images (image area height)
+   HideOriginals,                                                                    // TopBar: hide fan-made original games (combines with every other filter)
 };
 
 Zone ZoneOf(Kind kind);

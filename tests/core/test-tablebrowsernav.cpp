@@ -26,14 +26,14 @@ namespace
 
    constexpr Kind kAllKinds[] = { Kind::Search, Kind::VpxOnly, Kind::HideInstalled, Kind::Refresh, Kind::Settings, Kind::CloseButton, Kind::GetSevenZip,
       Kind::DismissSevenZip, Kind::GameList, Kind::OpenOnVps, Kind::Screenshot, Kind::GetIt, Kind::GetItExtras, Kind::StopTracking, Kind::ChecklistOpen,
-      Kind::VersionGetIt, Kind::VersionCheck, Kind::VersionPage, Kind::Backglass, Kind::Rom, Kind::DownloadsOnly, Kind::InstallFilter };
+      Kind::VersionGetIt, Kind::VersionCheck, Kind::VersionPage, Kind::Backglass, Kind::Rom, Kind::DownloadsOnly, Kind::InstallFilter, Kind::HideOriginals };
 
    // Every control the view draws for a game with screenshots, a tracked checklist, three versions, backglasses, ROMs
    // and the 7-Zip hint, in render order (the order TableBrowserView registers them)
    std::vector<Element> FullScreen(bool extrasEnabled = true, bool refreshEnabled = true)
    {
       std::vector<Element> e {
-         { Kind::Search, 0, true }, { Kind::VpxOnly, 0, true }, { Kind::HideInstalled, 0, true }, { Kind::DownloadsOnly, 0, true }, { Kind::InstallFilter, 0, true }, { Kind::InstallFilter, 1, true }, { Kind::InstallFilter, 2, true }, { Kind::Refresh, 0, refreshEnabled }, { Kind::Settings, 0, true },
+         { Kind::Search, 0, true }, { Kind::VpxOnly, 0, true }, { Kind::HideInstalled, 0, true }, { Kind::DownloadsOnly, 0, true }, { Kind::InstallFilter, 0, true }, { Kind::InstallFilter, 1, true }, { Kind::InstallFilter, 2, true }, { Kind::HideOriginals, 0, true }, { Kind::Refresh, 0, refreshEnabled }, { Kind::Settings, 0, true },
          { Kind::CloseButton, 0, true }, { Kind::GetSevenZip, 0, true }, { Kind::DismissSevenZip, 0, true }, { Kind::GameList, 0, true }, { Kind::OpenOnVps, 0, true },
          { Kind::Screenshot, 0, true }, { Kind::Screenshot, 1, true }, { Kind::Screenshot, 2, true }, { Kind::GetIt, 0, true }, { Kind::GetItExtras, 0, extrasEnabled },
          { Kind::StopTracking, 0, true }, { Kind::ChecklistOpen, 1, true }, { Kind::ChecklistOpen, 3, true },
@@ -535,4 +535,53 @@ TEST_CASE("Table browser nav: on-screen hints list every keyboard and cabinet co
    }
    for (const Kind k : kAllKinds)
       CHECK(std::string(KindName(k)).size() > 0);
+}
+
+TEST_CASE("Table browser nav: Hide originals is reached and toggled with the keyboard and the cabinet")
+{
+   CHECK(ZoneOf(Kind::HideOriginals) == Zone::TopBar);
+   CHECK(std::string(KindName(Kind::HideOriginals)) == "Hide originals");
+   CHECK_FALSE(IsOpenable(Kind::HideOriginals));
+
+   const std::vector<std::vector<Input>> devices {
+      { Input::Up, Input::Down, Input::Left, Input::Right, Input::Tab, Input::ShiftTab },
+      { Input::LeftFlipper, Input::RightFlipper, Input::LeftMagna, Input::RightMagna },
+   };
+   for (const auto& device : devices)
+   {
+      // Breadth first search over the focus states of this device
+      struct State { FocusModel focus; ListCursor list; };
+      State start { FocusModel {}, ListCursor { 0, 5 } };
+      start.focus.SetElements(FullScreen());
+      start.focus.Focus(Kind::GameList, 0);
+      std::vector<State> todo { start };
+      std::set<Key> seen { KeyOf(start.focus, start.list) };
+      bool found = false;
+      while (!todo.empty() && !found)
+      {
+         const State st = todo.back();
+         todo.pop_back();
+         Context ctx;
+         ctx.zone = st.focus.FocusedZone();
+         if (st.focus.IsFocused(Kind::HideOriginals))
+         {
+            found = true;
+            for (const Input activate : { Input::Enter, Input::Space, Input::StartTap, Input::LaunchBallTap })
+            {
+               State act = st;
+               CHECK(Map(activate, ctx) == Command::Activate);
+               CHECK(Navigate(act.focus, act.list, Map(activate, ctx), 10) == Outcome::ActivateFocused);
+            }
+            break;
+         }
+         for (const Input input : device)
+         {
+            State next = st;
+            const Outcome o = Navigate(next.focus, next.list, Map(input, ctx), 10);
+            if (o == Outcome::Moved && seen.insert(KeyOf(next.focus, next.list)).second)
+               todo.push_back(std::move(next));
+         }
+      }
+      CHECK(found);
+   }
 }

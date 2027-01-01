@@ -191,6 +191,7 @@ void TableBrowserView::ShowQuery(const std::string& query)
 {
    m_query = query;
    m_hideInstalled = false; // The table is installed: it must stay listed
+   m_hideOriginals = false; // Show the requested table even when it is a fan-made original
    m_downloadsOnly = false;
    m_installFilter = TableBrowserLayout::InstallFilter::All;
    m_list.selected = 0;
@@ -654,6 +655,19 @@ void TableBrowserView::ToggleHideInstalled()
    Notify(m_hideInstalled ? "Hide installed: on"s : "Hide installed: off"s, 1500);
 }
 
+void TableBrowserView::ToggleHideOriginals()
+{
+   const size_t before = m_filtered.size();
+   m_hideOriginals = !m_hideOriginals;
+   RefreshFilter(); // Update the list and the count now, in the same frame
+   if (!m_catalog)
+      Notify(m_hideOriginals ? "Hide originals: ON - the catalog is not loaded yet"s : "Hide originals: OFF - the catalog is not loaded yet"s, 4000, 1);
+   else if (m_hideOriginals)
+      Notify(std::format("Hide originals: ON - {} fan-made original games hidden, {} shown", before >= m_filtered.size() ? before - m_filtered.size() : 0, m_filtered.size()), 4000, 1);
+   else
+      Notify(std::format("Hide originals: OFF - {} games shown (was {})", m_filtered.size(), before), 4000, 1);
+}
+
 void TableBrowserView::ToggleDownloadsOnly()
 {
    m_downloadsOnly = !m_downloadsOnly;
@@ -697,7 +711,7 @@ void TableBrowserView::UpdateCatalog()
          m_appliedQuery = "\x01"s; // Library flags / tracked tables changed
    }
    if (m_query != m_appliedQuery || m_vpxOnly != m_appliedVpxOnly || m_hideInstalled != m_appliedHideInstalled || m_downloadsOnly != m_appliedDownloadsOnly
-      || m_installFilter != m_appliedInstallFilter)
+      || m_installFilter != m_appliedInstallFilter || m_hideOriginals != m_appliedHideOriginals)
       RefreshFilter();
    m_frame++;
    if (m_screenshots.size() > kMaxScreenshots)
@@ -712,12 +726,14 @@ void TableBrowserView::RefreshFilter()
    m_appliedHideInstalled = m_hideInstalled;
    m_appliedDownloadsOnly = m_downloadsOnly;
    m_appliedInstallFilter = m_installFilter;
+   m_appliedHideOriginals = m_hideOriginals;
    m_filtered.clear();
    if (m_catalog)
    {
       Vps::Filter filter;
       filter.query = m_query;
       filter.vpxOnly = m_vpxOnly;
+      filter.hideOriginals = m_hideOriginals;
       m_filtered = Vps::FilterGames(*m_catalog, filter);
       if (m_hideInstalled)
       {
@@ -1064,6 +1080,24 @@ void TableBrowserView::RenderTopBar(float dpi)
       if (Control(Kind::InstallFilter, b, true, ImGui::Checkbox(label.c_str(), &on)))
          PressInstallFilter(f);
    }
+   {
+      // Independent of the Installed filters: hides the games VPS lists as fan-made originals
+      SameLineIfFits(std::max(CheckboxWidth("Hide originals: ON"), CheckboxWidth("Hide originals: OFF")));
+      bool hideOriginals = m_hideOriginals;
+      const bool wasOn = m_hideOriginals;
+      if (wasOn)
+         ImGui::PushStyleColor(ImGuiCol_FrameBg, IM_COL32(30, 110, 60, 255));
+      const char* label = m_hideOriginals ? "Hide originals: ON###tbHideOriginals" : "Hide originals: OFF###tbHideOriginals";
+      const bool clicked = ImGui::Checkbox(label, &hideOriginals);
+      if (wasOn)
+         ImGui::PopStyleColor();
+      if (Control(Kind::HideOriginals, 0, true, clicked))
+      {
+         if (clicked)
+            m_listFollow.OnMouse(); // A mouse click on the filter never re-centers the list
+         ToggleHideOriginals();
+      }
+   }
    SameLineIfFits(ButtonWidth(ICON_LC_REFRESH_CW " Rescan Downloads"));
    if (Control(Kind::RescanDownloads, 0, true, ImGui::Button(ICON_LC_REFRESH_CW " Rescan Downloads")))
    {
@@ -1098,7 +1132,7 @@ void TableBrowserView::RenderTopBar(float dpi)
    if (status.state == TableBrowserService::CatalogState::Error)
       ImGui::TextColored(kErrorText, "%s", status.message.c_str());
    else
-      ImGui::TextDisabled("%s%s", status.message.c_str(), m_catalog ? std::format(" - {} shown, {} local tables indexed", m_filtered.size(), service.GetLibrarySize()).c_str() : "");
+      ImGui::TextDisabled("%s%s", status.message.c_str(), m_catalog ? std::format(" - {} shown, {} local tables indexed{}", m_filtered.size(), service.GetLibrarySize(), m_hideOriginals ? " - Hide originals: ON" : "").c_str() : "");
    ImGui::PopTextWrapPos();
 
    // A picked .rar download needs 7-Zip (solid RAR4 / multi-volume archives the built-in reader can't unpack)
@@ -1129,7 +1163,7 @@ void TableBrowserView::RenderList(float width, float height)
       if (!m_catalog)
          ImGui::TextDisabled(status.state == TableBrowserService::CatalogState::Loading ? "Loading catalog..." : "No catalog loaded yet.");
       else if (m_filtered.empty())
-         ImGui::TextDisabled("No game matches your search.");
+         ImGui::TextDisabled(m_hideOriginals ? "No game matches your search. Hide originals is ON: turn it off to include fan-made original games." : "No game matches your search.");
       m_listPageSize = std::max(1, static_cast<int>(height / ImGui::GetTextLineHeightWithSpacing()) - 1);
       const float rowWidth = ImGui::GetContentRegionAvail().x;
       const float badgeSize = ImGui::GetFontSize() * 0.8f;
