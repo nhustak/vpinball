@@ -665,6 +665,8 @@ set(VPX_SOURCES
    src/utils/GetItFeedback.h
    src/utils/UpdatePromptModel.cpp
    src/utils/UpdatePromptModel.h
+   src/utils/WindowFocusClaim.cpp
+   src/utils/WindowFocusClaim.h
    src/utils/FrontendNotices.h
    src/utils/CollectionsNav.cpp
    src/utils/CollectionsNav.h
@@ -1229,6 +1231,7 @@ set_source_files_properties(
    src/utils/AuditIgnore.cpp
    src/utils/GetItFeedback.cpp
    src/utils/UpdatePromptModel.cpp
+   src/utils/WindowFocusClaim.cpp
    src/utils/FrontendNotices.cpp
    src/utils/TableOrganizer.cpp
    src/utils/TableProvenance.cpp

@@ -359,6 +359,20 @@ void VPApp::InitInstance(bool isPlay)
    PLOGI << "Number of logical CPU cores: " << GetLogicalNumberOfProcessors();
    PLOGI << "Application path: " << m_fileLocator.GetAppPath(FileLocator::AppSubFolder::Root);
    PLOGI << "Preference path: " << m_fileLocator.GetAppPath(FileLocator::AppSubFolder::Preferences);
+   {
+      std::error_code cwdError;
+      const std::filesystem::path cwd = std::filesystem::current_path(cwdError);
+#ifdef _WIN32
+      PLOGI << "Command line: " << MakeString(GetCommandLineW());
+      // Who started VPX, and whether that process is in the foreground (a background launcher cannot hand over the foreground)
+      const HWND fg = GetForegroundWindow();
+      DWORD fgPid = 0;
+      if (fg != nullptr)
+         GetWindowThreadProcessId(fg, &fgPid);
+      PLOGI << "Startup foreground window belongs to pid " << fgPid << (fgPid == GetCurrentProcessId() ? " (VPX)" : " (another process)");
+#endif
+      PLOGI << "Working directory: " << (cwdError ? std::string("?") : cwd.string());
+   }
 
    Settings::SetRecentDir_ImportDir_Default(PathToString(m_fileLocator.GetAppPath(FileLocator::AppSubFolder::Tables) / ""sv));
    Settings::SetRecentDir_LoadDir_Default(PathToString(m_fileLocator.GetAppPath(FileLocator::AppSubFolder::Tables) / ""sv));

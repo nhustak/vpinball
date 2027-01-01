@@ -280,6 +280,7 @@ private:
    void UpdateExitFeedback();
    void UpdateTransitionFeedback(); // "Returning to menu..." while a table is left for the frontend (Player::m_transitionFeedback)
    void DrawCenteredNotice(const char *text); // Dimmed screen and a centered panel on the foreground layer
+   void UpdateNoKeyboardFocusNotice(); // "VPX doesn't have keyboard focus" while the frontend is shown and VPX is not in the foreground
    int m_quitGuardCloseState = 0; // Player::CloseState held by the dialog
    VPX::InputLayers::PromptCommand m_quitGuardPendingCommand = VPX::InputLayers::PromptCommand::None;
    void UpdateQuitGuard();

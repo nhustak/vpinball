@@ -14,6 +14,7 @@
 #include "math/vector.h"
 #include "unordered_dense.h"
 #include "utils/TableTransitionGuard.h"
+#include "utils/WindowFocusClaim.h"
 
 #include "core/AudioLaneMixer.h"
 #include "core/CaptureSpec.h"
@@ -206,6 +207,10 @@ public:
    // presented (drawn by LiveUI), so the screen never looks frozen while the table's session ends
    VPX::TransitionFeedback m_transitionFeedback;
 
+   // Startup keyboard focus (see utils/WindowFocusClaim.h): true while the frontend should draw the
+   // "VPX doesn't have keyboard focus" notice
+   bool ShowNoKeyboardFocusNotice() const { return m_showNoKeyboardFocusNotice; }
+
 private:
    vector<StackedTable> m_tableStack;
    PinTable *m_pendingTable = nullptr; // Table requested through SetTable (a reference is owned until applied)
@@ -326,6 +331,13 @@ private:
    // Brings the playfield (and the menu drawn over it) back above output windows covering most of it
    void KeepPlayfieldVisible();
    bool m_playfieldRaisedOverOutputs = false;
+   // Startup keyboard focus claiming and the no-focus notice (Windows; see utils/WindowFocusClaim.h)
+   void UpdateKeyboardFocusClaim();
+   VPX::WindowFocusClaim::StartupClaim m_startupFocusClaim;
+   bool m_showNoKeyboardFocusNotice = false;
+   bool m_noKeyboardFocusNoticeLogged = false;
+   uint64_t m_notForegroundSinceMs = 0;
+   bool m_wasForegroundForLog = true;
    unsigned int m_outputSafetyNoticeShown = 0; // Bit per output: startup safety net notice already shown
 
 #ifdef ENABLE_BGFX

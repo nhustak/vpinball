@@ -520,7 +520,19 @@ Player::Player(PinTable *const table, const PlayMode playMode, LoadProgress &loa
    {
       m_playfieldWnd->Show();
       if (m_playMode == PlayMode::Play || m_playMode == PlayMode::Frontend)
+      {
          m_playfieldWnd->RaiseAndFocus();
+#ifdef _WIN32
+         // A background launcher (Stream Deck) starts VPX without the right to take the foreground: keep claiming it
+         // for a few seconds (UpdateKeyboardFocusClaim), and log whether the window really ended up in front.
+         if (!IsUnattendedMode() && m_playfieldWnd->GetNativeHWND() != nullptr)
+         {
+            m_startupFocusClaim.Begin(SDL_GetTicks());
+            PLOGI << "Keyboard focus: at startup the foreground is " << VPX::WindowFocusClaim::DescribeForegroundWindow()
+                  << (VPX::WindowFocusClaim::IsForeground(m_playfieldWnd->GetNativeHWND()) ? " (the playfield)" : " (not the playfield)");
+         }
+#endif
+      }
    }
 
    m_physics->StartPhysics();
@@ -1957,6 +1969,62 @@ bool Player::RouteKeyEventWindow(SDL_WindowID &windowID, const bool outputBeingD
    return route.handleAsPlayfield;
 }
 
+void Player::UpdateKeyboardFocusClaim()
+{
+#ifdef _WIN32
+   if (!m_startupFocusClaim.Started() || m_playfieldWnd == nullptr || m_playfieldWnd->GetCore() == nullptr)
+      return;
+   const HWND hwnd = m_playfieldWnd->GetNativeHWND();
+   if (hwnd == nullptr)
+      return;
+   const uint64_t now = SDL_GetTicks();
+   namespace FC = VPX::WindowFocusClaim;
+
+   if (!m_startupFocusClaim.Finished() && m_startupFocusClaim.AttemptDue(now))
+   {
+      const bool before = FC::IsForeground(hwnd);
+      bool fg = before;
+      if (!before && !IsIconic(hwnd) && IsWindowVisible(hwnd))
+      {
+         m_playfieldWnd->RaiseAndFocus();
+         fg = FC::ClaimForeground(hwnd);
+      }
+      else if (!before)
+         fg = false;
+      m_startupFocusClaim.OnAttempt(now, fg);
+      const int attempt = m_startupFocusClaim.Attempts();
+      if (!before || !fg || attempt > 1)
+         PLOGI << FC::AttemptLogLine(attempt, fg, fg ? std::string() : FC::DescribeForegroundWindow());
+      if (m_startupFocusClaim.Finished())
+         PLOGI << FC::StartupResultLogLine(m_startupFocusClaim.Succeeded(), attempt, m_startupFocusClaim.Succeeded() ? std::string() : FC::DescribeForegroundWindow());
+   }
+
+   // Afterwards: notice while the frontend is shown and no window of VPX is in the foreground
+   const bool foregroundOurs = FC::ForegroundBelongsToThisProcess();
+   if (foregroundOurs)
+      m_notForegroundSinceMs = 0;
+   else if (m_notForegroundSinceMs == 0)
+      m_notForegroundSinceMs = now;
+
+   FC::NoticeInput in;
+   in.frontend = m_playMode == PlayMode::Frontend && !IsUnattendedMode();
+   in.startupOver = m_startupFocusClaim.Finished();
+   in.windowVisible = m_playfieldWnd->IsVisible();
+   in.windowMinimized = m_playfieldWnd->IsMinimized();
+   in.foregroundIsVpx = foregroundOurs;
+   in.notForegroundForMs = m_notForegroundSinceMs == 0 ? 0 : now - m_notForegroundSinceMs;
+   const bool show = FC::ShouldShowNoFocusNotice(in);
+   if (show != m_showNoKeyboardFocusNotice)
+   {
+      m_showNoKeyboardFocusNotice = show;
+      if (show)
+         PLOGW << "Keyboard focus: VPX is not the foreground window (foreground is " << FC::DescribeForegroundWindow() << "); showing the no-focus notice";
+      else if (foregroundOurs)
+         PLOGI << "Keyboard focus: VPX is the foreground window again";
+   }
+#endif
+}
+
 void Player::KeepPlayfieldVisible()
 {
    if (IsVR() || g_isMobile || m_playfieldWnd == nullptr || m_playfieldWnd->GetCore() == nullptr || !m_playfieldWnd->IsPositioningSupported() || !m_playfieldWnd->IsVisible()
@@ -2175,6 +2243,8 @@ void Player::ProcessOSMessages(const bool isInitialized)
       if ((SDL_GetTicksNS() / 1000 - startTick) > 1000ull)
          break;
    }
+
+   UpdateKeyboardFocusClaim();
 
    // Never let an output window hide the playfield (and the menu drawn over it)
    static uint64_t lastCoverCheckTick = 0;

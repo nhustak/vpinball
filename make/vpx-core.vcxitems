@@ -1276,6 +1276,9 @@
     <ClCompile Include="$(SolutionDir)/../../src/utils/UpdatePromptModel.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="$(SolutionDir)/../../src/utils/WindowFocusClaim.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="$(SolutionDir)/../../src/utils/FrontendNotices.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
@@ -2656,6 +2659,7 @@
     <ClInclude Include="$(SolutionDir)/../../src/utils/AuditIgnore.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/GetItFeedback.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/UpdatePromptModel.h" />
+    <ClInclude Include="$(SolutionDir)/../../src/utils/WindowFocusClaim.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/FrontendNotices.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/CollectionsNav.h" />
     <ClInclude Include="$(SolutionDir)/../../src/utils/TableOrganizer.h" />

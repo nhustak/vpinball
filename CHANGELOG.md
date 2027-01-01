@@ -4,6 +4,15 @@ Changes made in this fork (Visual Pinball X, Windows x64 BGFX builds). Upstream 
 
 The release workflow (`.github/workflows/fork-release.yml`) uses the section of the version being released as its release notes, so add a section here before cutting a release.
 
+## [v10.9.0-nh.51] - 2026-12-31
+
+### Fixed
+- **Keys and cabinet buttons work when VPX is started from the Stream Deck launcher.** The Stream Deck "Open" button starts VPinballX_BGFX64.exe from StreamDeck.exe, which runs in the background (--runinbk). Windows only lets a new window come to the foreground when the program that started it is in the foreground, so VPX opened without keyboard focus. Keyboard input goes to the window in front, and SDL also drops joystick / cabinet controller input while VPX is in the background, so nothing responded until VPX was clicked. Starting it from the desktop shortcut worked because Explorer is in front when it starts VPX. Now, after its window is shown, VPX checks whether it is really the foreground window. If not, it claims the foreground and keyboard focus (attaches to the foreground thread's input, raises the window, SetForegroundWindow, SetFocus, and a brief topmost toggle), and retries on a schedule for about 6 seconds. This applies to the frontend and to a table started directly.
+- **Obvious notice when VPX doesn't have keyboard focus.** While the collection screen is shown and no VPX window is in front, a large solid red panel in the middle of the screen says "VPX doesn't have keyboard focus" and "Click this window to use the keys and cabinet buttons". It goes away as soon as VPX is in front again. It is not shown while VPX is still claiming the foreground at startup, while one of VPX's own windows (such as the update prompt) is in front, or while the window is minimized.
+- **Startup logging for diagnosis.** vpinball.log now records the command line, the working directory, which process owns the foreground window at startup, and each focus attempt with its result.
+- The Stream Deck action, the desktop shortcut and VPX settings are unchanged. The Stream Deck button and the shortcut start the same exe with no arguments, and every start loads the same VPinballX.ini. Neither VPX nor Stream Deck runs elevated.
+- Unit tests: the retry schedule and its limits, stopping at the first success, giving up after the last attempt, a repeated Begin, a clock going backwards, when the notice is shown or hidden (not on the frontend, startup still in progress, VPX in front, hidden or minimized window, delay), and the notice and log wording.
+
 ## [v10.9.0-nh.50] - 2026-12-31
 
 ### Fixed
