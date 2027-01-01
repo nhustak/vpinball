@@ -513,7 +513,7 @@ TEST_CASE("Table browser view and input routing are wired (nh.24)")
    // Every control is registered in the focus order (nothing mouse-only)
    for (const char* kind : { "Kind::Search", "Kind::VpxOnly", "Kind::HideInstalled", "Kind::Refresh", "Kind::Settings", "Kind::CloseButton", "Kind::GetSevenZip",
            "Kind::DismissSevenZip", "Kind::GameList", "Kind::OpenOnVps", "Kind::Screenshot", "Kind::GetIt", "Kind::GetItExtras", "Kind::StopTracking",
-           "Kind::ChecklistOpen", "Kind::VersionGetIt", "Kind::VersionCheck", "Kind::VersionPage", "Kind::Backglass", "Kind::Rom", "Kind::DownloadsOnly", "Kind::InstallFilter" })
+           "Kind::ChecklistOpen", "Kind::VersionGetIt", "Kind::VersionCheck", "Kind::VersionPage", "Kind::Backglass", "Kind::Rom", "Kind::DownloadsOnly", "Kind::InstallFilter", "Kind::HideOriginals" })
    {
       INFO(kind);
       CHECK((view.find(std::string("Control(") + kind) != std::string::npos || view.find(std::string("Element { ") + kind) != std::string::npos));
@@ -694,4 +694,40 @@ TEST_CASE("Downloads: background tracking, restart resume, quit guard and atomic
       CHECK(ReadRepo("make/vpx-test.vcxproj.filters").find(std::string("tests/core/") + test) != std::string::npos);
       CHECK(ReadRepo("make/CMakeLists_test.txt").find(std::string("tests/core/") + test) != std::string::npos);
    }
+}
+
+TEST_CASE("Table browser integration: Hide originals toggle is wired to the filters and gives feedback")
+{
+   const std::string view = ReadRepo("src/ui/live/TableBrowserView.cpp");
+   const std::string header = ReadRepo("src/ui/live/TableBrowserView.h");
+   const size_t installed = view.find("Control(Kind::InstallFilter, b, true,");
+   const size_t originals = view.find("Control(Kind::HideOriginals, 0, true, clicked)");
+   const size_t rescan = view.find("Control(Kind::RescanDownloads, 0, true,");
+   REQUIRE(installed != std::string::npos);
+   REQUIRE(originals != std::string::npos);
+   REQUIRE(rescan != std::string::npos);
+   CHECK(installed < originals); // Next to the quick filters
+   CHECK(originals < rescan);
+   CHECK(view.find("filter.hideOriginals = m_hideOriginals;") != std::string::npos);
+   CHECK(view.find("m_hideOriginals != m_appliedHideOriginals") != std::string::npos);
+   CHECK(view.find("m_appliedHideOriginals = m_hideOriginals;") != std::string::npos);
+   CHECK(view.find("Hide originals: ON###tbHideOriginals") != std::string::npos);
+   CHECK(view.find("Hide originals: OFF###tbHideOriginals") != std::string::npos);
+
+   const size_t control = originals;
+   const std::string block = view.substr(control, view.find("ToggleHideOriginals();", control) - control);
+   CHECK(block.find("if (clicked)") != std::string::npos);
+   CHECK(block.find("m_listFollow.OnMouse();") != std::string::npos);
+
+   const size_t fn = view.find("void TableBrowserView::ToggleHideOriginals()");
+   REQUIRE(fn != std::string::npos);
+   const std::string body = view.substr(fn, view.find("\n}\n", fn) - fn);
+   CHECK(body.find("RefreshFilter();") != std::string::npos);
+   CHECK(body.find("Notify(") != std::string::npos);
+   CHECK(body.find("Hide originals: ON") != std::string::npos);
+   CHECK(body.find("Hide originals: OFF") != std::string::npos);
+   CHECK(body.find("m_listFollow.OnKeyOrButton") == std::string::npos);
+
+   // Default off, kept while VPX runs like the other quick filters
+   CHECK(header.find("bool m_hideOriginals = false;") != std::string::npos);
 }

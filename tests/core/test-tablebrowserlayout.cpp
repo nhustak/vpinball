@@ -6,6 +6,7 @@
 // overlaps: panes, row columns and rows must never draw into each other.
 
 #include "utils/TableBrowserLayout.h"
+#include "utils/VpsCatalog.h"
 #include "utils/FrontendNotices.h"
 
 #include "doctest.h"
@@ -459,4 +460,50 @@ TEST_CASE("TableBrowserLayout: the list view follows keys, never the mouse")
    v.Done();
    v.Request();
    CHECK(v.Pending());
+}
+
+TEST_CASE("Table browser layout: hide originals combines with every installed state filter")
+{
+   using namespace VPX;
+   Vps::Catalog c;
+   std::string err;
+   REQUIRE(Vps::ParseCatalog(R"json([
+    { "id": "0", "name": "A real installed", "manufacturer": "Williams", "tableFiles": [ { "tableFormat": "VPX" } ] },
+    { "id": "1", "name": "B original installed", "manufacturer": "Original", "tableFiles": [ { "tableFormat": "VPX" } ] },
+    { "id": "2", "name": "C real incomplete", "manufacturer": "Bally", "tableFiles": [ { "tableFormat": "VPX" } ] },
+    { "id": "3", "name": "D original incomplete", "manufacturer": "Original", "tableFiles": [ { "tableFormat": "VPX" } ] },
+    { "id": "4", "name": "E real missing", "manufacturer": "Stern", "tableFiles": [ { "tableFormat": "VPX" } ] },
+    { "id": "5", "name": "F original missing", "type": "Original", "tableFiles": [ { "tableFormat": "VPX" } ] }
+   ])json", c, err));
+   const std::vector<LibraryState> states { LibraryState::Installed, LibraryState::Installed, LibraryState::Incomplete,
+      LibraryState::Incomplete, LibraryState::NotInstalled, LibraryState::NotInstalled };
+   const std::vector<InstallFilter> filters { InstallFilter::All, InstallFilter::Installed, InstallFilter::Incomplete, InstallFilter::NotInstalled };
+   for (const InstallFilter installed : filters)
+      for (const bool hide : { false, true })
+         for (const char* query : { "", "installed", "missing" })
+         {
+            CAPTURE(static_cast<int>(installed));
+            CAPTURE(hide);
+            CAPTURE(query);
+            Vps::Filter f;
+            f.query = query;
+            f.hideOriginals = hide;
+            std::vector<size_t> got;
+            for (const size_t i : Vps::FilterGames(c, f))
+               if (PassesInstallFilter(installed, states[i]))
+                  got.push_back(i);
+            std::vector<size_t> expected;
+            for (size_t i = 0; i < c.games.size(); ++i)
+            {
+               const bool typeOk = !hide || (i % 2 == 0);
+               const bool stateOk = installed == InstallFilter::All
+                  || (installed == InstallFilter::Installed && i / 2 == 0)
+                  || (installed == InstallFilter::Incomplete && i / 2 == 1)
+                  || (installed == InstallFilter::NotInstalled && i / 2 == 2);
+               const bool queryOk = c.games[i].name.find(query) != std::string::npos;
+               if (typeOk && stateOk && queryOk)
+                  expected.push_back(i);
+            }
+            CHECK(got == expected);
+         }
 }
