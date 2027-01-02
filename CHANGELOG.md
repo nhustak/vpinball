@@ -4,6 +4,9 @@ Changes made in this fork (Visual Pinball X, Windows x64 BGFX builds). Upstream 
 
 The release workflow (`.github/workflows/fork-release.yml`) uses the section of the version being released as its release notes, so add a section here before cutting a release.
 
+## [v10.9.0-nh.54] - 2027-01-02
+- Updated to upstream vpinball 10.9.0 RC6 (9212b2d).
+
 ## [v10.9.0-nh.53] - 2027-01-01
 
 ### Fixed

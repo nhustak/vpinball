@@ -364,7 +364,7 @@ TEST_CASE("Upstream merge 60138bc76: MediaPlayer throttles decoder errors and ha
 TEST_CASE("Upstream merge 60138bc76: PinMAME update and warning fix came in")
 {
    const std::string config = ReadRepoFile("platforms/config.sh");
-   CHECK(config.find("PINMAME_SHA=884cf28056599fe506dee00d7622c4542124644f") != std::string::npos); // bumped again by upstream 9d16f007, f645845d, 46cea7b8, then e71d05dd
+   CHECK(config.find("PINMAME_SHA=3fe92b8ff62edc7e762a7db99dde77c6ad450f66") != std::string::npos); // bumped again by upstream 9d16f007, f645845d, 46cea7b8, then e71d05dd
    CHECK(config.find("PINMAME_SHA=9ea4a9964761fc6f731044c95b551c6ac06e1c7a") == std::string::npos);
 
    const std::string capture = ReadRepoFile("src/core/CaptureSpec.cpp");
@@ -495,7 +495,7 @@ TEST_CASE("Upstream merge 095a1844: dependency pins for PinMAME and libdof are b
 
    SUBCASE("PinMAME moved to ffbbda99 (upstream 9d16f007, fix #4869), then f8e491df (f645845d), then 9821572f (46cea7b8), then 884cf280 (e71d05dd)")
    {
-      CHECK(config.find("PINMAME_SHA=884cf28056599fe506dee00d7622c4542124644f\n") != std::string::npos);
+      CHECK(config.find("PINMAME_SHA=3fe92b8ff62edc7e762a7db99dde77c6ad450f66\n") != std::string::npos);
       CHECK(config.find("PINMAME_SHA=ffbbda9950f9bfbc2e37e7113c93526a67e8fc80") == std::string::npos);
       CHECK(config.find("PINMAME_SHA=1c95b352357629060b383d5d2cf4d1b288efe083") == std::string::npos);
       CHECK(CountOccurrences(config, "PINMAME_SHA=") == 1);
@@ -506,7 +506,7 @@ TEST_CASE("Upstream merge 095a1844: dependency pins for PinMAME and libdof are b
 
    SUBCASE("libdof moves to 6af75708 (upstream 36a7d964, mx and pinone updates)")
    {
-      CHECK(config.find("LIBDOF_SHA=6af7570852ad5842a42c2d190c4bffc9bd072a4e\n") != std::string::npos);
+      CHECK(config.find("LIBDOF_SHA=339cc2e8487dcaf2bcbd55ff7bd111160f5c4d4d\n") != std::string::npos);
       CHECK(config.find("LIBDOF_SHA=6a68c91cec3e2aee2e7df1fc6570541e37a7f6e4") == std::string::npos);
       CHECK(CountOccurrences(config, "LIBDOF_SHA=") == 1);
    }
@@ -1283,7 +1283,7 @@ TEST_CASE("Upstream merge 8e216d8c: plunger, PinMAME, renderer and AlphaDMD fixe
       const std::size_t cheat = controller.find("   PinmameSetCheat(m_cheat);\n   PinmameSetSolenoidMask(2, m_deviceMode);\n");
       CHECK(cheat != std::string::npos);
       const std::string config = ReadRepoFile("platforms/config.sh");
-      CHECK(config.find("PINMAME_SHA=884cf28056599fe506dee00d7622c4542124644f\n") != std::string::npos); // bumped again by upstream 46cea7b8, then e71d05dd
+      CHECK(config.find("PINMAME_SHA=3fe92b8ff62edc7e762a7db99dde77c6ad450f66\n") != std::string::npos); // bumped again by upstream 46cea7b8, then e71d05dd
       CHECK(config.find("PINMAME_SHA=f8e491dfc574fb4c13facf0fc5ac1f6938db44c2") == std::string::npos);
       CHECK(CountOccurrences(config, "PINMAME_SHA=") == 1);
    }
@@ -1686,7 +1686,7 @@ TEST_CASE("Upstream merge 3c0fa80d: other upstream changes and fork UI tweaks")
    SUBCASE("PinMAME pin bumped (46cea7b8) and POV export keeps table settings (fbec9b5c)")
    {
       const std::string config = ReadRepoFile("platforms/config.sh");
-      CHECK(config.find("PINMAME_SHA=884cf28056599fe506dee00d7622c4542124644f\n") != std::string::npos);
+      CHECK(config.find("PINMAME_SHA=3fe92b8ff62edc7e762a7db99dde77c6ad450f66\n") != std::string::npos);
       CHECK(CountOccurrences(config, "PINMAME_SHA=") == 1);
       const std::string commands = ReadRepoFile("src/core/AppCommands.cpp");
       CHECK(commands.find("table->ExportBackdropPOV(table->GetSettingsFileName());") != std::string::npos);
@@ -1825,7 +1825,7 @@ TEST_CASE("Upstream merge 8fe515ec: edit mode cursor, startup flipper shortcuts,
    SUBCASE("PinMAME pin bumped (e71d05dd)")
    {
       const std::string config = ReadRepoFile("platforms/config.sh");
-      CHECK(config.find("PINMAME_SHA=884cf28056599fe506dee00d7622c4542124644f\n") != std::string::npos);
+      CHECK(config.find("PINMAME_SHA=3fe92b8ff62edc7e762a7db99dde77c6ad450f66\n") != std::string::npos);
       CHECK(config.find("PINMAME_SHA=9821572f6c1ece729ca10cd6b4c981e482e5cfbb") == std::string::npos);
       CHECK(CountOccurrences(config, "PINMAME_SHA=") == 1);
    }
@@ -1875,6 +1875,117 @@ TEST_CASE("Upstream merge 3e34d0d5: string processing cleanups (2f9aae80), Wayla
    SUBCASE("No conflict markers")
    {
       for (const char* file : { "src/ui/live/ingameui/InputDevicePage.cpp", "src/ui/live/ingameui/StartupWizardPage.cpp", "src/ui/win/WinEditor.cpp", "src/renderer/Window.cpp" })
+      {
+         INFO(file);
+         const std::string text = ReadRepoFile(file);
+         CHECK(text.find("<<<<<<< ") == std::string::npos);
+         CHECK(text.find(">>>>>>> ") == std::string::npos);
+      }
+   }
+}
+
+TEST_CASE("Upstream merge 9212b2d5: BGFX kept between player sessions, DOF frontend start, dependency bumps; fork sessions, exit and focus fixes kept")
+{
+   const std::string rd = ReadRepoFile("src/renderer/RenderDevice.cpp");
+   const std::string rdh = ReadRepoFile("src/renderer/RenderDevice.h");
+   SUBCASE("BGFX persistence (a4159626) came in: one render thread host, reuse check, shutdown before the shared windows go")
+   {
+      CHECK(rdh.find("static void ShutdownSharedBackend();") != std::string::npos);
+      CHECK(rd.find("class RenderThreadHost final") != std::string::npos);
+      CHECK(rd.find("const bool reuseBackend = s_bgfxAlive && keepBackendAlive && requestedType == s_bgfxRequestedType && init.swapChain.nwh != nullptr") != std::string::npos);
+      CHECK(rd.find("const bool keepBackendAlive = !g_pplayer->IsVR();") != std::string::npos);
+      CHECK(rd.find("bgfx::reset(init.reset, &init.swapChain);") != std::string::npos);
+      CHECK(rd.find("m_renderThread = std::thread") == std::string::npos); // per-device render thread replaced by the shared host
+      CHECK(rdh.find("m_renderThread;") == std::string::npos);
+      const std::string app = ReadRepoFile("src/core/VPApp.cpp");
+      const std::size_t appBackend = app.find("RenderDevice::ShutdownSharedBackend();");
+      const std::size_t appWindows = app.find("VPX::Window::ShutdownSharedWindows();");
+      REQUIRE(appBackend != std::string::npos);
+      REQUIRE(appWindows != std::string::npos);
+      CHECK(appBackend < appWindows);
+      const std::string editor = ReadRepoFile("src/ui/win/WinEditor.cpp");
+      const std::size_t edBackend = editor.find("RenderDevice::ShutdownSharedBackend();");
+      const std::size_t edWindows = editor.find("VPX::Window::ShutdownSharedWindows();");
+      REQUIRE(edBackend != std::string::npos);
+      REQUIRE(edWindows != std::string::npos);
+      CHECK(edBackend < edWindows);
+      CHECK(editor.find("#include \"renderer/RenderDevice.h\"") != std::string::npos);
+   }
+   SUBCASE("Render thread handshake kept: the destructor waits for the loop to exit before freeing resources, then for the host job")
+   {
+      CHECK(rdh.find("std::binary_semaphore m_renderThreadStopped") != std::string::npos);
+      CHECK(rd.find("rd->m_renderThreadStopped.release();") != std::string::npos);
+      const std::string dtor = FunctionBody(rd, "RenderDevice::~RenderDevice()");
+      REQUIRE(!dtor.empty());
+      const std::size_t stopped = dtor.find("m_renderThreadStopped.acquire();");
+      const std::size_t release = dtor.find("m_rendererInitialized.release();");
+      const std::size_t wait = dtor.find("RenderThreadHost::Get().Wait();");
+      REQUIRE(stopped != std::string::npos);
+      REQUIRE(release != std::string::npos);
+      REQUIRE(wait != std::string::npos);
+      CHECK(stopped < release);
+      CHECK(release < wait);
+   }
+   SUBCASE("In-place table switch keeps the player and its render device, so it never reaches the BGFX keep-alive path")
+   {
+      const std::string player = ReadRepoFile("src/core/player.cpp");
+      CHECK(player.find("bool Player::CanSwitchTableInPlace(PinTable *const table, const PlayMode playMode, const VROverride vr) const") != std::string::npos);
+      CHECK(player.find("bool Player::TryRecordInPlaceRestart(PinTable *const table, const PlayMode playMode, const VROverride vr)") != std::string::npos);
+      CHECK(player.find("Table switch converted to in-place transition") != std::string::npos);
+      // Shared windows keep the SDL video subsystem alive between sessions, so the native window handle BGFX is bound to survives
+      CHECK(ReadRepoFile("src/renderer/Window.cpp").find("s_sharedWindowsRetainVideo = true;") != std::string::npos);
+   }
+   SUBCASE("Exit freeze fix (nh.43) kept: local PinMAME data paths, 'Returning to menu...' overlay, input dropped during switches")
+   {
+      CHECK(!ReadRepoFile("plugins/pinmame/PinMAMEDataPaths.h").empty());
+      CHECK(ReadRepoFile("src/utils/TableTransitionGuard.h").find("static const char* Title() { return \"Returning to menu...\"; }") != std::string::npos);
+      CHECK(ReadRepoFile("src/core/player.cpp").find("m_transitionFeedback.IsPending()") != std::string::npos);
+      CHECK(ReadRepoFile("src/input/InputManager.h").find("Table transitions (Player::ApplyTableTransition)") != std::string::npos);
+   }
+   SUBCASE("Keyboard focus fix for background launchers (nh.51) and fork window titles kept")
+   {
+      const std::string player = ReadRepoFile("src/core/player.cpp");
+      CHECK(player.find("VPX::WindowFocusClaim::") != std::string::npos);
+      CHECK(!ReadRepoFile("src/utils/WindowFocusClaim.cpp").empty());
+      CHECK(ReadRepoFile("src/renderer/Window.cpp").find("utils/ForkVersionDisplay.h") != std::string::npos);
+      CHECK(rd.find("VPX::GetWindowTitle(\"Visual Pinball Desktop Display\")") != std::string::npos);
+      CHECK(ReadRepoFile("src/core/VPApp.cpp").find("Startup foreground window belongs to pid") != std::string::npos);
+   }
+   SUBCASE("DOF starts listening before the table init when launched from the frontend (9212b2d5)")
+   {
+      const std::string dof = ReadRepoFile("plugins/dof/DOFPlugin.cpp");
+      CHECK(dof.find("gameEnded = controllers->With([](const std::vector<ControllerDef>& items) { return !items.empty(); });") != std::string::npos);
+      CHECK(dof.find("if (controllers->With([](const std::vector<ControllerDef>& items) { return items.empty(); }))") != std::string::npos);
+      CHECK(dof.find("   gameEnded = true;\n   dofThread = nullptr;") == std::string::npos);
+      // Plugins stay loaded across in-place switches, so the per-session game start / end events still bracket each table
+      const std::string session = ReadRepoFile("src/core/GameSession.cpp");
+      CHECK(session.find("host.m_pluginAPI.OnGameStart();") != std::string::npos);
+      CHECK(session.find("host.m_pluginAPI.OnGameEnd();") != std::string::npos);
+   }
+   SUBCASE("Dependency bumps and CI runner change came in; fork release workflow and Pinball runner kept")
+   {
+      const std::string config = ReadRepoFile("platforms/config.sh");
+      CHECK(config.find("PINMAME_SHA=3fe92b8ff62edc7e762a7db99dde77c6ad450f66\n") != std::string::npos);
+      CHECK(config.find("LIBDOF_SHA=339cc2e8487dcaf2bcbd55ff7bd111160f5c4d4d\n") != std::string::npos);
+      CHECK(config.find("LIBWINEVBS_SHA=66163c8d35725a4281ac03a40e1be03af8f0659b\n") != std::string::npos);
+      CHECK(config.find("BGFX_CMAKE_VERSION=1.178.9709-628\n") != std::string::npos);
+      CHECK(ReadRepoFile(".github/workflows/vpinball.yml").find("ubuntu-26.04") != std::string::npos); // context jobs still use it
+      CHECK(ReadRepoFile(".github/workflows/vpinball.yml").find("ubuntu-24.04") != std::string::npos);
+      CHECK(ReadRepoFile(".github/workflows/vpx-test.yml").find("matrix.os ") != std::string::npos);
+      const std::string release = ReadRepoFile(".github/workflows/fork-release.yml");
+      CHECK(release.find("self-hosted") != std::string::npos);
+      CHECK(release.find("pinball") != std::string::npos);
+   }
+   SUBCASE("Reused window geometry is only skipped on iOS (cae3fa52b), Windows layout unchanged")
+   {
+      const std::string window = ReadRepoFile("src/renderer/Window.cpp");
+      CHECK(window.find("const bool applyGeometry = !(g_isMobile && g_isIOS);") != std::string::npos);
+   }
+   SUBCASE("No conflict markers in the merged files")
+   {
+      for (const char* file : { ".github/workflows/vpinball.yml", ".github/workflows/vpx-test.yml", "platforms/config.sh", "plugins/dof/DOFPlugin.cpp",
+              "plugins/b2s/B2SServer.cpp", "src/core/VPApp.cpp", "src/renderer/RenderDevice.cpp", "src/renderer/RenderDevice.h", "src/renderer/Window.cpp",
+              "src/ui/win/WinEditor.cpp", "CHANGELOG.md" })
       {
          INFO(file);
          const std::string text = ReadRepoFile(file);
